@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Upload, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { ensureUserProfile } from '@/lib/profile';
 import { AVATARS, INTERESTS } from '@/lib/constants';
 import { fileToCompressedDataUrl } from '@/lib/media';
 
@@ -51,12 +52,19 @@ export default function SignUpPage() {
     setStatus('');
 
     if (mode === 'login') {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      setLoading(false);
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
       if (error) {
+        setLoading(false);
         setStatusType('error');
         return setStatus(error.message);
       }
+      if (data.user) {
+        await ensureUserProfile(data.user);
+      }
+      setLoading(false);
       router.push('/');
       router.refresh();
       return;

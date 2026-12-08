@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { ensureUserProfile } from '@/lib/profile';
 import type {
   ActiveTab,
   BlockRecord,
@@ -143,10 +144,23 @@ export function HydCircleApp() {
       return;
     }
 
-    const loadedProfiles = (profRes.data ?? []) as Profile[];
-    setProfiles(loadedProfiles);
+    let loadedProfiles = (profRes.data ?? []) as Profile[];
+    let me = loadedProfiles.find((p) => p.id === uid) ?? null;
 
-    const me = loadedProfiles.find((p) => p.id === uid) ?? null;
+    // Self-heal if this Supabase Auth user doesn't have a profiles row yet
+    if (!me) {
+      const {
+        data: { user: authUser },
+      } = await supabase.auth.getUser();
+      if (authUser && authUser.id === uid) {
+        me = await ensureUserProfile(authUser);
+        if (me) {
+          loadedProfiles = [me, ...loadedProfiles];
+        }
+      }
+    }
+
+    setProfiles(loadedProfiles);
     setCurrentUser(me);
 
     setChannels((chanRes.data ?? []) as Channel[]);
