@@ -1,0 +1,375 @@
+'use client';
+
+import { useState, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { Upload, ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { AVATARS, INTERESTS } from '@/lib/constants';
+import { fileToCompressedDataUrl } from '@/lib/media';
+import { BrandMark } from '@/components/BrandMark';
+
+export default function SignUpPage() {
+  const router = useRouter();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const [mode, setMode] = useState<'signup' | 'login'>('signup');
+  const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [dob, setDob] = useState('2000-01-15');
+  const [gender, setGender] = useState('Prefer not to say');
+  const [avatarEmoji, setAvatarEmoji] = useState('🦊');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [interests, setInterests] = useState<string[]>(['food', 'tech']);
+  const [status, setStatus] = useState('');
+  const [statusType, setStatusType] = useState<'error' | 'info'>('error');
+  const [loading, setLoading] = useState(false);
+
+  function toggleInterest(id: string) {
+    setInterests((prev) =>
+      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    );
+  }
+
+  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await fileToCompressedDataUrl(file, 256);
+      setAvatarUrl(dataUrl);
+    } catch {
+      setStatusType('error');
+      setStatus('Could not process that image. Please try another photo.');
+    }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setLoading(true);
+    setStatus('');
+
+    if (mode === 'login') {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      setLoading(false);
+      if (error) {
+        setStatusType('error');
+        return setStatus(error.message);
+      }
+      router.push('/');
+      router.refresh();
+      return;
+    }
+
+    const cleanUser = username
+      .trim()
+      .replace(/^@+/, '')
+      .replace(/[^a-zA-Z0-9_]/g, '_')
+      .replace(/_+/g, '_')
+      .toLowerCase();
+
+    if (cleanUser.length < 3) {
+      setLoading(false);
+      setStatusType('error');
+      return setStatus('Username must be at least 3 characters (letters, numbers, or _).');
+    }
+
+    // 1. Create Supabase Auth account
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          full_name: fullName.trim(),
+          username: cleanUser,
+        },
+      },
+    });
+
+    if (error) {
+      setLoading(false);
+      setStatusType('error');
+      return setStatus(error.message);
+    }
+
+    if (!data.user) {
+      setLoading(false);
+      setStatusType('info');
+      return setStatus('Account created! Please check your email to confirm, then log in.');
+    }
+
+    // 2. Save public @username, private full_name, DOB, gender, avatar & interests
+    const { error: profileErr } = await supabase.from('profiles').upsert({
+      id: data.user.id,
+      full_name: fullName.trim(),
+      username: cleanUser,
+      dob,
+      gender,
+      avatar_emoji: avatarEmoji,
+      avatar_url: avatarUrl,
+      interests: interests.length ? interests : ['food', 'tech'],
+      presence: 'online',
+      account_privacy: 'public',
+      dm_policy: 'requests',
+    });
+
+    setLoading(false);
+
+    if (profileErr) {
+      if (profileErr.message.includes('row-level security') && !data.session) {
+        setStatusType('info');
+        return setStatus(
+          'Account created! Check your email to verify, or disable "Confirm email" in Supabase Auth settings for instant sign-up.'
+        );
+      }
+      setStatusType('error');
+      return setStatus(profileErr.message);
+    }
+
+    router.push('/');
+    router.refresh();
+  }
+
+  return (
+    <main className="min-h-screen bg-[var(--hc-bg)] text-[var(--hc-text)] flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-md mb-4 flex items-center justify-between">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--hc-muted)] hover:text-[var(--hc-text)] transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to HydCircle
+        </Link>
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 text-xs font-bold text-[var(--hc-text)]"
+        >
+          <span className="w-7 h-7 rounded-lg bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] flex items-center justify-center">
+            <BrandMark size={22} />
+          </span>
+          HydCircle
+        </Link>
+      </div>
+
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md bg-[var(--hc-surface)] rounded-2xl border border-[var(--hc-border)] p-6 shadow-sm space-y-4"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">
+              {mode === 'signup' ? 'Join HydCircle' : 'Welcome back'}
+            </h1>
+            <p className="text-xs text-[var(--hc-muted)] mt-0.5">
+              {mode === 'signup'
+                ? 'Your real name stays private — only @username is public.'
+                : 'Log in to your Hyderabad community account.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === 'signup' ? 'login' : 'signup');
+              setStatus('');
+            }}
+            className="text-xs font-semibold text-[var(--hc-accent)] hover:underline shrink-0"
+          >
+            {mode === 'signup' ? 'Have an account?' : 'Create account'}
+          </button>
+        </div>
+
+        {mode === 'signup' && (
+          <>
+            <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
+              <div className="w-14 h-14 rounded-2xl bg-[var(--hc-accent)] text-white text-2xl flex items-center justify-center overflow-hidden shrink-0">
+                {avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={avatarUrl}
+                    alt="Avatar preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  avatarEmoji
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAvatarUrl(null);
+                    setAvatarEmoji(AVATARS[Math.floor(Math.random() * AVATARS.length)]);
+                  }}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] hover:border-[var(--hc-accent)] transition"
+                >
+                  🎲 Random Icon
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] hover:border-[var(--hc-accent)] transition"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Photo
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarUpload}
+                  className="hidden"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
+                  Full Name (private)
+                </label>
+                <input
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                  placeholder="Aarav Reddy"
+                  className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
+                  @Username (public)
+                </label>
+                <input
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  placeholder="biryani_dev"
+                  className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
+                  Date of Birth
+                </label>
+                <input
+                  type="date"
+                  value={dob}
+                  onChange={(e) => setDob(e.target.value)}
+                  required
+                  className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
+                  Gender
+                </label>
+                <select
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value)}
+                  className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
+                >
+                  <option>Male</option>
+                  <option>Female</option>
+                  <option>Non-binary</option>
+                  <option>Prefer not to say</option>
+                </select>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div>
+          <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
+            Email address
+          </label>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            placeholder="you@example.com"
+            className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
+            Password
+          </label>
+          <div className="relative">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={6}
+              placeholder="Min. 6 characters"
+              className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 pr-10 text-sm outline-none focus:border-[var(--hc-accent)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--hc-muted)] hover:text-[var(--hc-text)]"
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {mode === 'signup' && (
+          <div>
+            <p className="text-xs font-medium text-[var(--hc-muted)] mb-2">
+              Pick your Hyderabad interests:
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {INTERESTS.map((i) => (
+                <button
+                  key={i.id}
+                  type="button"
+                  onClick={() => toggleInterest(i.id)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium border transition ${
+                    interests.includes(i.id)
+                      ? 'bg-[var(--hc-accent)] text-white border-[var(--hc-accent)]'
+                      : 'bg-[var(--hc-surface-2)] text-[var(--hc-muted)] border-[var(--hc-border)] hover:border-[var(--hc-accent)]'
+                  }`}
+                >
+                  {i.emoji} {i.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {status && (
+          <p
+            className={`text-xs font-medium rounded-xl px-3 py-2 border ${
+              statusType === 'error'
+                ? 'bg-rose-500/10 text-rose-500 border-rose-500/25'
+                : 'bg-emerald-500/10 text-emerald-500 border-emerald-500/25'
+            }`}
+          >
+            {status}
+          </p>
+        )}
+
+        <button
+          disabled={loading}
+          type="submit"
+          className="w-full bg-[var(--hc-accent)] hover:opacity-90 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer"
+        >
+          {loading
+            ? 'Please wait...'
+            : mode === 'signup'
+              ? 'Create Account'
+              : 'Log In'}
+        </button>
+      </form>
+    </main>
+  );
+}

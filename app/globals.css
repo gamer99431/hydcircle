@@ -1,0 +1,109 @@
+@import "tailwindcss";
+
+/* =========================================================
+   HydCircle Theme System: Light & Low-Glare Dark Modes
+   4 Palettes: violet | coral | gold | mint
+   ========================================================= */
+
+:root {
+  --hc-bg: #f4f5f9;
+  --hc-surface: #ffffff;
+  --hc-surface-2: #f8f9fc;
+  --hc-border: #e4e7f0;
+  --hc-text: #111827;
+  --hc-muted: #64748b;
+  --hc-accent: #7c3aed;
+  --hc-accent-soft: rgba(124, 58, 237, 0.11);
+  --hc-accent-border: rgba(124, 58, 237, 0.3);
+}
+
+/* Light mode palette accents */
+:root[data-palette="violet"] {
+  --hc-accent: #7c3aed;
+  --hc-accent-soft: rgba(124, 58, 237, 0.11);
+  --hc-accent-border: rgba(124, 58, 237, 0.32);
+}
+
+:root[data-palette="coral"] {
+  --hc-accent: #ea580c;
+  --hc-accent-soft: rgba(234, 88, 12, 0.11);
+  --hc-accent-border: rgba(234, 88, 12, 0.32);
+}
+
+:root[data-palette="gold"] {
+  --hc-accent: #b45309;
+  --hc-accent-soft: rgba(180, 83, 9, 0.12);
+  --hc-accent-border: rgba(180, 83, 9, 0.32);
+}
+
+:root[data-palette="mint"] {
+  --hc-accent: #059669;
+  --hc-accent-soft: rgba(5, 150, 105, 0.11);
+  --hc-accent-border: rgba(5, 150, 105, 0.32);
+}
+
+/* Low-glare Dark Mode surfaces per palette */
+:root[data-mode="dark"] {
+  --hc-bg: #0c0f17;
+  --hc-surface: #141925;
+  --hc-surface-2: rgba(255, 255, 255, 0.045);
+  --hc-border: rgba(255, 255, 255, 0.09);
+  --hc-text: #f1f5f9;
+  --hc-muted: #94a3b8;
+  --hc-accent: #8b5cf6;
+  --hc-accent-soft: rgba(139, 92, 246, 0.18);
+  --hc-accent-border: rgba(139, 92, 246, 0.38);
+}
+
+:root[data-mode="dark"][data-palette="coral"] {
+  --hc-bg: #121215;
+  --hc-surface: #1a1a1f;
+  --hc-surface-2: rgba(255, 255, 255, 0.045);
+  --hc-border: rgba(255, 255, 255, 0.09);
+  --hc-accent: #f97059;
+  --hc-accent-soft: rgba(249, 112, 89, 0.18);
+  --hc-accent-border: rgba(249, 112, 89, 0.38);
+}
+
+:root[data-mode="dark"][data-palette="gold"] {
+  --hc-bg: #12110e;
+  --hc-surface: #1c1a15;
+  --hc-surface-2: rgba(255, 245, 220, 0.045);
+  --hc-border: rgba(255, 235, 190, 0.1);
+  --hc-accent: #eab308;
+  --hc-accent-soft: rgba(234, 179, 8, 0.16);
+  --hc-accent-border: rgba(234, 179, 8, 0.36);
+}
+
+:root[data-mode="dark"][data-palette="mint"] {
+  --hc-bg: #0b1412;
+  --hc-surface: #11201c;
+  --hc-surface-2: rgba(210, 255, 240, 0.045);
+  --hc-border: rgba(200, 255, 235, 0.1);
+  --hc-accent: #10b981;
+  --hc-accent-soft: rgba(16, 185, 129, 0.18);
+  --hc-accent-border: rgba(16, 185, 129, 0.38);
+}
+
+@theme inline {
+  --color-background: var(--hc-bg);
+  --color-foreground: var(--hc-text);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--hc-bg);
+  color: var(--hc-text);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+}
+
+/* Smooth scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--hc-border);
+  border-radius: 9999px;
+}

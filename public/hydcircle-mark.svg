@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="hcGrad" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8b5cf6"/>
+      <stop offset="55%" stop-color="#6d28d9"/>
+      <stop offset="100%" stop-color="#312e81"/>
+    </linearGradient>
+  </defs>
+  <!-- Subtle outer ring -->
+  <circle cx="64" cy="64" r="58" stroke="url(#hcGrad)" stroke-width="4" stroke-dasharray="18 8" opacity="0.45"/>
+  <!-- Left Charminar Minaret -->
+  <path d="M40 24 L43 16 L46 24 V44 H40 Z" fill="url(#hcGrad)"/>
+  <rect x="38" y="30" width="10" height="3" rx="1.5" fill="url(#hcGrad)"/>
+  <rect x="38" y="38" width="10" height="3" rx="1.5" fill="url(#hcGrad)"/>
+  <!-- Right Charminar Minaret -->
+  <path d="M82 24 L85 16 L88 24 V44 H82 Z" fill="url(#hcGrad)"/>
+  <rect x="80" y="30" width="10" height="3" rx="1.5" fill="url(#hcGrad)"/>
+  <rect x="80" y="38" width="10" height="3" rx="1.5" fill="url(#hcGrad)"/>
+  <!-- Bold H with Charminar Arch cutout -->
+  <path d="M22 44 H36 V60 H52 V44 H64 V100 H52 V76 C52 70 46 66 44 65 C42 66 36 70 36 76 V100 H22 V44 Z" fill="url(#hcGrad)"/>
+  <!-- Bold C with circuit traces -->
+  <path d="M106 54 C99 45 86 42 75 48 C64 54 60 68 64 81 C68 94 82 102 96 98 C101 96 105 93 108 89 L99 81 C95 86 87 88 81 84 C75 80 73 71 77 64 C81 57 91 55 98 62 L106 54 Z" fill="url(#hcGrad)"/>
+  <!-- Circuit nodes -->
+  <circle cx="29" cy="54" r="3" fill="#ffffff"/>
+  <circle cx="58" cy="54" r="3" fill="#ffffff"/>
+  <circle cx="96" cy="56" r="3" fill="#ffffff"/>
+  <circle cx="96" cy="88" r="3" fill="#ffffff"/>
+  <circle cx="71" cy="72" r="3" fill="#ffffff"/>
+  <path d="M84 72 H108" stroke="url(#hcGrad)" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="109" cy="72" r="3.5" fill="url(#hcGrad)"/>
+</svg>
