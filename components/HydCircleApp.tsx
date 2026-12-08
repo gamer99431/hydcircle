@@ -38,7 +38,6 @@ import type {
 } from '@/lib/types';
 import { extractHashtags, getInterestMeta } from '@/lib/constants';
 import { Avatar } from './Avatar';
-import { BrandMark } from './BrandMark';
 import { MomentsBar } from './MomentsBar';
 import { Composer } from './Composer';
 import { PostCard } from './PostCard';
@@ -902,12 +901,12 @@ export function HydCircleApp() {
     return (
       <main className="min-h-screen bg-[var(--hc-bg)] text-[var(--hc-text)] flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-3xl p-8 text-center space-y-5 shadow-sm">
-          <div className="w-40 h-40 rounded-3xl bg-white border border-[var(--hc-border)] p-2 mx-auto shadow-md overflow-hidden flex items-center justify-center">
+          <div className="w-44 h-44 mx-auto flex items-center justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/hydcircle-logo.jpg"
+              src="/hydcircle-logo.png"
               alt="HydCircle — Hyderabad's Live Community"
-              className="w-full h-full object-contain"
+              className="w-full h-full object-contain hc-logo-img"
             />
           </div>
           <div className="space-y-2">
@@ -1020,9 +1019,12 @@ export function HydCircleApp() {
             }}
             className="flex items-center gap-2 font-extrabold text-base tracking-tight cursor-pointer shrink-0"
           >
-            <span className="w-9 h-9 rounded-xl bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] flex items-center justify-center">
-              <BrandMark size={28} />
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/hydcircle-emblem.png"
+              alt="HydCircle"
+              className="w-9 h-9 object-contain hc-logo-img"
+            />
             <span>HydCircle</span>
           </button>
 

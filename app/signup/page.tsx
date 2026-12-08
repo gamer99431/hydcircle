@@ -7,7 +7,6 @@ import { Upload, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { AVATARS, INTERESTS } from '@/lib/constants';
 import { fileToCompressedDataUrl } from '@/lib/media';
-import { BrandMark } from '@/components/BrandMark';
 
 export default function SignUpPage() {
   const router = useRouter();
@@ -146,9 +145,12 @@ export default function SignUpPage() {
           href="/"
           className="inline-flex items-center gap-2 text-xs font-bold text-[var(--hc-text)]"
         >
-          <span className="w-7 h-7 rounded-lg bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] flex items-center justify-center">
-            <BrandMark size={22} />
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/hydcircle-emblem.png"
+            alt="HydCircle"
+            className="w-7 h-7 object-contain hc-logo-img"
+          />
           HydCircle
         </Link>
       </div>

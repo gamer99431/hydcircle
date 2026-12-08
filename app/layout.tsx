@@ -24,10 +24,10 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
+      { url: '/hydcircle-emblem.png', type: 'image/png' },
       { url: '/hydcircle-mark.svg', type: 'image/svg+xml' },
-      { url: '/hydcircle-logo.jpg', type: 'image/jpeg' },
     ],
-    apple: '/hydcircle-logo.jpg',
+    apple: '/hydcircle-emblem.png',
   },
 };
 

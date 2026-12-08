@@ -107,3 +107,8 @@ body {
   background: var(--hc-border);
   border-radius: 9999px;
 }
+
+/* Keep transparent brand logo crisp on dark surfaces with zero white box */
+:root[data-mode="dark"] .hc-logo-img {
+  filter: brightness(1.45) saturate(1.15) drop-shadow(0 0 10px rgba(139, 92, 246, 0.28));
+}
