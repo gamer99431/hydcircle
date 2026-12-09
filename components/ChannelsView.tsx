@@ -127,14 +127,16 @@ export function ChannelsView({
           </div>
         </div>
 
-        <Composer
-          currentUser={currentUser}
-          visibility="public"
-          channels={channels}
-          activeChannel={activeChannel}
-          placeholder={`Post in #${activeChannel.slug}...`}
-          onPublish={onPublishPost}
-        />
+        {!currentUser.is_suspended && (
+          <Composer
+            currentUser={currentUser}
+            visibility="public"
+            channels={channels}
+            activeChannel={activeChannel}
+            placeholder={`Post in #${activeChannel.slug}...`}
+            onPublish={onPublishPost}
+          />
+        )}
 
         {channelPosts.length === 0 ? (
           <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-8 text-center">

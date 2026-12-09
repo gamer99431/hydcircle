@@ -19,7 +19,11 @@ import {
 } from 'lucide-react';
 import type { DirectMessage, MessageAttachment, Profile } from '@/lib/types';
 import { timeAgo } from '@/lib/constants';
-import { uploadMediaFile, formatBytes } from '@/lib/media';
+import {
+  uploadMediaFile,
+  formatBytes,
+  isSafePersistedMediaUrl,
+} from '@/lib/media';
 import { Avatar } from './Avatar';
 
 interface MessagesViewProps {
@@ -39,6 +43,7 @@ interface MessagesViewProps {
   ) => Promise<void>;
   onRespondRequest: (senderId: string, accept: boolean) => Promise<void>;
   onSelectUser: (profile: Profile) => void;
+  onNotify?: (message: string) => void;
 }
 
 export function MessagesView({
@@ -54,11 +59,14 @@ export function MessagesView({
   onSendMessage,
   onRespondRequest,
   onSelectUser,
+  onNotify,
 }: MessagesViewProps) {
   const [subTab, setSubTab] = useState<'chats' | 'requests'>('chats');
   const [text, setText] = useState(draftText);
   const [pendingAttachment, setPendingAttachment] =
     useState<MessageAttachment | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [recordSecs, setRecordSecs] = useState(0);
   const [activeCall, setActiveCall] = useState<{
@@ -127,41 +135,66 @@ export function MessagesView({
   const hasPendingIncomingFromPeer =
     selectedPeerId != null && requestPeersMap.has(selectedPeerId);
 
+  function reportUploadFailure(err: unknown) {
+    const message =
+      err instanceof Error ? err.message : 'Attachment upload failed. Please try again.';
+    setUploadError(message);
+    onNotify?.(message);
+  }
+
   async function handleImagePick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const url = await uploadMediaFile({
-      file,
-      filename: file.name,
-      folder: 'dms',
-      userId: currentUser.id,
-      compressImageMaxDim: 1080,
-    });
-    setPendingAttachment({ type: 'image', name: file.name, url });
     e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const url = await uploadMediaFile({
+        file,
+        filename: file.name,
+        folder: 'dms',
+        userId: currentUser.id,
+        compressImageMaxDim: 1080,
+      });
+      if (!isSafePersistedMediaUrl(url)) {
+        throw new Error('Upload produced an invalid image URL.');
+      }
+      setPendingAttachment({ type: 'image', name: file.name, url });
+    } catch (err) {
+      reportUploadFailure(err);
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function handleFilePick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 14 * 1024 * 1024) {
-      alert('Please keep DM attachments under 14 MB.');
-      return;
-    }
-    const url = await uploadMediaFile({
-      file,
-      filename: file.name,
-      folder: 'dms',
-      userId: currentUser.id,
-    });
-    const isVideo = file.type.startsWith('video/');
-    setPendingAttachment({
-      type: isVideo ? 'video' : 'file',
-      name: file.name,
-      url,
-      sizeLabel: formatBytes(file.size),
-    });
     e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const url = await uploadMediaFile({
+        file,
+        filename: file.name,
+        folder: 'dms',
+        userId: currentUser.id,
+      });
+      if (!isSafePersistedMediaUrl(url)) {
+        throw new Error('Upload produced an invalid attachment URL.');
+      }
+      const isVideo = file.type.startsWith('video/');
+      setPendingAttachment({
+        type: isVideo ? 'video' : 'file',
+        name: file.name,
+        url,
+        sizeLabel: formatBytes(file.size),
+      });
+    } catch (err) {
+      reportUploadFailure(err);
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function toggleVoice() {
@@ -171,6 +204,7 @@ export function MessagesView({
       if (timerRef.current) clearInterval(timerRef.current);
       return;
     }
+    setUploadError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -183,19 +217,31 @@ export function MessagesView({
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        const url = await uploadMediaFile({
-          file: blob,
-          filename: `dm-voice-${Date.now()}.webm`,
-          folder: 'dms',
-          userId: currentUser.id,
-        });
-        setPendingAttachment({
-          type: 'audio',
-          name: `Voice message (${sec}s)`,
-          url,
-          durationSec: sec,
-        });
+        const audioMime = (recorder.mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: audioMime });
+        setUploading(true);
+        try {
+          const url = await uploadMediaFile({
+            file: blob,
+            filename: `dm-voice-${Date.now()}.webm`,
+            folder: 'dms',
+            userId: currentUser.id,
+            contentType: audioMime,
+          });
+          if (!isSafePersistedMediaUrl(url)) {
+            throw new Error('Upload produced an invalid audio URL.');
+          }
+          setPendingAttachment({
+            type: 'audio',
+            name: `Voice message (${sec}s)`,
+            url,
+            durationSec: sec,
+          });
+        } catch (err) {
+          reportUploadFailure(err);
+        } finally {
+          setUploading(false);
+        }
       };
 
       mediaRecorderRef.current = recorder;
@@ -206,21 +252,26 @@ export function MessagesView({
         setRecordSecs(sec);
       }, 1000);
     } catch {
-      alert('Microphone permission is required for voice messages.');
+      reportUploadFailure(
+        new Error('Microphone permission is required for voice messages.')
+      );
     }
   }
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedPeerId) return;
-    if (!text.trim() && !pendingAttachment) return;
-    await onSendMessage(
-      selectedPeerId,
-      text.trim(),
-      isActivePeerFriend ? pendingAttachment : null
-    );
+    if (!selectedPeerId || uploading) return;
+    const safeAttachment =
+      isActivePeerFriend &&
+      pendingAttachment &&
+      isSafePersistedMediaUrl(pendingAttachment.url)
+        ? pendingAttachment
+        : null;
+    if (!text.trim() && !safeAttachment) return;
+    await onSendMessage(selectedPeerId, text.trim(), safeAttachment);
     setText('');
     setPendingAttachment(null);
+    setUploadError(null);
   }
 
   return (
@@ -480,6 +531,26 @@ export function MessagesView({
                 })}
               </div>
 
+              {/* Upload Status / Error Feedback */}
+              {uploading && (
+                <div className="px-4 py-2 border-t border-[var(--hc-border)] bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] text-xs font-medium">
+                  Uploading attachment...
+                </div>
+              )}
+              {uploadError && (
+                <div className="px-4 py-2 border-t border-rose-500/30 bg-rose-500/12 text-rose-500 flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate">{uploadError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUploadError(null)}
+                    className="p-0.5 shrink-0 cursor-pointer"
+                    aria-label="Dismiss upload error"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* Pending Attachment Preview */}
               {pendingAttachment && (
                 <div className="px-4 py-2 border-t border-[var(--hc-border)] bg-[var(--hc-surface-2)] flex items-center justify-between text-xs">
@@ -574,7 +645,7 @@ export function MessagesView({
       {/* Live Voice / Video Call Modal for Friends */}
       {activeCall && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-[#111522] text-white border border-white/15 p-6 text-center space-y-5 shadow-2xl">
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#111522] text-white border border-white/15 p-6 text-center space-y-5 shadow-2xl">
             <span className="inline-block text-[11px] font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400">
               {activeCall.kind === 'video' ? 'Video Call' : 'Voice Call'} • Connected
             </span>

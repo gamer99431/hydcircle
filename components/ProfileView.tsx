@@ -27,7 +27,9 @@ import {
   LOOKING_FOR_TAGS,
   THEME_PALETTES,
 } from '@/lib/constants';
-import { uploadMediaFile } from '@/lib/media';
+import Link from 'next/link';
+import { uploadMediaFile, isSafePersistedMediaUrl } from '@/lib/media';
+import { isStaffRole } from '@/lib/rbac';
 import { Avatar } from './Avatar';
 
 interface ProfileViewProps {
@@ -43,6 +45,7 @@ interface ProfileViewProps {
   onUnblock: (blockedId: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   renderPost: (post: Post) => React.ReactNode;
+  onNotify?: (message: string) => void;
 }
 
 export function ProfileView({
@@ -58,6 +61,7 @@ export function ProfileView({
   onUnblock,
   onSignOut,
   renderPost,
+  onNotify,
 }: ProfileViewProps) {
   const [subTab, setSubTab] = useState<'posts' | 'saved' | 'edit' | 'settings'>('posts');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -80,18 +84,35 @@ export function ProfileView({
   const [facebook, setFacebook] = useState(currentUser.socials?.facebook ?? '');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const url = await uploadMediaFile({
-      file,
-      filename: file.name,
-      folder: 'avatars',
-      userId: currentUser.id,
-      compressImageMaxDim: 320,
-    });
-    setAvatarUrl(url);
+    setAvatarError(null);
+    setUploadingAvatar(true);
+    try {
+      const url = await uploadMediaFile({
+        file,
+        filename: file.name,
+        folder: 'avatars',
+        userId: currentUser.id,
+        compressImageMaxDim: 320,
+      });
+      if (!isSafePersistedMediaUrl(url)) {
+        throw new Error('Upload produced an invalid avatar URL.');
+      }
+      setAvatarUrl(url);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not upload avatar image.';
+      setAvatarError(msg);
+      onNotify?.(msg);
+    } finally {
+      setUploadingAvatar(false);
+    }
   }
 
   async function handleSaveProfile(e: React.FormEvent) {
@@ -136,13 +157,23 @@ export function ProfileView({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] text-xs font-semibold hover:text-rose-500 hover:border-rose-500/30 transition cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" /> Sign Out
-        </button>
+        <div className="flex items-center gap-2">
+          {isStaffRole(currentUser.role) && !currentUser.is_suspended && (
+            <Link
+              href="/admin"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--hc-accent-border)] bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] text-xs font-semibold hover:opacity-90 transition"
+            >
+              <Shield className="w-3.5 h-3.5" /> Admin Portal
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] text-xs font-semibold hover:text-rose-500 hover:border-rose-500/30 transition cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Sign Out
+          </button>
+        </div>
       </div>
 
       {/* Sub-navigation */}
@@ -253,10 +284,12 @@ export function ProfileView({
               </button>
               <button
                 type="button"
+                disabled={uploadingAvatar}
                 onClick={() => fileRef.current?.click()}
-                className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] disabled:opacity-50 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5" /> Upload Photo
+                <Upload className="w-3.5 h-3.5" />{' '}
+                {uploadingAvatar ? 'Uploading...' : 'Upload Photo'}
               </button>
               <input
                 ref={fileRef}
@@ -267,6 +300,11 @@ export function ProfileView({
               />
             </div>
           </div>
+          {avatarError && (
+            <p className="text-xs px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-500">
+              {avatarError}
+            </p>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

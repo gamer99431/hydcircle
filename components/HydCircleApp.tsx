@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Flame,
   Lock,
@@ -16,9 +17,12 @@ import {
   Sparkles,
   TrendingUp,
   RefreshCw,
+  Shield,
+  ShieldAlert,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { ensureUserProfile } from '@/lib/profile';
+import { isStaffRole } from '@/lib/rbac';
+import { isProfileComplete } from '@/lib/auth-providers';
 import type {
   ActiveTab,
   BlockRecord,
@@ -30,6 +34,7 @@ import type {
   GifItem,
   MessageAttachment,
   Moment,
+  MomentMediaType,
   Post,
   PostAttachment,
   PostVisibility,
@@ -39,6 +44,7 @@ import type {
 } from '@/lib/types';
 import { extractHashtags, getInterestMeta } from '@/lib/constants';
 import { Avatar } from './Avatar';
+import { BrandMark } from './BrandMark';
 import { MomentsBar } from './MomentsBar';
 import { Composer } from './Composer';
 import { PostCard } from './PostCard';
@@ -54,9 +60,28 @@ import {
 } from './UserPopups';
 
 export function HydCircleApp() {
-  // Theme state
-  const [palette, setPalette] = useState<ThemePaletteId>('violet');
-  const [colorMode, setColorMode] = useState<ColorMode>('light');
+  const router = useRouter();
+
+  // Theme state (persisted across all routes)
+  const [palette, setPalette] = useState<ThemePaletteId>(() => {
+    if (typeof window === 'undefined') return 'violet';
+    try {
+      const saved = localStorage.getItem('hc_palette') as ThemePaletteId | null;
+      return saved && ['violet', 'coral', 'gold', 'mint'].includes(saved)
+        ? saved
+        : 'violet';
+    } catch {
+      return 'violet';
+    }
+  });
+  const [colorMode, setColorMode] = useState<ColorMode>(() => {
+    if (typeof window === 'undefined') return 'light';
+    try {
+      return localStorage.getItem('hc_mode') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
 
   // Auth & loading
   const [authChecked, setAuthChecked] = useState(false);
@@ -100,6 +125,7 @@ export function HydCircleApp() {
 
   useEffect(() => {
     document.documentElement.dataset.palette = palette;
+    document.documentElement.dataset.theme = palette;
     document.documentElement.dataset.mode = colorMode;
     try {
       localStorage.setItem('hc_palette', palette);
@@ -144,19 +170,39 @@ export function HydCircleApp() {
       return;
     }
 
-    let loadedProfiles = (profRes.data ?? []) as Profile[];
+    const loadedProfiles = (profRes.data ?? []) as Profile[];
     let me = loadedProfiles.find((p) => p.id === uid) ?? null;
 
-    // Self-heal if this Supabase Auth user doesn't have a profiles row yet
-    if (!me) {
-      const {
-        data: { user: authUser },
-      } = await supabase.auth.getUser();
-      if (authUser && authUser.id === uid) {
-        me = await ensureUserProfile(authUser);
-        if (me) {
-          loadedProfiles = [me, ...loadedProfiles];
-        }
+    // Enforce required HydCircle profile onboarding for Phone OTP & external OAuth users
+    if (!me || !isProfileComplete(me)) {
+      const { data: ownProfile } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', uid)
+        .maybeSingle();
+
+      const resolvedMe = (ownProfile as Profile | null) ?? me;
+      if (!resolvedMe || !isProfileComplete(resolvedMe)) {
+        setRefreshing(false);
+        router.replace('/signup?onboarding=1');
+        return;
+      }
+      me = resolvedMe;
+    }
+
+    // If suspended, also fetch own suspended_reason from profiles (public_profiles masks private moderation text)
+    if (me?.is_suspended && !me.suspended_reason) {
+      const { data: ownRow } = await supabase
+        .from('profiles')
+        .select('suspended_reason, suspended_at')
+        .eq('id', uid)
+        .maybeSingle();
+      if (ownRow) {
+        me = {
+          ...me,
+          suspended_reason: ownRow.suspended_reason ?? '',
+          suspended_at: ownRow.suspended_at ?? null,
+        };
       }
     }
 
@@ -215,7 +261,7 @@ export function HydCircleApp() {
     }
 
     setRefreshing(false);
-  }, []);
+  }, [router]);
 
   // Auth listener + initial load
   useEffect(() => {
@@ -297,6 +343,11 @@ export function HydCircleApp() {
         { event: '*', schema: 'public', table: 'friendships' },
         () => void loadWorkspaceData(currentUser.id)
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'moments' },
+        () => void loadWorkspaceData(currentUser.id)
+      )
       .subscribe();
 
     return () => {
@@ -364,6 +415,17 @@ export function HydCircleApp() {
 
   const notificationCount =
     incomingFriendRequests.length + incomingDmRequests.length;
+
+  const onlineCount = useMemo(() => {
+    if (!currentUser) return 0;
+    const otherOnline = profiles.filter(
+      (p) =>
+        p.id !== currentUser.id &&
+        !blockedIds.has(p.id) &&
+        p.presence === 'online'
+    ).length;
+    return otherOnline + (currentUser.presence === 'online' ? 1 : 0);
+  }, [profiles, blockedIds, currentUser]);
 
   const visiblePosts = useMemo(() => {
     const hiddenSet = new Set(hiddenPostIds);
@@ -447,6 +509,10 @@ export function HydCircleApp() {
     attachments: PostAttachment[];
   }) {
     if (!currentUser) return;
+    if (currentUser.is_suspended) {
+      showToast('Your account is suspended. Publishing posts is disabled.');
+      return;
+    }
     const { data, error } = await supabase
       .from('posts')
       .insert({
@@ -571,6 +637,10 @@ export function HydCircleApp() {
     gif: GifItem | null
   ) {
     if (!currentUser) return;
+    if (currentUser.is_suspended) {
+      showToast('Your account is suspended. Commenting is disabled.');
+      return;
+    }
     const { data, error } = await supabase
       .from('comments')
       .insert({
@@ -621,21 +691,52 @@ export function HydCircleApp() {
     emoji: string;
     bg_gradient: string;
     image_url?: string | null;
+    media_url?: string | null;
+    media_type?: MomentMediaType;
   }) {
     if (!currentUser) return;
+    if (currentUser.is_suspended) {
+      showToast('Your account is suspended. Posting Public Stories is disabled.');
+      return;
+    }
     const { data, error } = await supabase
       .from('moments')
       .insert({
         author_id: currentUser.id,
-        ...payload,
+        caption: payload.caption,
+        emoji: payload.emoji,
+        bg_gradient: payload.bg_gradient,
+        image_url: payload.image_url ?? null,
+        media_url: payload.media_url ?? null,
+        media_type: payload.media_type ?? '',
       })
       .select()
       .single();
 
     if (!error && data) {
       setMoments((prev) => [data as Moment, ...prev]);
-      showToast('Hyderabad Moment shared!');
+      showToast('Public Story shared!');
       return;
+    }
+
+    // Backward-compatible retry if DB table predates media_url/media_type columns
+    if (error && payload.media_type !== 'video') {
+      const legacy = await supabase
+        .from('moments')
+        .insert({
+          author_id: currentUser.id,
+          caption: payload.caption,
+          emoji: payload.emoji,
+          bg_gradient: payload.bg_gradient,
+          image_url: payload.media_url ?? payload.image_url ?? null,
+        })
+        .select()
+        .single();
+      if (!legacy.error && legacy.data) {
+        setMoments((prev) => [legacy.data as Moment, ...prev]);
+        showToast('Public Story shared!');
+        return;
+      }
     }
 
     // Graceful local fallback if optional `moments` table hasn't been created yet
@@ -645,7 +746,9 @@ export function HydCircleApp() {
       caption: payload.caption,
       emoji: payload.emoji,
       bg_gradient: payload.bg_gradient,
-      image_url: payload.image_url,
+      image_url: payload.image_url ?? null,
+      media_url: payload.media_url ?? null,
+      media_type: payload.media_type ?? '',
       created_at: new Date().toISOString(),
     };
     const next = [localMoment, ...moments];
@@ -655,7 +758,7 @@ export function HydCircleApp() {
     } catch {
       // ignore
     }
-    showToast('Moment shared!');
+    showToast('Public Story shared!');
   }
 
   async function handleDeleteMoment(id: string) {
@@ -756,6 +859,10 @@ export function HydCircleApp() {
     attachment: MessageAttachment | null
   ) {
     if (!currentUser) return;
+    if (currentUser.is_suspended) {
+      showToast('Your account is suspended. Sending DMs is disabled.');
+      return;
+    }
     const receiver = profilesById[receiverId];
     const isFriend = friendIds.has(receiverId);
     const alreadyAcceptedThread = messages.some(
@@ -859,6 +966,18 @@ export function HydCircleApp() {
     setSelectedPeerId(profile.id);
     if (prefill) setDmDraft(prefill);
     setActiveTab('messages');
+  }
+
+  async function handleBrandRefresh() {
+    if (!currentUser) return;
+    setActiveTab('public');
+    setActiveChannelId(null);
+    setSearchQuery('');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    await loadWorkspaceData(currentUser.id);
+    showToast('Feed refreshed!');
   }
 
   function renderPostCard(post: Post) {
@@ -1021,26 +1140,32 @@ export function HydCircleApp() {
     .filter((p): p is Profile => Boolean(p));
 
   return (
-    <div className="min-h-screen bg-[var(--hc-bg)] text-[var(--hc-text)] pb-20 lg:pb-6">
+    <div className="min-h-screen bg-[var(--hc-bg)] text-[var(--hc-text)] pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-6 overflow-x-clip">
       {/* Top Sticky Header */}
       <header className="sticky top-0 z-30 bg-[var(--hc-surface)]/90 backdrop-blur-md border-b border-[var(--hc-border)]">
-        <div className="max-w-6xl mx-auto px-4 h-15 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('public');
-              setActiveChannelId(null);
-            }}
-            className="flex items-center gap-2 font-extrabold text-base tracking-tight cursor-pointer shrink-0"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/hydcircle-emblem.png"
-              alt="HydCircle"
-              className="w-9 h-9 object-contain hc-logo-img"
-            />
-            <span>HydCircle</span>
-          </button>
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 h-15 flex items-center justify-between gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleBrandRefresh()}
+              title="Back to Public Feed & refresh"
+              aria-label="HydCircle home and refresh Public Feed"
+              className="flex items-center cursor-pointer shrink-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hc-accent)]"
+            >
+              <BrandMark />
+            </button>
+            <span
+              data-testid="online-counter"
+              title="Live members currently online"
+              className="hc-online-pill inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-semibold shrink-0 select-none"
+            >
+              <span className="relative flex h-2 w-2" aria-hidden="true">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+              </span>
+              <span>{onlineCount} online</span>
+            </span>
+          </div>
 
           {/* Search bar */}
           <div className="flex-1 max-w-md relative hidden sm:block">
@@ -1056,10 +1181,20 @@ export function HydCircleApp() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {isStaffRole(currentUser.role) && !currentUser.is_suspended && (
+              <Link
+                href="/admin"
+                title="Open HydCircle Admin Portal"
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] border border-[var(--hc-accent-border)] hover:opacity-90 transition"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                Admin
+              </Link>
+            )}
             <Link
               href="/messages"
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--hc-muted)] hover:text-[var(--hc-accent)] hover:bg-[var(--hc-surface-2)] transition"
+              className="hidden sm:inline-flex px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--hc-muted)] hover:text-[var(--hc-accent)] hover:bg-[var(--hc-surface-2)] transition"
             >
               DMs
             </Link>
@@ -1067,7 +1202,7 @@ export function HydCircleApp() {
               type="button"
               onClick={() => void loadWorkspaceData(currentUser.id)}
               title="Refresh feed"
-              className="p-2 rounded-xl hover:bg-[var(--hc-surface-2)] text-[var(--hc-muted)] cursor-pointer"
+              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl hover:bg-[var(--hc-surface-2)] text-[var(--hc-muted)] cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -1078,7 +1213,7 @@ export function HydCircleApp() {
                 setColorMode((m) => (m === 'dark' ? 'light' : 'dark'))
               }
               title="Toggle dark mode"
-              className="p-2 rounded-xl hover:bg-[var(--hc-surface-2)] text-[var(--hc-muted)] cursor-pointer"
+              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl hover:bg-[var(--hc-surface-2)] text-[var(--hc-muted)] cursor-pointer"
             >
               {colorMode === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" />
@@ -1092,7 +1227,7 @@ export function HydCircleApp() {
               <button
                 type="button"
                 onClick={() => setShowNotifications((v) => !v)}
-                className="relative p-2 rounded-xl hover:bg-[var(--hc-surface-2)] text-[var(--hc-muted)] cursor-pointer"
+                className="relative min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl hover:bg-[var(--hc-surface-2)] text-[var(--hc-muted)] cursor-pointer"
                 title="Notifications"
               >
                 <Bell className="w-4 h-4" />
@@ -1250,6 +1385,27 @@ export function HydCircleApp() {
             </div>
           )}
 
+          {currentUser.is_suspended && (
+            <div
+              role="alert"
+              data-testid="suspended-banner"
+              className="p-4 rounded-2xl bg-rose-500/12 border border-rose-500/35 text-rose-600 [html[data-mode=dark]_&]:text-rose-300 flex items-start gap-3"
+            >
+              <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-rose-500" />
+              <div className="space-y-1 text-xs">
+                <p className="font-bold text-sm">Account Suspended</p>
+                <p className="leading-relaxed">
+                  Creating posts, Public Stories, comments, and direct messages is currently disabled on your account.
+                </p>
+                {currentUser.suspended_reason && (
+                  <p className="font-medium">
+                    Reason: {currentUser.suspended_reason}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* PUBLIC FEED */}
           {activeTab === 'public' && (
             <>
@@ -1260,14 +1416,18 @@ export function HydCircleApp() {
                 onCreateMoment={handleCreateMoment}
                 onDeleteMoment={handleDeleteMoment}
                 onSelectUser={(p) => setPopupUser(p)}
+                onNotify={showToast}
               />
 
-              <Composer
-                currentUser={currentUser}
-                visibility="public"
-                channels={channels}
-                onPublish={handlePublishPost}
-              />
+              {!currentUser.is_suspended && (
+                <Composer
+                  currentUser={currentUser}
+                  visibility="public"
+                  channels={channels}
+                  onPublish={handlePublishPost}
+                  onNotify={showToast}
+                />
+              )}
 
               {/* For You / Latest + Mobile Search */}
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1325,13 +1485,16 @@ export function HydCircleApp() {
           {/* PRIVATE FEED (Opens straight into composer — no friends list at top!) */}
           {activeTab === 'private' && (
             <>
-              <Composer
-                currentUser={currentUser}
-                visibility="private"
-                channels={channels}
-                placeholder="Share a private update strictly with your accepted Friends..."
-                onPublish={handlePublishPost}
-              />
+              {!currentUser.is_suspended && (
+                <Composer
+                  currentUser={currentUser}
+                  visibility="private"
+                  channels={channels}
+                  placeholder="Share a private update strictly with your accepted Friends..."
+                  onPublish={handlePublishPost}
+                  onNotify={showToast}
+                />
+              )}
 
               {privateFeedPosts.length === 0 ? (
                 <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-8 text-center space-y-2">
@@ -1402,6 +1565,7 @@ export function HydCircleApp() {
               onSendMessage={handleSendMessage}
               onRespondRequest={handleRespondDmRequest}
               onSelectUser={(p) => setPopupUser(p)}
+              onNotify={showToast}
             />
           )}
 
@@ -1425,6 +1589,7 @@ export function HydCircleApp() {
                 setCurrentUser(null);
               }}
               renderPost={renderPostCard}
+              onNotify={showToast}
             />
           )}
         </main>
@@ -1502,19 +1667,19 @@ export function HydCircleApp() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--hc-surface)]/95 backdrop-blur-md border-t border-[var(--hc-border)] px-2 py-1.5 flex items-center justify-around">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--hc-surface)]/95 backdrop-blur-md border-t border-[var(--hc-border)] px-1 sm:px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-between gap-0.5">
         {navItems.map((item) => {
           if (item.id === 'messages') {
             return (
               <Link
                 key={item.id}
                 href="/messages"
-                className="relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-semibold text-[var(--hc-muted)]"
+                className="relative flex-1 min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 sm:px-2 py-1 rounded-xl text-[10px] font-semibold text-[var(--hc-muted)]"
               >
                 {item.icon}
-                <span>{item.label.split(' ')[0]}</span>
+                <span className="truncate max-w-full">{item.label.split(' ')[0]}</span>
                 {item.badge != null && (
-                  <span className="absolute top-0 right-1 w-3.5 h-3.5 rounded-full bg-rose-500 text-white text-[9px] flex items-center justify-center">
+                  <span className="absolute top-0.5 right-1 w-3.5 h-3.5 rounded-full bg-rose-500 text-white text-[9px] flex items-center justify-center">
                     {item.badge}
                   </span>
                 )}
@@ -1530,14 +1695,14 @@ export function HydCircleApp() {
                 setActiveTab(item.id);
                 if (item.id !== 'channels') setActiveChannelId(null);
               }}
-              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+              className={`relative flex-1 min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 sm:px-2 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
                 active ? 'text-[var(--hc-accent)]' : 'text-[var(--hc-muted)]'
               }`}
             >
               {item.icon}
-              <span>{item.label.split(' ')[0]}</span>
+              <span className="truncate max-w-full">{item.label.split(' ')[0]}</span>
               {item.badge != null && (
-                <span className="absolute top-0 right-1 w-3.5 h-3.5 rounded-full bg-rose-500 text-white text-[9px] flex items-center justify-center">
+                <span className="absolute top-0.5 right-1 w-3.5 h-3.5 rounded-full bg-rose-500 text-white text-[9px] flex items-center justify-center">
                   {item.badge}
                 </span>
               )}
@@ -1598,7 +1763,7 @@ export function HydCircleApp() {
 
       {/* Toast Banner */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 z-50 px-4 py-2.5 rounded-xl bg-[var(--hc-text)] text-[var(--hc-bg)] text-xs font-semibold shadow-xl">
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-[var(--hc-text)] text-[var(--hc-bg)] text-xs font-semibold shadow-xl">
           {toast}
         </div>
       )}

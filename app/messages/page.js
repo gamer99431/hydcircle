@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
@@ -14,7 +14,7 @@ export default function MessagesPage() {
   const [activePeerId, setActivePeerId] = useState(null);
   const [text, setText] = useState('');
 
-  async function loadData(uid) {
+  const loadData = useCallback(async (uid) => {
     const [{ data: profs }, { data: frs }, { data: msgs }] = await Promise.all([
       supabase.from('profiles').select('id, username, avatar_emoji, dm_policy, account_privacy').neq('id', uid),
       supabase.from('friendships').select('*').eq('status', 'accepted').or(`requester_id.eq.${uid},addressee_id.eq.${uid}`),
@@ -25,8 +25,10 @@ export default function MessagesPage() {
     setPeople(profs || []);
     setFriends(friendIds);
     setMessages(msgs || []);
-    if (!activePeerId && profs?.length) setActivePeerId(profs[0].id);
-  }
+    if (profs?.length) {
+      setActivePeerId(prev => prev || profs[0].id);
+    }
+  }, []);
 
   useEffect(() => {
     let channel;
@@ -44,7 +46,7 @@ export default function MessagesPage() {
         .subscribe();
     });
     return () => { if (channel) supabase.removeChannel(channel); };
-  }, [router]);
+  }, [router, loadData]);
 
   const incomingRequests = messages.filter(m => m.receiver_id === me?.id && m.status === 'pending');
 
@@ -90,52 +92,111 @@ export default function MessagesPage() {
   );
 
   return (
-    <main className="min-h-screen bg-[#f6f7fb] text-gray-900 pb-12">
-      <header className="sticky top-0 bg-white border-b border-gray-200 px-4 h-14 flex items-center justify-between max-w-3xl mx-auto">
-        <Link href="/" className="font-bold text-sm text-violet-700">&larr; Back to Feed</Link>
-        <span className="font-bold text-sm">Messages</span>
-        <Link href="/people" className="text-xs font-semibold text-gray-600 hover:text-violet-700">People</Link>
+    <main className="min-h-screen bg-[var(--hc-bg)] text-[var(--hc-text)] pb-[calc(2rem+env(safe-area-inset-bottom))] overflow-x-clip">
+      <header className="sticky top-0 z-20 bg-[var(--hc-surface)]/95 backdrop-blur-md border-b border-[var(--hc-border)]">
+        <div className="max-w-3xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
+          <Link
+            href="/"
+            className="inline-flex items-center min-h-[40px] px-2 -ml-2 rounded-xl font-bold text-xs sm:text-sm text-[var(--hc-accent)] hover:bg-[var(--hc-surface-2)] transition"
+          >
+            &larr; Back to Feed
+          </Link>
+          <span className="font-bold text-sm">Messages</span>
+          <Link
+            href="/"
+            className="inline-flex items-center min-h-[40px] px-2 -mr-2 rounded-xl text-xs font-semibold text-[var(--hc-muted)] hover:text-[var(--hc-accent)] hover:bg-[var(--hc-surface-2)] transition"
+          >
+            Home
+          </Link>
+        </div>
       </header>
 
-      <div className="max-w-3xl mx-auto px-4 py-5">
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden grid grid-cols-1 sm:grid-cols-3 min-h-[460px]">
+      <div className="max-w-3xl mx-auto px-3 sm:px-4 py-4 sm:py-5">
+        <div className="bg-[var(--hc-surface)] rounded-2xl border border-[var(--hc-border)] shadow-sm overflow-hidden grid grid-cols-1 sm:grid-cols-3 min-h-[460px]">
           {/* Sidebar: Inbox vs Requests */}
-          <aside className="border-b sm:border-b-0 sm:border-r border-gray-200 bg-gray-50/60">
-            <div className="p-3 border-b border-gray-200 grid grid-cols-2 gap-1 bg-gray-100 m-3 rounded-xl text-xs font-semibold">
-              <button onClick={() => setSubTab('inbox')} className={`py-1.5 rounded-lg ${subTab === 'inbox' ? 'bg-white text-violet-700 shadow-sm' : 'text-gray-500'}`}>Inbox</button>
-              <button onClick={() => setSubTab('requests')} className={`py-1.5 rounded-lg ${subTab === 'requests' ? 'bg-white text-violet-700 shadow-sm' : 'text-gray-500'}`}>Requests ({incomingRequests.length})</button>
+          <aside className="border-b sm:border-b-0 sm:border-r border-[var(--hc-border)] bg-[var(--hc-surface-2)]">
+            <div className="p-1.5 grid grid-cols-2 gap-1 bg-[var(--hc-bg)] border border-[var(--hc-border)] m-3 rounded-xl text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setSubTab('inbox')}
+                className={`min-h-[36px] py-1.5 rounded-lg transition cursor-pointer ${
+                  subTab === 'inbox'
+                    ? 'bg-[var(--hc-accent)] text-white shadow-xs'
+                    : 'text-[var(--hc-muted)] hover:text-[var(--hc-text)]'
+                }`}
+              >
+                Inbox
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('requests')}
+                className={`min-h-[36px] py-1.5 rounded-lg transition cursor-pointer ${
+                  subTab === 'requests'
+                    ? 'bg-[var(--hc-accent)] text-white shadow-xs'
+                    : 'text-[var(--hc-muted)] hover:text-[var(--hc-text)]'
+                }`}
+              >
+                Requests ({incomingRequests.length})
+              </button>
             </div>
 
             {subTab === 'requests' ? (
-              <div className="divide-y divide-gray-100">
+              <div className="divide-y divide-[var(--hc-border)]">
                 {incomingRequests.length === 0 ? (
-                  <p className="p-4 text-xs text-gray-400 text-center">No pending DM requests.</p>
+                  <p className="p-4 text-xs text-[var(--hc-muted)] text-center">
+                    No pending DM requests.
+                  </p>
                 ) : incomingRequests.map(req => {
                   const sender = people.find(p => p.id === req.sender_id);
                   return (
                     <div key={req.id} className="p-3 space-y-2">
-                      <p className="text-xs font-bold">{sender?.avatar_emoji || '🦊'} @{sender?.username || 'member'}</p>
-                      <p className="text-xs text-gray-600 bg-white border border-gray-200 rounded-lg p-2">{req.content}</p>
+                      <p className="text-xs font-bold">
+                        {sender?.avatar_emoji || '🦊'} @{sender?.username || 'member'}
+                      </p>
+                      <p className="text-xs text-[var(--hc-muted)] bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-lg p-2">
+                        {req.content}
+                      </p>
                       <div className="flex gap-1.5">
-                        <button onClick={() => handleRequestAction(req.id, req.sender_id, true)} className="flex-1 bg-violet-700 text-white text-xs font-semibold py-1.5 rounded-lg">Accept</button>
-                        <button onClick={() => handleRequestAction(req.id, req.sender_id, false)} className="flex-1 bg-gray-200 text-gray-700 text-xs font-semibold py-1.5 rounded-lg">Decline</button>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestAction(req.id, req.sender_id, true)}
+                          className="flex-1 min-h-[36px] bg-[var(--hc-accent)] text-white text-xs font-semibold py-1.5 rounded-lg hover:opacity-90 cursor-pointer"
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestAction(req.id, req.sender_id, false)}
+                          className="flex-1 min-h-[36px] bg-[var(--hc-surface)] border border-[var(--hc-border)] text-[var(--hc-text)] text-xs font-semibold py-1.5 rounded-lg hover:border-rose-500/40 cursor-pointer"
+                        >
+                          Decline
+                        </button>
                       </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="divide-y divide-gray-100">
+              <div className="divide-y divide-[var(--hc-border)] max-h-60 sm:max-h-[420px] overflow-y-auto">
                 {people.map(p => (
                   <button
+                    type="button"
                     key={p.id}
                     onClick={() => setActivePeerId(p.id)}
-                    className={`w-full text-left px-3 py-2.5 flex items-center gap-2.5 ${activePeerId === p.id ? 'bg-violet-50 border-l-2 border-violet-700' : 'hover:bg-gray-100'}`}
+                    className={`w-full text-left px-3 py-2.5 min-h-[48px] flex items-center gap-2.5 transition cursor-pointer ${
+                      activePeerId === p.id
+                        ? 'bg-[var(--hc-accent-soft)] border-l-2 border-[var(--hc-accent)]'
+                        : 'hover:bg-[var(--hc-surface)]'
+                    }`}
                   >
-                    <span className="w-8 h-8 rounded-full bg-violet-100 flex items-center justify-center">{p.avatar_emoji || '🦊'}</span>
+                    <span className="w-8 h-8 rounded-full bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] flex items-center justify-center shrink-0">
+                      {p.avatar_emoji || '🦊'}
+                    </span>
                     <div className="min-w-0">
                       <p className="text-xs font-bold truncate">@{p.username}</p>
-                      <p className="text-[11px] text-gray-400">{friends.includes(p.id) ? 'Friends' : 'Member'}</p>
+                      <p className="text-[11px] text-[var(--hc-muted)]">
+                        {friends.includes(p.id) ? 'Friends' : 'Member'}
+                      </p>
                     </div>
                   </button>
                 ))}
@@ -144,11 +205,13 @@ export default function MessagesPage() {
           </aside>
 
           {/* Active Chat */}
-          <section className="sm:col-span-2 flex flex-col justify-between">
-            <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-              <span className="text-sm font-bold">{activePeer ? `@${activePeer.username}` : 'Select a conversation'}</span>
+          <section className="sm:col-span-2 flex flex-col justify-between min-w-0">
+            <div className="px-4 py-3 border-b border-[var(--hc-border)] flex items-center justify-between gap-2">
+              <span className="text-sm font-bold truncate">
+                {activePeer ? `@${activePeer.username}` : 'Select a conversation'}
+              </span>
               {activePeer && (
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-violet-50 text-violet-700">
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] border border-[var(--hc-accent-border)] shrink-0">
                   {friends.includes(activePeer.id) ? 'Friends' : 'DM Request'}
                 </span>
               )}
@@ -159,7 +222,13 @@ export default function MessagesPage() {
                 const isMe = m.sender_id === me?.id;
                 return (
                   <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs sm:text-sm ${isMe ? 'bg-violet-700 text-white' : 'bg-gray-100 text-gray-800'}`}>
+                    <div
+                      className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs sm:text-sm break-words ${
+                        isMe
+                          ? 'bg-[var(--hc-accent)] text-white'
+                          : 'bg-[var(--hc-surface-2)] border border-[var(--hc-border)] text-[var(--hc-text)]'
+                      }`}
+                    >
                       {m.content}
                     </div>
                   </div>
@@ -167,14 +236,22 @@ export default function MessagesPage() {
               })}
             </div>
 
-            <form onSubmit={handleSend} className="p-3 border-t border-gray-100 flex gap-2 bg-gray-50/50">
+            <form
+              onSubmit={handleSend}
+              className="p-3 border-t border-[var(--hc-border)] flex gap-2 bg-[var(--hc-surface-2)]"
+            >
               <input
                 value={text}
                 onChange={e => setText(e.target.value)}
                 placeholder="Write a message..."
-                className="flex-1 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs sm:text-sm focus:border-violet-600 focus:outline-none"
+                className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface)] text-[var(--hc-text)] px-3 py-2 text-xs sm:text-sm focus:border-[var(--hc-accent)] focus:outline-none"
               />
-              <button type="submit" className="bg-violet-700 hover:bg-violet-800 text-white text-xs font-semibold px-4 py-2 rounded-xl">Send</button>
+              <button
+                type="submit"
+                className="min-h-[40px] bg-[var(--hc-accent)] hover:opacity-90 text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer shrink-0"
+              >
+                Send
+              </button>
             </form>
           </section>
         </div>

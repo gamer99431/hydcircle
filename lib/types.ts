@@ -4,6 +4,9 @@ export type DmPolicy = 'requests' | 'everyone';
 export type PostVisibility = 'public' | 'private';
 export type ThemePaletteId = 'violet' | 'coral' | 'gold' | 'mint';
 export type ColorMode = 'light' | 'dark';
+export type UserRole = 'founder' | 'co_founder' | 'admin' | 'member';
+export type ReportStatus = 'open' | 'resolved' | 'dismissed';
+export type AuthProvider = 'email' | 'phone' | 'google' | 'facebook' | 'instagram';
 
 export interface ProfileSocials {
   instagram?: string;
@@ -28,6 +31,14 @@ export interface Profile {
   dm_policy: DmPolicy;
   interests: string[];
   socials: ProfileSocials;
+  role?: UserRole;
+  is_suspended?: boolean;
+  suspended_reason?: string | null;
+  suspended_at?: string | null;
+  phone?: string | null;
+  auth_provider?: AuthProvider;
+  instagram_id?: string | null;
+  profile_completed?: boolean;
   created_at: string;
 }
 
@@ -140,6 +151,8 @@ export interface DirectMessage {
   created_at: string;
 }
 
+export type MomentMediaType = 'image' | 'video' | '';
+
 export interface Moment {
   id: string;
   author_id: string;
@@ -147,6 +160,8 @@ export interface Moment {
   emoji: string;
   bg_gradient: string;
   image_url?: string | null;
+  media_url?: string | null;
+  media_type?: MomentMediaType;
   created_at: string;
 }
 
@@ -154,6 +169,29 @@ export interface BlockRecord {
   blocker_id: string;
   blocked_id: string;
   created_at?: string;
+}
+
+export interface Report {
+  id: string;
+  reporter_id: string;
+  post_id: string;
+  reason: string;
+  status: ReportStatus;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  resolution_note?: string | null;
+  created_at: string;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actor_id: string;
+  actor_role: UserRole;
+  action: string;
+  target_type: 'profile' | 'post' | 'comment' | 'moment' | 'channel' | 'report' | string;
+  target_id: string;
+  details: Record<string, unknown>;
+  created_at: string;
 }
 
 export type ActiveTab =

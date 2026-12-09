@@ -2,7 +2,7 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'HydCircle — Hyderabad Live Community',
+    name: 'HydCircle',
     short_name: 'HydCircle',
     description:
       'Connect with Hyderabad techies, AI builders, startups, foodies, gamers, and local circles.',
@@ -13,15 +13,21 @@ export default function manifest(): MetadataRoute.Manifest {
     orientation: 'portrait',
     icons: [
       {
-        src: '/hydcircle-emblem.png',
+        src: '/icons/icon-192.png',
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/icons/icon-512.png',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/hydcircle-mark.svg',
-        sizes: 'any',
-        type: 'image/svg+xml',
+        src: '/icons/icon-512-maskable.png',
+        sizes: '512x512',
+        type: 'image/png',
         purpose: 'maskable',
       },
     ],

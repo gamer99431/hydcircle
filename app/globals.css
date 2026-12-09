@@ -6,6 +6,7 @@
    ========================================================= */
 
 :root {
+  color-scheme: light;
   --hc-bg: #f4f5f9;
   --hc-surface: #ffffff;
   --hc-surface-2: #f8f9fc;
@@ -18,25 +19,29 @@
 }
 
 /* Light mode palette accents */
-:root[data-palette="violet"] {
+:root[data-palette="violet"],
+:root[data-theme="violet"] {
   --hc-accent: #7c3aed;
   --hc-accent-soft: rgba(124, 58, 237, 0.11);
   --hc-accent-border: rgba(124, 58, 237, 0.32);
 }
 
-:root[data-palette="coral"] {
+:root[data-palette="coral"],
+:root[data-theme="coral"] {
   --hc-accent: #ea580c;
   --hc-accent-soft: rgba(234, 88, 12, 0.11);
   --hc-accent-border: rgba(234, 88, 12, 0.32);
 }
 
-:root[data-palette="gold"] {
+:root[data-palette="gold"],
+:root[data-theme="gold"] {
   --hc-accent: #b45309;
   --hc-accent-soft: rgba(180, 83, 9, 0.12);
   --hc-accent-border: rgba(180, 83, 9, 0.32);
 }
 
-:root[data-palette="mint"] {
+:root[data-palette="mint"],
+:root[data-theme="mint"] {
   --hc-accent: #059669;
   --hc-accent-soft: rgba(5, 150, 105, 0.11);
   --hc-accent-border: rgba(5, 150, 105, 0.32);
@@ -44,6 +49,7 @@
 
 /* Low-glare Dark Mode surfaces per palette */
 :root[data-mode="dark"] {
+  color-scheme: dark;
   --hc-bg: #0c0f17;
   --hc-surface: #141925;
   --hc-surface-2: rgba(255, 255, 255, 0.045);
@@ -55,7 +61,8 @@
   --hc-accent-border: rgba(139, 92, 246, 0.38);
 }
 
-:root[data-mode="dark"][data-palette="coral"] {
+:root[data-mode="dark"][data-palette="coral"],
+:root[data-mode="dark"][data-theme="coral"] {
   --hc-bg: #121215;
   --hc-surface: #1a1a1f;
   --hc-surface-2: rgba(255, 255, 255, 0.045);
@@ -65,7 +72,8 @@
   --hc-accent-border: rgba(249, 112, 89, 0.38);
 }
 
-:root[data-mode="dark"][data-palette="gold"] {
+:root[data-mode="dark"][data-palette="gold"],
+:root[data-mode="dark"][data-theme="gold"] {
   --hc-bg: #12110e;
   --hc-surface: #1c1a15;
   --hc-surface-2: rgba(255, 245, 220, 0.045);
@@ -75,7 +83,8 @@
   --hc-accent-border: rgba(234, 179, 8, 0.36);
 }
 
-:root[data-mode="dark"][data-palette="mint"] {
+:root[data-mode="dark"][data-palette="mint"],
+:root[data-mode="dark"][data-theme="mint"] {
   --hc-bg: #0b1412;
   --hc-surface: #11201c;
   --hc-surface-2: rgba(210, 255, 240, 0.045);
@@ -111,4 +120,100 @@ body {
 /* Keep transparent brand logo crisp on dark surfaces with zero white box */
 :root[data-mode="dark"] .hc-logo-img {
   filter: brightness(1.45) saturate(1.15) drop-shadow(0 0 10px rgba(139, 92, 246, 0.28));
+}
+
+/* =========================================================
+   Animated BrandMark & Top-Bar Live Online Pill
+   ========================================================= */
+@keyframes hc-brand-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes hc-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hc-glyph-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.12) rotate(5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes hc-wordmark-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.hc-brand-float {
+  animation: hc-brand-float 3.4s ease-in-out infinite;
+}
+
+.hc-orbit-spin {
+  animation: hc-orbit-spin 8s linear infinite;
+}
+
+.hc-glyph-pop {
+  animation: hc-glyph-pop 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.hc-wordmark-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--hc-text) 0%,
+    var(--hc-accent) 45%,
+    #f59e0b 65%,
+    var(--hc-text) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: hc-wordmark-shimmer 6s ease-in-out infinite;
+}
+
+.hc-online-pill {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #047857;
+}
+
+:root[data-mode="dark"] .hc-online-pill {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.32);
+  color: #34d399;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hc-brand-float,
+  .hc-orbit-spin,
+  .hc-glyph-pop,
+  .hc-wordmark-shimmer {
+    animation: none;
+  }
 }

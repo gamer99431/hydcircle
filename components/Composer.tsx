@@ -27,7 +27,11 @@ import {
   extractHashtags,
   inferInterestFromText,
 } from '@/lib/constants';
-import { uploadMediaFile, formatBytes } from '@/lib/media';
+import {
+  uploadMediaFile,
+  formatBytes,
+  isSafePersistedMediaUrl,
+} from '@/lib/media';
 import { Avatar } from './Avatar';
 
 interface ComposerProps {
@@ -43,6 +47,7 @@ interface ComposerProps {
     channel_id: string | null;
     attachments: PostAttachment[];
   }) => Promise<void>;
+  onNotify?: (message: string) => void;
 }
 
 type CardPanel =
@@ -62,11 +67,14 @@ export function Composer({
   activeChannel = null,
   placeholder,
   onPublish,
+  onNotify,
 }: ComposerProps) {
   const [content, setContent] = useState('');
   const [attachments, setAttachments] = useState<PostAttachment[]>([]);
   const [activePanel, setActivePanel] = useState<CardPanel>(null);
   const [posting, setPosting] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Voice recording
   const [recording, setRecording] = useState(false);
@@ -109,54 +117,87 @@ export function Composer({
     channels.find((c) => detectedTags.includes(c.slug.toLowerCase())) ??
     null;
 
+  function reportUploadFailure(err: unknown) {
+    const message =
+      err instanceof Error ? err.message : 'Media upload failed. Please try again.';
+    setUploadError(message);
+    onNotify?.(message);
+  }
+
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const url = await uploadMediaFile({
-      file,
-      filename: file.name,
-      folder: 'posts',
-      userId: currentUser.id,
-      compressImageMaxDim: 1280,
-    });
-    setAttachments((prev) => [...prev, { type: 'image', name: file.name, url }]);
     e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const url = await uploadMediaFile({
+        file,
+        filename: file.name,
+        folder: 'posts',
+        userId: currentUser.id,
+        compressImageMaxDim: 1280,
+      });
+      if (!isSafePersistedMediaUrl(url)) {
+        throw new Error('Upload produced an invalid media URL.');
+      }
+      setAttachments((prev) => [...prev, { type: 'image', name: file.name, url }]);
+    } catch (err) {
+      reportUploadFailure(err);
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function handleVideoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 14 * 1024 * 1024) {
-      alert('Please pick a video clip under 14 MB.');
-      return;
-    }
-    const url = await uploadMediaFile({
-      file,
-      filename: file.name,
-      folder: 'posts',
-      userId: currentUser.id,
-    });
-    setAttachments((prev) => [...prev, { type: 'video', name: file.name, url }]);
     e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const url = await uploadMediaFile({
+        file,
+        filename: file.name,
+        folder: 'posts',
+        userId: currentUser.id,
+      });
+      if (!isSafePersistedMediaUrl(url)) {
+        throw new Error('Upload produced an invalid video URL.');
+      }
+      setAttachments((prev) => [...prev, { type: 'video', name: file.name, url }]);
+    } catch (err) {
+      reportUploadFailure(err);
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const url =
-      file.size <= 14 * 1024 * 1024
-        ? await uploadMediaFile({
-            file,
-            filename: file.name,
-            folder: 'posts',
-            userId: currentUser.id,
-          })
-        : undefined;
-    setAttachments((prev) => [
-      ...prev,
-      { type: 'file', name: file.name, sizeLabel: formatBytes(file.size), url },
-    ]);
     e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const url = await uploadMediaFile({
+        file,
+        filename: file.name,
+        folder: 'posts',
+        userId: currentUser.id,
+      });
+      if (!isSafePersistedMediaUrl(url)) {
+        throw new Error('Upload produced an invalid file URL.');
+      }
+      setAttachments((prev) => [
+        ...prev,
+        { type: 'file', name: file.name, sizeLabel: formatBytes(file.size), url },
+      ]);
+    } catch (err) {
+      reportUploadFailure(err);
+    } finally {
+      setUploading(false);
+    }
   }
 
   function handleFolderUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -185,6 +226,7 @@ export function Composer({
       if (timerRef.current) clearInterval(timerRef.current);
       return;
     }
+    setUploadError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -197,22 +239,34 @@ export function Composer({
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        const url = await uploadMediaFile({
-          file: blob,
-          filename: `voice-${Date.now()}.webm`,
-          folder: 'posts',
-          userId: currentUser.id,
-        });
-        setAttachments((prev) => [
-          ...prev,
-          {
-            type: 'audio',
-            name: `Voice note (${elapsed}s)`,
-            url,
-            durationSec: elapsed,
-          },
-        ]);
+        const audioMime = (recorder.mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: audioMime });
+        setUploading(true);
+        try {
+          const url = await uploadMediaFile({
+            file: blob,
+            filename: `voice-${Date.now()}.webm`,
+            folder: 'posts',
+            userId: currentUser.id,
+            contentType: audioMime,
+          });
+          if (!isSafePersistedMediaUrl(url)) {
+            throw new Error('Upload produced an invalid audio URL.');
+          }
+          setAttachments((prev) => [
+            ...prev,
+            {
+              type: 'audio',
+              name: `Voice note (${elapsed}s)`,
+              url,
+              durationSec: elapsed,
+            },
+          ]);
+        } catch (err) {
+          reportUploadFailure(err);
+        } finally {
+          setUploading(false);
+        }
       };
 
       mediaRecorderRef.current = recorder;
@@ -223,7 +277,9 @@ export function Composer({
         setRecordSecs(elapsed);
       }, 1000);
     } catch {
-      alert('Microphone permission is required to record voice notes.');
+      reportUploadFailure(
+        new Error('Microphone permission is required to record voice notes.')
+      );
     }
   }
 
@@ -234,25 +290,36 @@ export function Composer({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!content.trim() && attachments.length === 0) return;
+    if (uploading || (!content.trim() && attachments.length === 0)) return;
+
+    const safeAttachments = attachments.filter((a) => {
+      if (a.type === 'image' || a.type === 'video' || a.type === 'audio') {
+        return isSafePersistedMediaUrl(a.url);
+      }
+      if (a.type === 'file' && a.url) {
+        return isSafePersistedMediaUrl(a.url);
+      }
+      return true;
+    });
 
     setPosting(true);
     let interest = matchedChannel?.interest || inferInterestFromText(content, currentUser.interests?.[0] || 'food');
-    if (attachments.some((a) => a.type === 'job_referral')) interest = 'tech';
-    if (attachments.some((a) => a.type === 'gaming_lfg')) interest = 'gaming';
-    if (attachments.some((a) => a.type === 'food_rating')) interest = 'food';
-    if (attachments.some((a) => a.type === 'meetup_rsvp')) interest = 'meetups';
+    if (safeAttachments.some((a) => a.type === 'job_referral')) interest = 'tech';
+    if (safeAttachments.some((a) => a.type === 'gaming_lfg')) interest = 'gaming';
+    if (safeAttachments.some((a) => a.type === 'food_rating')) interest = 'food';
+    if (safeAttachments.some((a) => a.type === 'meetup_rsvp')) interest = 'meetups';
 
     await onPublish({
       content: content.trim(),
       interest,
       visibility,
       channel_id: matchedChannel?.id ?? null,
-      attachments,
+      attachments: safeAttachments,
     });
 
     setContent('');
     setAttachments([]);
+    setUploadError(null);
     setActivePanel(null);
     setPosting(false);
   }
@@ -296,6 +363,26 @@ export function Composer({
             }
             className="w-full resize-none rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--hc-accent)] placeholder:text-[var(--hc-muted)]"
           />
+
+          {/* Upload status & error feedback */}
+          {uploading && (
+            <div className="text-xs px-3 py-2 rounded-xl bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] text-[var(--hc-accent)] font-medium">
+              Uploading media to HydCircle Storage...
+            </div>
+          )}
+          {uploadError && (
+            <div className="flex items-center justify-between gap-2 text-xs px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-500">
+              <span>{uploadError}</span>
+              <button
+                type="button"
+                onClick={() => setUploadError(null)}
+                className="p-0.5 hover:opacity-80 cursor-pointer shrink-0"
+                aria-label="Dismiss upload error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Auto-detected #channel & topic indicator (no dropdowns!) */}
           {(matchedChannel || detectedTags.length > 0) && (
@@ -802,11 +889,11 @@ export function Composer({
 
         <button
           type="submit"
-          disabled={posting || (!content.trim() && attachments.length === 0)}
+          disabled={posting || uploading || (!content.trim() && attachments.length === 0)}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--hc-accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-45 transition cursor-pointer ml-auto"
         >
           <Send className="w-3.5 h-3.5" />
-          {posting ? 'Posting...' : 'Post'}
+          {uploading ? 'Uploading...' : posting ? 'Posting...' : 'Post'}
         </button>
 
         {/* Hidden file inputs */}

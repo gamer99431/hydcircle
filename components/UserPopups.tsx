@@ -63,7 +63,7 @@ export function UserActionPopup({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xs bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-4 shadow-2xl space-y-3"
+        className="w-full max-w-xs max-h-[90dvh] overflow-y-auto bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-4 shadow-2xl space-y-3"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -283,7 +283,7 @@ export function UserProfileModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[88vh] overflow-y-auto bg-[var(--hc-bg)] border border-[var(--hc-border)] rounded-3xl shadow-2xl"
+        className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto bg-[var(--hc-bg)] border border-[var(--hc-border)] rounded-3xl shadow-2xl"
       >
         <div className="sticky top-0 z-10 bg-[var(--hc-surface)] border-b border-[var(--hc-border)] px-5 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -396,7 +396,7 @@ export function UserProfileModal({
           </div>
 
           {/* Profile Tabs */}
-          <div className="inline-flex rounded-xl bg-[var(--hc-surface)] border border-[var(--hc-border)] p-1 text-xs font-semibold">
+          <div className="flex flex-wrap gap-1 rounded-xl bg-[var(--hc-surface)] border border-[var(--hc-border)] p-1 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setTab('all')}
@@ -495,7 +495,7 @@ export function ReportPostModal({
           onClose();
         }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4 shadow-2xl"
+        className="w-full max-w-sm max-h-[90dvh] overflow-y-auto bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4 shadow-2xl"
       >
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold flex items-center gap-1.5 text-rose-500">
