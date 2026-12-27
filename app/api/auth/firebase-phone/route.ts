@@ -3,41 +3,57 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { isSupabaseAdminConfigured } from '@/lib/supabase-admin';
 import { bridgeExternalAuthToSupabase } from '@/lib/supabase-session-bridge';
 
+const MAX_ID_TOKEN_LENGTH = 8192;
+const JWT_THREE_SEGMENT_RE =
+  /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL(
     'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
   )
 );
 
+function jsonNoStore(payload: Record<string, unknown>, status = 200) {
+  return NextResponse.json(payload, {
+    status,
+    headers: {
+      'Cache-Control': 'no-store, max-age=0',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 export async function POST(request: Request) {
-  let body: { idToken?: unknown } = {};
+  let body: { idToken?: unknown };
   try {
     body = (await request.json()) as { idToken?: unknown };
   } catch {
-    return NextResponse.json(
-      { error: 'Invalid JSON request body.' },
-      { status: 400 }
-    );
+    return jsonNoStore({ error: 'Invalid JSON request body.' }, 400);
   }
 
-  const idToken =
-    typeof body.idToken === 'string' ? body.idToken.trim() : '';
+  const idToken = typeof body?.idToken === 'string' ? body.idToken.trim() : '';
   if (!idToken) {
-    return NextResponse.json(
-      { error: 'Missing required Firebase idToken.' },
-      { status: 400 }
+    return jsonNoStore({ error: 'Missing verification token.' }, 400);
+  }
+
+  if (
+    idToken.length >= MAX_ID_TOKEN_LENGTH ||
+    !JWT_THREE_SEGMENT_RE.test(idToken)
+  ) {
+    return jsonNoStore(
+      { error: 'Malformed or oversized verification token.' },
+      400
     );
   }
 
-  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
+  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() ?? '';
   if (!projectId || !isSupabaseAdminConfigured()) {
-    return NextResponse.json(
+    return jsonNoStore(
       {
         error:
-          'Firebase Phone Auth server bridge is not configured yet. Set NEXT_PUBLIC_FIREBASE_PROJECT_ID and SUPABASE_SERVICE_ROLE_KEY.',
-        code: 'firebase_phone_bridge_unconfigured',
+          'Phone verification is temporarily unavailable. Please sign in with email.',
       },
-      { status: 503 }
+      503
     );
   }
 
@@ -45,42 +61,40 @@ export async function POST(request: Request) {
     const { payload } = await jwtVerify(idToken, FIREBASE_JWKS, {
       issuer: `https://securetoken.google.com/${projectId}`,
       audience: projectId,
-      algorithms: ['RS256'],
     });
 
-    const firebaseUid = typeof payload.sub === 'string' ? payload.sub : '';
-    const phoneNumber =
-      typeof payload.phone_number === 'string' ? payload.phone_number : '';
+    const sub = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+    const phone =
+      typeof payload.phone_number === 'string'
+        ? payload.phone_number.trim()
+        : '';
 
-    if (!firebaseUid || !phoneNumber.startsWith('+')) {
-      return NextResponse.json(
-        { error: 'Verified Firebase token does not contain a valid phone number.' },
-        { status: 401 }
+    if (!sub || !phone.startsWith('+')) {
+      return jsonNoStore(
+        { error: 'Verified mobile number was not found on token.' },
+        401
       );
     }
 
-    const digits = phoneNumber.replace(/\D/g, '');
-    const syntheticEmail = `phone.${digits}@phone.hydcircle.app`;
-
     const bridged = await bridgeExternalAuthToSupabase({
       provider: 'phone',
-      externalId: firebaseUid,
-      phone: phoneNumber,
-      syntheticEmail,
+      externalId: sub,
+      phone,
     });
 
-    return NextResponse.json({
+    return jsonNoStore({
       tokenHash: bridged.tokenHash,
       email: bridged.email,
       needsOnboarding: bridged.needsOnboarding,
-      phone: phoneNumber,
+      phone,
     });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Firebase token verification failed.';
-    return NextResponse.json(
-      { error: `Invalid or expired Firebase phone token: ${message}` },
-      { status: 401 }
+  } catch {
+    return jsonNoStore(
+      {
+        error:
+          'Invalid or expired phone verification token. Please request a fresh OTP.',
+      },
+      401
     );
   }
 }

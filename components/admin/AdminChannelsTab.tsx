@@ -1,314 +1,438 @@
 'use client';
 
-import { useState } from 'react';
-import {
-  Hash,
-  Plus,
-  Pencil,
-  Trash2,
-  Check,
-  X,
-  AlertTriangle,
-} from 'lucide-react';
-import type { Channel, Post, Profile } from '@/lib/types';
-import { INTERESTS, getInterestMeta } from '@/lib/constants';
+import { useMemo, useState } from 'react';
+import { Edit3, Hash, Plus, Trash2, X } from 'lucide-react';
+import { sanitizeChannelSlug } from '@/components/ChannelsView';
+import { INTERESTS } from '@/lib/constants';
+import { supabase } from '@/lib/supabase';
+import type { AdminAuditLog, Channel, Post } from '@/lib/types';
 
 interface AdminChannelsTabProps {
+  actorId: string;
   channels: Channel[];
   posts: Post[];
-  profilesById: Record<string, Profile>;
-  busyId: string | null;
-  onCreateChannel: (payload: {
-    slug: string;
-    interest: string;
-    description: string;
-  }) => Promise<boolean>;
-  onUpdateChannel: (
-    channel: Channel,
-    updates: { interest: string; description: string }
-  ) => Promise<boolean>;
-  onDeleteChannel: (channel: Channel) => Promise<void>;
+  isLocalPreview?: boolean;
+  onChannelCreated: (created: Channel) => void;
+  onChannelUpdated: (updated: Channel) => void;
+  onChannelDeleted: (channelId: string) => void;
+  onAuditLogged: (entry: AdminAuditLog) => void;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-export function AdminChannelsTab({
+export default function AdminChannelsTab({
+  actorId,
   channels,
   posts,
-  profilesById,
-  busyId,
-  onCreateChannel,
-  onUpdateChannel,
-  onDeleteChannel,
+  isLocalPreview = false,
+  onChannelCreated,
+  onChannelUpdated,
+  onChannelDeleted,
+  onAuditLogged,
+  onNotify,
 }: AdminChannelsTabProps) {
-  // Create form state
-  const [slug, setSlug] = useState('');
-  const [interest, setInterest] = useState<string>(INTERESTS[0].id);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [slugInput, setSlugInput] = useState('');
+  const [topic, setTopic] = useState<string>(INTERESTS[0].id);
   const [description, setDescription] = useState('');
-  const [creating, setCreating] = useState(false);
 
-  // Inline edit state
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editInterest, setEditInterest] = useState('');
+  const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
   const [editDesc, setEditDesc] = useState('');
+  const [editTopic, setEditTopic] = useState<string>(INTERESTS[0].id);
 
-  // In-page delete confirmation modal state
-  const [deletingChannel, setDeletingChannel] = useState<Channel | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Channel | null>(null);
 
-  async function handleCreateSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanSlug = slug
-      .trim()
-      .toLowerCase()
-      .replace(/^#+/, '')
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '');
-    if (cleanSlug.length < 2) return;
-
-    setCreating(true);
-    const ok = await onCreateChannel({
-      slug: cleanSlug,
-      interest,
-      description: description.trim(),
-    });
-    setCreating(false);
-    if (ok) {
-      setSlug('');
-      setDescription('');
+  const postCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const p of posts) {
+      for (const tag of p.hashtags) {
+        map[tag] = (map[tag] ?? 0) + 1;
+      }
     }
+    return map;
+  }, [posts]);
+
+  const effectiveSlug = sanitizeChannelSlug(slugInput || name);
+
+  async function logChannelAudit(
+    action: 'channel_created' | 'channel_updated' | 'channel_deleted',
+    slug: string,
+    details: Record<string, unknown>
+  ) {
+    const localEntry: AdminAuditLog = {
+      id: `local-audit-${crypto.randomUUID()}`,
+      actor_id: actorId,
+      action,
+      target_type: 'channel',
+      target_id: slug,
+      details,
+      created_at: new Date().toISOString(),
+    };
+    if (isLocalPreview) {
+      onAuditLogged(localEntry);
+      return;
+    }
+    const { data } = await supabase
+      .from('admin_audit_logs')
+      .insert({
+        actor_id: actorId,
+        action,
+        target_type: 'channel',
+        target_id: slug,
+        details,
+      })
+      .select('*')
+      .single();
+    onAuditLogged((data as AdminAuditLog | null) ?? localEntry);
   }
 
-  function startEdit(ch: Channel) {
-    setEditingId(ch.id);
-    setEditInterest(ch.interest);
-    setEditDesc(ch.description || '');
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim() || effectiveSlug.length < 2) {
+      onNotify('Enter a valid channel name and slug.', 'error');
+      return;
+    }
+    if (channels.some((c) => c.slug === effectiveSlug)) {
+      onNotify(`#${effectiveSlug} already exists.`, 'error');
+      return;
+    }
+
+    if (isLocalPreview) {
+      const created: Channel = {
+        id: `local-ch-${crypto.randomUUID()}`,
+        slug: effectiveSlug,
+        name: name.trim(),
+        topic,
+        description: description.trim(),
+        created_by: actorId,
+        created_at: new Date().toISOString(),
+      };
+      onChannelCreated(created);
+      await logChannelAudit('channel_created', effectiveSlug, {
+        name: created.name,
+        topic: created.topic,
+      });
+      setCreateOpen(false);
+      setName('');
+      setSlugInput('');
+      setDescription('');
+      onNotify(`Created #${effectiveSlug}!`, 'success');
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('channels')
+      .insert({
+        slug: effectiveSlug,
+        name: name.trim(),
+        topic,
+        description: description.trim(),
+        created_by: actorId,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      onNotify(error?.message || 'Could not create channel.', 'error');
+      return;
+    }
+
+    onChannelCreated(data as Channel);
+    await logChannelAudit('channel_created', effectiveSlug, {
+      name: name.trim(),
+      topic,
+    });
+    setCreateOpen(false);
+    setName('');
+    setSlugInput('');
+    setDescription('');
+    onNotify(`Created #${effectiveSlug}!`, 'success');
   }
 
-  async function saveEdit(ch: Channel) {
-    const ok = await onUpdateChannel(ch, {
-      interest: editInterest,
+  async function handleSaveEdit(ch: Channel) {
+    const updatedLocal: Channel = {
+      ...ch,
+      description: editDesc.trim(),
+      topic: editTopic,
+    };
+
+    if (!isLocalPreview) {
+      const { data, error } = await supabase
+        .from('channels')
+        .update({
+          description: updatedLocal.description,
+          topic: updatedLocal.topic,
+        })
+        .eq('id', ch.id)
+        .select('*')
+        .single();
+      if (error || !data) {
+        onNotify(error?.message || 'Could not update channel.', 'error');
+        return;
+      }
+      onChannelUpdated(data as Channel);
+    } else {
+      onChannelUpdated(updatedLocal);
+    }
+
+    await logChannelAudit('channel_updated', ch.slug, {
+      topic: editTopic,
       description: editDesc.trim(),
     });
-    if (ok) setEditingId(null);
+    setEditingChannel(null);
+    onNotify(`Updated #${ch.slug}.`, 'success');
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    if (!isLocalPreview) {
+      const { error } = await supabase
+        .from('channels')
+        .delete()
+        .eq('id', deleteTarget.id);
+      if (error) {
+        onNotify(error.message, 'error');
+        return;
+      }
+    }
+
+    const removedSlug = deleteTarget.slug;
+    onChannelDeleted(deleteTarget.id);
+    await logChannelAudit('channel_deleted', removedSlug, {});
+    setDeleteTarget(null);
+    onNotify(`Deleted #${removedSlug}.`, 'info');
   }
 
   return (
-    <div className="space-y-5">
-      {/* Create Channel Form */}
-      <form
-        onSubmit={handleCreateSubmit}
-        className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-4 sm:p-5 space-y-3"
-      >
+    <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold">Create Official Channel</h2>
-          <p className="text-xs text-[var(--hc-muted)]">
-            Launch a new Hyderabad community channel. Creation is recorded in the Admin Audit Log.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <div className="sm:col-span-4 relative">
-            <Hash className="w-3.5 h-3.5 text-[var(--hc-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={slug}
-              onChange={(e) => setSlug(e.target.value)}
-              required
-              placeholder="e.g. gachibowli-runners"
-              className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] pl-8 pr-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
-            />
-          </div>
-
-          <select
-            aria-label="Channel topic"
-            value={interest}
-            onChange={(e) => setInterest(e.target.value)}
-            className="sm:col-span-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs font-semibold outline-none focus:border-[var(--hc-accent)]"
-          >
-            {INTERESTS.map((it) => (
-              <option key={it.id} value={it.id}>
-                {it.emoji} {it.label}
-              </option>
-            ))}
-          </select>
-
-          <input
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Short channel description..."
-            className="sm:col-span-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
-          />
-
-          <button
-            type="submit"
-            disabled={creating || slug.trim().length < 2}
-            className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--hc-accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {creating ? 'Creating...' : 'Create'}
-          </button>
-        </div>
-      </form>
-
-      {/* Channel List */}
-      <section className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-4 sm:p-5 space-y-3">
-        <div>
-          <h2 className="text-base font-bold">
-            Active Channels ({channels.length})
+          <h2 className="text-base sm:text-lg font-extrabold">
+            Channels Management ({channels.length})
           </h2>
-          <p className="text-xs text-[var(--hc-muted)]">
-            Edit topics/descriptions or remove obsolete channels.
+          <p className="text-xs text-[var(--text-muted)]">
+            Create, edit, or retire community channels—every change is recorded
+            in the audit log.
           </p>
         </div>
 
-        {channels.length === 0 ? (
-          <div className="p-8 text-center rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] text-xs text-[var(--hc-muted)]">
-            No channels found.
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--hc-border)]">
-            {channels.map((ch) => {
-              const topic = getInterestMeta(ch.interest);
-              const postCount = posts.filter((p) => p.channel_id === ch.id).length;
-              const creator = ch.created_by ? profilesById[ch.created_by] : null;
-              const isEditing = editingId === ch.id;
-              const isBusy = busyId === ch.id;
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Create Channel</span>
+        </button>
+      </div>
 
-              return (
-                <div key={ch.id} className="py-3.5 space-y-2.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-bold text-[var(--hc-accent)]">
-                          #{ch.slug}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
-                          {topic.emoji} {topic.label}
-                        </span>
-                        <span className="text-[11px] text-[var(--hc-muted)]">
-                          {postCount} {postCount === 1 ? 'post' : 'posts'}
-                        </span>
-                        <span className="text-[11px] text-[var(--hc-muted)]">
-                          · by {creator ? `@${creator.username}` : 'HydCircle'}
-                        </span>
-                      </div>
-                      {!isEditing && (
-                        <p className="text-xs text-[var(--hc-muted)]">
-                          {ch.description || 'No description yet.'}
-                        </p>
-                      )}
-                    </div>
+      <div className="space-y-3">
+        {channels.map((ch) => {
+          const isEditing = editingChannel?.id === ch.id;
+          const count = postCounts[ch.slug] ?? 0;
 
-                    {!isEditing && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(ch)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] text-xs font-semibold hover:border-[var(--hc-accent)] cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => setDeletingChannel(ch)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-500 text-xs font-semibold hover:bg-rose-500 hover:text-white transition disabled:opacity-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" /> Delete
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {isEditing && (
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
-                      <select
-                        value={editInterest}
-                        onChange={(e) => setEditInterest(e.target.value)}
-                        className="sm:col-span-3 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs font-semibold outline-none"
-                      >
-                        {INTERESTS.map((it) => (
-                          <option key={it.id} value={it.id}>
-                            {it.emoji} {it.label}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        value={editDesc}
-                        onChange={(e) => setEditDesc(e.target.value)}
-                        placeholder="Channel description..."
-                        className="sm:col-span-6 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--hc-accent)]"
-                      />
-                      <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-semibold cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" /> Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void saveEdit(ch)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--hc-accent)] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" /> Save
-                        </button>
-                      </div>
-                    </div>
-                  )}
+          return (
+            <div
+              key={ch.id}
+              className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 text-sm font-extrabold text-[var(--accent-text)]">
+                    <Hash className="h-4 w-4" />
+                    <span>{ch.slug}</span>
+                  </span>
+                  <span className="text-xs font-bold text-[var(--text)]">
+                    {ch.name}
+                  </span>
+                  <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-muted)]">
+                    {count} {count === 1 ? 'post' : 'posts'}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
-      {/* In-Page Delete Channel Confirmation Modal */}
-      {deletingChannel && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingChannel(ch);
+                      setEditDesc(ch.description);
+                      setEditTopic(ch.topic);
+                    }}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--text)] cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(ch)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 text-xs font-bold text-[var(--danger)] cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+
+              {isEditing ? (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <select
+                      value={editTopic}
+                      onChange={(e) => setEditTopic(e.target.value)}
+                      className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text)]"
+                    >
+                      {INTERESTS.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.emoji} {i.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={editDesc}
+                      onChange={(e) => setEditDesc(e.target.value)}
+                      placeholder="Channel description"
+                      className="min-h-[38px] sm:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingChannel(null)}
+                      className="min-h-[34px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveEdit(ch)}
+                      className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-muted)]">
+                  {ch.description}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Create Channel Modal */}
+      {createOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setDeletingChannel(null)}
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setCreateOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleCreate(e)}
+            className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold">Create Channel</h3>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setCreateOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Channel name (e.g., Startup Hiring)"
+              className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <input
+              type="text"
+              value={slugInput}
+              onChange={(e) => setSlugInput(e.target.value)}
+              placeholder={effectiveSlug || 'startup-hiring'}
+              className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <select
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)]"
+            >
+              {INTERESTS.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.emoji} {i.label}
+                </option>
+              ))}
+            </select>
+            <textarea
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Short description"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white cursor-pointer"
+              >
+                Create #{effectiveSlug || 'channel'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Channel Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDeleteTarget(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4 shadow-xl"
+            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl space-y-4"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-rose-500" />
-                <h3 className="text-base font-bold">
-                  Delete #{deletingChannel.slug}?
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDeletingChannel(null)}
-                className="p-1.5 rounded-lg hover:bg-[var(--hc-surface-2)] cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[var(--hc-muted)] leading-relaxed">
-              Deleting <strong>#{deletingChannel.slug}</strong> removes the channel from discovery. Existing posts stay on the Public Feed with their channel tag cleared. This action is logged in the Admin Audit Log.
+            <h3 className="text-base font-extrabold text-[var(--text)]">
+              Delete #{deleteTarget.slug}?
+            </h3>
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+              Existing posts tagged with #{deleteTarget.slug} stay intact, but
+              the channel will be removed from the directory.
             </p>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setDeletingChannel(null)}
-                className="px-3.5 py-2 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] text-xs font-semibold cursor-pointer"
+                onClick={() => setDeleteTarget(null)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={busyId === deletingChannel.id}
-                onClick={async () => {
-                  const target = deletingChannel;
-                  setDeletingChannel(null);
-                  await onDeleteChannel(target);
-                }}
-                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white cursor-pointer"
               >
                 Delete Channel
               </button>
@@ -316,6 +440,6 @@ export function AdminChannelsTab({
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

@@ -1,688 +1,873 @@
 'use client';
 
-import { Suspense, useEffect, useState, useRef } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import type { User } from '@supabase/supabase-js';
 import {
-  Upload,
   ArrowLeft,
+  Check,
+  CheckCircle2,
   Eye,
   EyeOff,
+  Loader2,
+  Lock,
   Mail,
-  Smartphone,
-  X,
+  Phone,
 } from 'lucide-react';
+import BrandMark from '@/components/BrandMark';
+import ThemeToggle from '@/components/ThemeToggle';
+import SocialAuthButtons from '@/components/auth/SocialAuthButtons';
+import FirebasePhoneAuth from '@/components/auth/FirebasePhoneAuth';
+import ProfileOnboarding from '@/components/auth/ProfileOnboarding';
+import AvatarPicker from '@/components/AvatarPicker';
+import UserAvatar from '@/components/UserAvatar';
+import { ANIME_AVATARS, GENDER_OPTIONS, INTERESTS } from '@/lib/constants';
+import {
+  isProfileComplete,
+  sanitizeInternalRedirect,
+  sanitizeUsername,
+  validateUsername,
+} from '@/lib/auth-providers';
 import { supabase } from '@/lib/supabase';
-import { ensureUserProfile } from '@/lib/profile';
-import { AVATARS, INTERESTS } from '@/lib/constants';
-import { fileToCompressedDataUrl } from '@/lib/media';
-import { isProfileComplete } from '@/lib/auth-providers';
-import type { AuthProvider, Profile } from '@/lib/types';
-import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
-import { FirebasePhoneAuth } from '@/components/auth/FirebasePhoneAuth';
-import { ProfileOnboarding } from '@/components/auth/ProfileOnboarding';
+import type { Profile } from '@/lib/types';
 
-const AUTH_ERROR_LABELS: Record<string, string> = {
-  instagram_not_configured:
-    'Instagram OAuth is not configured yet. Add INSTAGRAM_CLIENT_ID, INSTAGRAM_CLIENT_SECRET, and SUPABASE_SERVICE_ROLE_KEY in .env.local (see .env.example).',
-  instagram_cancelled: 'Instagram sign-in was cancelled.',
-  instagram_csrf_invalid:
-    'Instagram sign-in session check failed (CSRF mismatch). Please try again.',
-  instagram_missing_code: 'Instagram did not return an authorization code.',
-  instagram_token_exchange_failed:
-    'Could not exchange Instagram authorization code. Check your Meta app credentials.',
-  instagram_token_missing: 'Instagram access token was missing in response.',
-  instagram_profile_failed: 'Could not read your Instagram profile.',
-  instagram_profile_incomplete: 'Instagram profile response was incomplete.',
-  instagram_bridge_failed:
-    'Instagram sign-in could not establish a HydCircle session. Verify SUPABASE_SERVICE_ROLE_KEY.',
-  session_not_found: 'Your sign-in session expired. Please sign in again.',
-};
-
-function SignUpView() {
+function SignupContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const fileRef = useRef<HTMLInputElement>(null);
 
-  const initialAuthErrorCode = searchParams.get('auth_error') || '';
-  const onboardingParam = searchParams.get('onboarding') === '1';
-  const providerParam = (searchParams.get('provider') || '') as AuthProvider | '';
-  const igUserParam = searchParams.get('ig_user') || '';
+  const [modeOverride, setModeOverride] = useState<'login' | 'signup' | null>(
+    null
+  );
+  const mode: 'login' | 'signup' =
+    modeOverride ??
+    (searchParams.get('mode') === 'login' ? 'login' : 'signup');
 
-  const [dismissedAuthError, setDismissedAuthError] = useState(false);
-  const [onboardingSession, setOnboardingSession] = useState<{
-    userId: string;
-    provider: AuthProvider;
-    fullName: string;
-    username: string;
-    dob: string;
-    gender: string;
-    phone: string | null;
-    instagramId: string | null;
-    instagramHandle: string;
-    linkedin: string;
-    reddit: string;
-    facebook: string;
-    avatarEmoji: string;
-    avatarUrl: string | null;
-    interests: string[];
-  } | null>(null);
-  const [checkingOnboarding, setCheckingOnboarding] = useState(onboardingParam);
+  const [authChannel, setAuthChannel] = useState<'email' | 'phone'>('email');
+  const [forgotMode, setForgotMode] = useState(false);
 
-  const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
-  const [mode, setMode] = useState<'signup' | 'login'>('signup');
-  const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState('');
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionUser, setSessionUser] = useState<User | null>(null);
+  const [existingProfile, setExistingProfile] =
+    useState<Partial<Profile> | null>(null);
+
+  // Email auth form fields
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [dob, setDob] = useState('2000-01-15');
-  const [gender, setGender] = useState('Prefer not to say');
-  const [avatarEmoji, setAvatarEmoji] = useState('🦊');
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [interests, setInterests] = useState<string[]>(['food', 'tech']);
-  const [status, setStatus] = useState('');
-  const [statusType, setStatusType] = useState<'error' | 'info'>('error');
-  const [loading, setLoading] = useState(false);
+  const [username, setUsername] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [dob, setDob] = useState(''); // Empty default DOB
+  const [gender, setGender] = useState<string>(GENDER_OPTIONS[0]);
+  const [selectedAvatarUrl, setSelectedAvatarUrl] = useState<string | null>(
+    ANIME_AVATARS[0].src
+  );
+  const [selectedAvatarIcon, setSelectedAvatarIcon] = useState<string>(
+    ANIME_AVATARS[0].fallbackIcon
+  );
+  const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
 
-  const callbackErrorBanner =
-    !dismissedAuthError && initialAuthErrorCode
-      ? AUTH_ERROR_LABELS[initialAuthErrorCode] ||
-        `Authentication error: ${initialAuthErrorCode}`
-      : null;
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [dismissedQueryError, setDismissedQueryError] = useState(false);
+  const [successNotice, setSuccessNotice] = useState('');
+
+  const queryError = !dismissedQueryError
+    ? searchParams.get('error') ?? ''
+    : '';
+  const visibleError = formError || queryError;
+
+  const forceOnboarding = searchParams.get('onboarding') === '1';
+  const providerHint = searchParams.get('provider');
+  const igUsernameHint = searchParams.get('ig_username');
+  const postAuthRedirect = sanitizeInternalRedirect(
+    searchParams.get('next'),
+    '/'
+  );
 
   useEffect(() => {
     let active = true;
 
-    async function checkSignedInOnboarding() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!active) return;
-
+    async function loadUserAndProfile(user: User | null) {
       if (!user) {
-        setOnboardingSession(null);
-        setCheckingOnboarding(false);
+        if (active) {
+          setSessionUser(null);
+          setExistingProfile(null);
+          setCheckingSession(false);
+        }
         return;
       }
 
-      const { data: profileData } = await supabase
+      const { data: profileRow } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', user.id)
         .maybeSingle();
 
       if (!active) return;
-
-      const profile = (profileData as Profile | null) ?? null;
-
-      if (isProfileComplete(profile) && !onboardingParam) {
-        router.replace('/');
-        router.refresh();
-        return;
-      }
-
-      const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-      const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
-      const rawProvider =
-        providerParam ||
-        profile?.auth_provider ||
-        (typeof meta.auth_provider === 'string' ? meta.auth_provider : '') ||
-        (typeof appMeta.provider === 'string' ? appMeta.provider : '') ||
-        'email';
-
-      const normalizedProvider: AuthProvider =
-        rawProvider === 'phone' ||
-        rawProvider === 'google' ||
-        rawProvider === 'facebook' ||
-        rawProvider === 'instagram'
-          ? rawProvider
-          : 'email';
-
-      const metaFullName =
-        (typeof meta.full_name === 'string' && meta.full_name) ||
-        (typeof meta.name === 'string' && meta.name) ||
-        '';
-      const metaIgUser =
-        igUserParam ||
-        (typeof meta.instagram_username === 'string' ? meta.instagram_username : '') ||
-        profile?.socials?.instagram ||
-        '';
-      const metaAvatar =
-        profile?.avatar_url ??
-        (typeof meta.avatar_url === 'string' ? meta.avatar_url : null) ??
-        (typeof meta.picture === 'string' ? meta.picture : null);
-      const metaPhone =
-        profile?.phone ??
-        user.phone ??
-        (typeof meta.phone === 'string' ? meta.phone : null);
-      const metaIgId =
-        profile?.instagram_id ??
-        (typeof meta.instagram_id === 'string' ? meta.instagram_id : null);
-
-      setOnboardingSession({
-        userId: user.id,
-        provider: normalizedProvider,
-        fullName: profile?.full_name || metaFullName,
-        username: profile?.username || metaIgUser.replace(/^@+/, ''),
-        dob: profile?.dob || '',
-        gender: profile?.gender || 'Prefer not to say',
-        phone: metaPhone,
-        instagramId: metaIgId,
-        instagramHandle: metaIgUser,
-        linkedin: profile?.socials?.linkedin || '',
-        reddit: profile?.socials?.reddit || '',
-        facebook: profile?.socials?.facebook || '',
-        avatarEmoji: profile?.avatar_emoji || '🦊',
-        avatarUrl: metaAvatar,
-        interests:
-          profile?.interests && profile.interests.length > 0
-            ? profile.interests
-            : ['food', 'tech'],
-      });
-      setCheckingOnboarding(false);
+      setSessionUser(user);
+      setExistingProfile((profileRow as Partial<Profile> | null) ?? null);
+      setCheckingSession(false);
     }
 
-    void checkSignedInOnboarding();
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      void loadUserAndProfile(session?.user ?? null);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      void loadUserAndProfile(session?.user ?? null);
+    });
 
     return () => {
       active = false;
+      subscription.unsubscribe();
     };
-  }, [router, onboardingParam, providerParam, igUserParam]);
+  }, []);
+
+  function clearFeedback() {
+    setFormError('');
+    setDismissedQueryError(true);
+    setSuccessNotice('');
+  }
+
+  function switchMode(nextMode: 'login' | 'signup') {
+    clearFeedback();
+    setForgotMode(false);
+    setModeOverride(nextMode);
+  }
 
   function toggleInterest(id: string) {
-    setInterests((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    setSelectedInterests((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   }
 
-  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await fileToCompressedDataUrl(file, 256);
-      setAvatarUrl(dataUrl);
-    } catch {
-      setStatusType('error');
-      setStatus('Could not process that image. Please try another photo.');
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleForgotPassword(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true);
-    setStatus('');
+    clearFeedback();
 
-    if (mode === 'login') {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-      if (error) {
-        setLoading(false);
-        setStatusType('error');
-        return setStatus(error.message);
-      }
-      if (data.user) {
-        await ensureUserProfile(data.user);
-      }
-      setLoading(false);
-      router.push('/');
-      router.refresh();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setFormError('Enter your account email to receive a reset link.');
       return;
     }
 
-    const cleanUser = username
-      .trim()
-      .replace(/^@+/, '')
-      .replace(/[^a-zA-Z0-9_]/g, '_')
-      .replace(/_+/g, '_')
-      .toLowerCase();
+    setSubmitting(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: `${window.location.origin}/auth/callback?type=recovery`,
+    });
+    setSubmitting(false);
 
-    if (cleanUser.length < 3) {
-      setLoading(false);
-      setStatusType('error');
-      return setStatus(
-        'Username must be at least 3 characters (letters, numbers, or _).'
-      );
+    if (error) {
+      setFormError(error.message);
+      return;
     }
 
-    // 1. Create Supabase Auth account
+    setSuccessNotice(
+      `If an account exists for ${cleanEmail}, we sent a password reset link. Check your inbox and spam folder.`
+    );
+  }
+
+  async function handleEmailLogin(e: React.FormEvent) {
+    e.preventDefault();
+    clearFeedback();
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      setFormError('Enter both your email and password.');
+      return;
+    }
+
+    setSubmitting(true);
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password,
+    });
+    setSubmitting(false);
+
+    if (error) {
+      setFormError(error.message);
+      return;
+    }
+
+    if (data.user) {
+      const { data: profileRow } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', data.user.id)
+        .maybeSingle();
+
+      if (isProfileComplete(profileRow as Partial<Profile> | null)) {
+        router.replace(postAuthRedirect);
+      } else {
+        setSessionUser(data.user);
+        setExistingProfile((profileRow as Partial<Profile> | null) ?? null);
+      }
+    }
+  }
+
+  async function handleEmailSignUp(e: React.FormEvent) {
+    e.preventDefault();
+    clearFeedback();
+
+    const usernameCheck = validateUsername(username);
+    if (!usernameCheck.ok) {
+      setFormError(usernameCheck.error);
+      return;
+    }
+
+    if (!fullName.trim()) {
+      setFormError('Enter your full name (kept private).');
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setFormError('Enter a valid email address.');
+      return;
+    }
+
+    if (password.length < 6) {
+      setFormError('Password must be at least 6 characters.');
+      return;
+    }
+
+    if (!dob) {
+      setFormError('Select your date of birth (kept private).');
+      return;
+    }
+
+    if (selectedInterests.length < 1) {
+      setFormError('Pick at least 1 Hyderabad interest.');
+      return;
+    }
+
+    setSubmitting(true);
     const { data, error } = await supabase.auth.signUp({
-      email,
+      email: cleanEmail,
       password,
       options: {
+        emailRedirectTo: `${window.location.origin}/auth/callback`,
         data: {
+          username: usernameCheck.username,
           full_name: fullName.trim(),
-          username: cleanUser,
+          dob,
+          gender,
+          interests: selectedInterests,
+          avatar_url: selectedAvatarUrl,
+          avatar_icon: selectedAvatarIcon,
           auth_provider: 'email',
         },
       },
     });
 
     if (error) {
-      setLoading(false);
-      setStatusType('error');
-      return setStatus(error.message);
+      setSubmitting(false);
+      setFormError(error.message);
+      return;
     }
 
-    if (!data.user) {
-      setLoading(false);
-      setStatusType('info');
-      return setStatus(
-        'Check your inbox to verify your email, then log in to HydCircle!'
+    // If session is immediately granted (email confirm off), save profile row now
+    if (data.session?.user) {
+      const { error: upsertErr } = await supabase.from('profiles').upsert(
+        {
+          id: data.session.user.id,
+          username: usernameCheck.username,
+          full_name: fullName.trim(),
+          email: cleanEmail,
+          dob,
+          gender,
+          auth_provider: 'email',
+          avatar_url: selectedAvatarUrl,
+          avatar_icon: selectedAvatarIcon,
+          interests: selectedInterests,
+          profile_completed: true,
+          presence: 'online',
+          last_seen_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
       );
-    }
+      setSubmitting(false);
 
-    // 2. Save public @username, private full_name, DOB, gender, avatar & interests
-    const { error: profileErr } = await supabase.from('profiles').upsert({
-      id: data.user.id,
-      full_name: fullName.trim(),
-      username: cleanUser,
-      dob,
-      gender,
-      avatar_emoji: avatarEmoji,
-      avatar_url: avatarUrl,
-      interests: interests.length > 0 ? interests : ['food', 'tech'],
-      presence: 'online',
-      account_privacy: 'public',
-      dm_policy: 'requests',
-      auth_provider: 'email',
-      profile_completed: true,
-    });
-
-    setLoading(false);
-    if (profileErr) {
-      if (!data.session) {
-        setStatusType('info');
-        return setStatus(
-          'Account created! Check your email to verify, or disable "Confirm email" in Supabase Auth settings for instant sign-up.'
-        );
+      if (upsertErr) {
+        if (
+          upsertErr.code === '23505' ||
+          upsertErr.message.toLowerCase().includes('username')
+        ) {
+          setFormError(
+            'Account created! That @username was just taken—pick another handle below to finish.'
+          );
+          setSessionUser(data.session.user);
+          return;
+        }
+        setFormError(upsertErr.message);
+        return;
       }
-      setStatusType('error');
-      return setStatus(profileErr.message);
+
+      router.replace(postAuthRedirect);
+      return;
     }
 
-    router.push('/');
-    router.refresh();
+    setSubmitting(false);
+    setSuccessNotice(
+      `Check your email (${cleanEmail}) and click the confirmation link to activate @${usernameCheck.username}.`
+    );
   }
 
-  return (
-    <main className="min-h-screen bg-[var(--hc-bg)] text-[var(--hc-text)] flex flex-col items-center justify-center p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] overflow-x-clip">
-      <div className="w-full max-w-md mb-4 flex items-center justify-between">
-        <Link
-          href="/"
-          className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-medium text-[var(--hc-muted)] hover:text-[var(--hc-text)] transition"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to HydCircle
-        </Link>
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 text-xs font-bold text-[var(--hc-text)]"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/hydcircle-emblem.png"
-            alt="HydCircle"
-            className="w-7 h-7 object-contain hc-logo-img"
-          />
-          HydCircle
-        </Link>
-      </div>
+  const needsOnboarding =
+    Boolean(sessionUser) &&
+    (forceOnboarding || !isProfileComplete(existingProfile));
 
-      <div className="w-full max-w-md bg-[var(--hc-surface)] rounded-2xl border border-[var(--hc-border)] p-5 sm:p-6 shadow-sm space-y-5">
-        {checkingOnboarding ? (
-          <div className="py-10 text-center text-xs text-[var(--hc-muted)]">
-            Preparing your HydCircle profile setup...
-          </div>
-        ) : onboardingSession ? (
-          <ProfileOnboarding
-            userId={onboardingSession.userId}
-            initialProvider={onboardingSession.provider}
-            initialFullName={onboardingSession.fullName}
-            initialUsername={onboardingSession.username}
-            initialDob={onboardingSession.dob}
-            initialGender={onboardingSession.gender}
-            initialPhone={onboardingSession.phone}
-            initialInstagramId={onboardingSession.instagramId}
-            initialInstagramHandle={onboardingSession.instagramHandle}
-            initialLinkedin={onboardingSession.linkedin}
-            initialReddit={onboardingSession.reddit}
-            initialFacebook={onboardingSession.facebook}
-            initialAvatarEmoji={onboardingSession.avatarEmoji}
-            initialAvatarUrl={onboardingSession.avatarUrl}
-            initialInterests={onboardingSession.interests}
-            onCompleted={() => {
-              router.replace('/');
-              router.refresh();
-            }}
-            onSignOut={async () => {
-              await supabase.auth.signOut();
-              setOnboardingSession(null);
-              router.replace('/signup');
-            }}
-          />
-        ) : (
-          <>
-            <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">
-              {authMethod === 'phone'
-                ? 'Mobile Sign In'
-                : mode === 'signup'
-                  ? 'Join HydCircle'
-                  : 'Welcome back'}
-            </h1>
-            <p className="text-xs text-[var(--hc-muted)] mt-0.5">
-              {authMethod === 'phone'
-                ? 'Verify your mobile number via Firebase SMS OTP.'
-                : mode === 'signup'
-                  ? 'Your real name stays private — only @username is public.'
-                  : 'Log in to your Hyderabad community account.'}
+  return (
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
+          <Link href="/" className="inline-flex items-center">
+            <BrandMark size="sm" />
+          </Link>
+          <ThemeToggle showPalettes />
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-5xl flex-1 items-center justify-center px-4 py-8 sm:py-12">
+        {checkingSession ? (
+          <div className="flex flex-col items-center py-12 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-[var(--accent-text)]" />
+            <p className="mt-3 text-sm text-[var(--text-muted)]">
+              Checking your HydCircle session…
             </p>
           </div>
-          {authMethod === 'email' && (
-            <button
-              type="button"
-              onClick={() => {
-                setMode(mode === 'signup' ? 'login' : 'signup');
-                setStatus('');
-              }}
-              className="min-h-[44px] px-2 text-xs font-semibold text-[var(--hc-accent)] hover:underline shrink-0 cursor-pointer"
-            >
-              {mode === 'signup' ? 'Have an account?' : 'Create account'}
-            </button>
-          )}
-        </div>
-
-        {/* Dismissible Callback Error Banner */}
-        {callbackErrorBanner && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-2 text-xs px-3 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-600 [html[data-mode=dark]_&]:text-rose-300"
-          >
-            <span className="leading-relaxed">{callbackErrorBanner}</span>
-            <button
-              type="button"
-              onClick={() => setDismissedAuthError(true)}
-              aria-label="Dismiss authentication error"
-              className="p-0.5 shrink-0 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Auth Method Switcher: Email vs Mobile OTP (+91) */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
-          <button
-            type="button"
-            onClick={() => setAuthMethod('email')}
-            className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              authMethod === 'email'
-                ? 'bg-[var(--hc-accent)] text-white shadow-xs'
-                : 'text-[var(--hc-muted)] hover:text-[var(--hc-text)]'
-            }`}
-          >
-            <Mail className="w-3.5 h-3.5" />
-            <span>Email</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAuthMethod('phone')}
-            className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              authMethod === 'phone'
-                ? 'bg-[var(--hc-accent)] text-white shadow-xs'
-                : 'text-[var(--hc-muted)] hover:text-[var(--hc-text)]'
-            }`}
-          >
-            <Smartphone className="w-3.5 h-3.5" />
-            <span>Phone OTP (+91)</span>
-          </button>
-        </div>
-
-        {/* Primary Auth Panel: Email OR Firebase Mobile OTP */}
-        {authMethod === 'phone' ? (
-          <FirebasePhoneAuth
-            onAuthenticated={({ needsOnboarding }) => {
-              if (needsOnboarding) {
-                router.replace('/signup?onboarding=1&provider=phone');
-              } else {
-                router.replace('/');
-                router.refresh();
-              }
+        ) : sessionUser && needsOnboarding ? (
+          <ProfileOnboarding
+            user={sessionUser}
+            existingProfile={existingProfile}
+            providerHint={providerHint}
+            igUsernameHint={igUsernameHint}
+            onComplete={() => router.replace(postAuthRedirect)}
+            onSignedOut={() => {
+              setSessionUser(null);
+              setExistingProfile(null);
             }}
           />
+        ) : sessionUser && isProfileComplete(existingProfile) ? (
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center shadow-sm">
+            <div className="mx-auto flex justify-center">
+              <UserAvatar
+                avatarUrl={existingProfile?.avatar_url}
+                avatarIcon={existingProfile?.avatar_icon}
+                username={existingProfile?.username}
+                size="xl"
+              />
+            </div>
+            <h1 className="mt-3 text-xl font-bold">
+              You&apos;re signed in as @{existingProfile?.username}
+            </h1>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Your HydCircle profile is ready to go.
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <Link
+                href={postAuthRedirect}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white hover:opacity-95"
+              >
+                Open HydCircle
+              </Link>
+              <button
+                type="button"
+                onClick={async () => {
+                  await supabase.auth.signOut();
+                  setSessionUser(null);
+                  setExistingProfile(null);
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-sm font-semibold text-[var(--text)] cursor-pointer"
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'signup' && (
-              <>
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
-                  <div className="w-14 h-14 rounded-2xl bg-[var(--hc-accent)] text-white text-2xl flex items-center justify-center overflow-hidden shrink-0">
-                    {avatarUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={avatarUrl}
-                        alt="Avatar preview"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      avatarEmoji
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7 shadow-sm">
+            {/* Header */}
+            <div className="text-center">
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+                {mode === 'login'
+                  ? 'Welcome back to HydCircle'
+                  : 'Join Hyderabad on HydCircle'}
+              </h1>
+              <p className="mt-1 text-sm text-[var(--text-muted)]">
+                {mode === 'login'
+                  ? 'Sign in to catch up with your channels, stories, and friends.'
+                  : 'Your real name, email, and phone stay private—only @username is public.'}
+              </p>
+            </div>
+
+            {/* Persistent Mode Switcher: Log In / Sign Up */}
+            <div
+              role="tablist"
+              aria-label="Authentication mode"
+              className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
+                onClick={() => switchMode('login')}
+                className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-[var(--surface)] text-[var(--text)] shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Log In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signup'}
+                onClick={() => switchMode('signup')}
+                className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
+                  mode === 'signup'
+                    ? 'bg-[var(--surface)] text-[var(--text)] shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Sign Up
+              </button>
+            </div>
+
+            {/* Persistent Method Switcher: Email / Phone OTP (+91) */}
+            <div
+              role="tablist"
+              aria-label="Sign-in method"
+              className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authChannel === 'email'}
+                onClick={() => {
+                  clearFeedback();
+                  setForgotMode(false);
+                  setAuthChannel('email');
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                  authChannel === 'email'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Mail className="h-3.5 w-3.5" />
+                <span>Email</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authChannel === 'phone'}
+                onClick={() => {
+                  clearFeedback();
+                  setForgotMode(false);
+                  setAuthChannel('phone');
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                  authChannel === 'phone'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Phone className="h-3.5 w-3.5" />
+                <span>Phone OTP (+91)</span>
+              </button>
+            </div>
+
+            {/* Alerts */}
+            {visibleError && (
+              <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-sm text-[var(--danger)]">
+                {visibleError}
+              </div>
+            )}
+
+            {successNotice && (
+              <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-3 text-sm text-[var(--success)]">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{successNotice}</span>
+              </div>
+            )}
+
+            {/* Main Method Body */}
+            <div className="mt-5">
+              {authChannel === 'phone' ? (
+                <FirebasePhoneAuth
+                  onSwitchToEmail={() => {
+                    clearFeedback();
+                    setAuthChannel('email');
+                  }}
+                />
+              ) : forgotMode ? (
+                <form
+                  onSubmit={(e) => void handleForgotPassword(e)}
+                  className="space-y-4"
+                >
+                  <div>
                     <button
                       type="button"
                       onClick={() => {
-                        setAvatarUrl(null);
-                        setAvatarEmoji(
-                          AVATARS[Math.floor(Math.random() * AVATARS.length)]
-                        );
+                        clearFeedback();
+                        setForgotMode(false);
                       }}
-                      className="min-h-[40px] text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] hover:border-[var(--hc-accent)] transition cursor-pointer"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
                     >
-                      🎲 Random Icon
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Back to Log In</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => fileRef.current?.click()}
-                      className="min-h-[40px] inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] hover:border-[var(--hc-accent)] transition cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      Photo
-                    </button>
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleAvatarUpload}
-                      className="hidden"
-                    />
+                    <h2 className="mt-1 text-base font-bold">
+                      Reset your password
+                    </h2>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Enter your email address and we&apos;ll send you a secure
+                      password reset link.
+                    </p>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                      Full Name (private)
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Email Address
                     </label>
                     <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      required
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Sending reset link…</span>
+                      </>
+                    ) : (
+                      <span>Send reset link</span>
+                    )}
+                  </button>
+                </form>
+              ) : mode === 'login' ? (
+                <form
+                  onSubmit={(e) => void handleEmailLogin(e)}
+                  className="space-y-4"
+                >
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Email Address
+                    </label>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      required
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearFeedback();
+                          setForgotMode(true);
+                        }}
+                        className="text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        required
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 pr-11 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={
+                          showPassword ? 'Hide password' : 'Show password'
+                        }
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Logging in…</span>
+                      </>
+                    ) : (
+                      <span>Log In</span>
+                    )}
+                  </button>
+                </form>
+              ) : (
+                <form
+                  onSubmit={(e) => void handleEmailSignUp(e)}
+                  className="space-y-4"
+                >
+                  {/* Choose or Customize Male/Female Modern Anime Avatar */}
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Choose or Customize Your Avatar
+                    </label>
+                    <AvatarPicker
+                      avatarUrl={selectedAvatarUrl}
+                      avatarIcon={selectedAvatarIcon}
+                      preferredGenderFilter={
+                        gender === 'Female'
+                          ? 'female'
+                          : gender === 'Male'
+                            ? 'male'
+                            : 'all'
+                      }
+                      onChange={(nextUrl, nextIcon) => {
+                        setSelectedAvatarUrl(nextUrl);
+                        setSelectedAvatarIcon(nextIcon);
+                      }}
+                      onError={(msg) => setFormError(msg)}
+                    />
+                  </div>
+
+                  {/* Public @username */}
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Public @username
+                    </label>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[var(--text-muted)]">
+                        @
+                      </span>
+                      <input
+                        type="text"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder="hyd_builder"
+                        required
+                        maxLength={24}
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-8 pr-3.5 text-sm font-medium text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                    {username.trim() && (
+                      <p className="mt-1 text-xs text-[var(--text-muted)]">
+                        Public handle:{' '}
+                        <strong className="text-[var(--accent-text)]">
+                          @{sanitizeUsername(username)}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Private Full Name */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        Full Name
+                      </label>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                        <Lock className="h-3 w-3" />
+                        Private
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      autoComplete="name"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Your real name"
                       required
-                      placeholder="Aarav Reddy"
-                      className="w-full min-h-[44px] rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
+
+                  {/* Email & Password */}
                   <div>
-                    <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                      @Username (public)
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Email Address
                     </label>
                     <input
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
                       required
-                      placeholder="biryani_dev"
-                      className="w-full min-h-[44px] rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                      Date of Birth
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Password
                     </label>
-                    <input
-                      type="date"
-                      value={dob}
-                      onChange={(e) => setDob(e.target.value)}
-                      required
-                      className="w-full min-h-[44px] rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Min. 6 characters"
+                        required
+                        minLength={6}
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 pr-11 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={
+                          showPassword ? 'Hide password' : 'Show password'
+                        }
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Private DOB & Gender */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        Date of Birth
+                      </label>
+                      <input
+                        type="date"
+                        value={dob}
+                        onChange={(e) => setDob(e.target.value)}
+                        required
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        Gender
+                      </label>
+                      <select
+                        value={gender}
+                        onChange={(e) => setGender(e.target.value)}
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      >
+                        {GENDER_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Hyderabad Interests */}
                   <div>
-                    <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                      Gender
-                    </label>
-                    <select
-                      value={gender}
-                      onChange={(e) => setGender(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
-                    >
-                      <option>Male</option>
-                      <option>Female</option>
-                      <option>Non-binary</option>
-                      <option>Prefer not to say</option>
-                    </select>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        Hyderabad Interests (pick 1+)
+                      </label>
+                      <span className="text-xs font-semibold text-[var(--accent-text)]">
+                        {selectedInterests.length} picked
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {INTERESTS.map((item) => {
+                        const active = selectedInterests.includes(item.id);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => toggleInterest(item.id)}
+                            className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]/60'
+                            }`}
+                          >
+                            <span>{item.emoji}</span>
+                            <span>{item.label}</span>
+                            {active && <Check className="h-3 w-3" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              </>
-            )}
 
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                Email address
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                placeholder="you@example.com"
-                className="w-full min-h-[44px] rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
-              />
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Creating your account…</span>
+                      </>
+                    ) : (
+                      <span>Create HydCircle Account</span>
+                    )}
+                  </button>
+                </form>
+              )}
+
+              {/* Social OAuth Buttons (hidden cleanly in production when disabled) */}
+              <SocialAuthButtons onError={(msg) => setFormError(msg)} />
             </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={6}
-                  placeholder="Min. 6 characters"
-                  className="w-full min-h-[44px] rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 pr-11 text-sm outline-none focus:border-[var(--hc-accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-[var(--hc-muted)] hover:text-[var(--hc-text)] cursor-pointer"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {mode === 'signup' && (
-              <div>
-                <p className="text-xs font-medium text-[var(--hc-muted)] mb-2">
-                  Pick your Hyderabad interests:
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {INTERESTS.map((i) => (
-                    <button
-                      key={i.id}
-                      type="button"
-                      onClick={() => toggleInterest(i.id)}
-                      className={`min-h-[36px] px-3 py-1 rounded-full text-xs font-medium border transition cursor-pointer ${
-                        interests.includes(i.id)
-                          ? 'bg-[var(--hc-accent)] text-white border-[var(--hc-accent)]'
-                          : 'bg-[var(--hc-surface-2)] text-[var(--hc-muted)] border-[var(--hc-border)] hover:border-[var(--hc-accent)]'
-                      }`}
-                    >
-                      {i.emoji} {i.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {status && (
-              <p
-                className={`text-xs font-medium rounded-xl px-3 py-2 border ${
-                  statusType === 'error'
-                    ? 'bg-rose-500/10 text-rose-500 border-rose-500/25'
-                    : 'bg-emerald-500/10 text-emerald-500 border-emerald-500/25'
-                }`}
-              >
-                {status}
-              </p>
-            )}
-
-            <button
-              disabled={loading}
-              type="submit"
-              className="w-full min-h-[44px] bg-[var(--hc-accent)] hover:opacity-90 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer"
-            >
-              {loading
-                ? 'Please wait...'
-                : mode === 'signup'
-                  ? 'Create Account'
-                  : 'Log In'}
-            </button>
-          </form>
-        )}
-
-        {/* Divider + External Social OAuth (Google, Facebook, Instagram) */}
-        <div className="relative flex items-center justify-center">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-[var(--hc-border)]" />
           </div>
-          <span className="relative px-3 bg-[var(--hc-surface)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hc-muted)]">
-            or continue with
-          </span>
-        </div>
-
-        <SocialAuthButtons />
-          </>
         )}
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }
 
-export default function SignUpPage() {
+export default function SignupPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[var(--hc-bg)] text-[var(--hc-text)] flex items-center justify-center p-4 text-xs text-[var(--hc-muted)]">
-          Loading sign-in options...
-        </main>
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] text-[var(--text)]">
+          <Loader2 className="h-8 w-8 animate-spin text-[var(--accent-text)]" />
+        </div>
       }
     >
-      <SignUpView />
+      <SignupContent />
     </Suspense>
   );
 }

@@ -2,125 +2,119 @@ import { getSupabaseAdminClient } from './supabase-admin';
 import { isProfileComplete } from './auth-providers';
 import type { Profile } from './types';
 
-export const INSTAGRAM_CSRF_COOKIE = 'hc_ig_oauth_state';
-
 export interface BridgeExternalAuthParams {
   provider: 'phone' | 'instagram';
   externalId: string;
-  syntheticEmail: string;
   phone?: string;
   instagramUsername?: string;
+  fullName?: string;
+  avatarUrl?: string;
 }
 
 export interface BridgeExternalAuthResult {
-  tokenHash: string;
-  email: string;
   userId: string;
+  email: string;
+  tokenHash: string;
   needsOnboarding: boolean;
 }
 
-/**
- * Server-only helper that maps a verified external identity (Firebase Phone OTP or Instagram OAuth)
- * into a confirmed Supabase Auth user and returns a one-time magic-link `tokenHash` so the client
- * can establish a genuine Supabase session (compatible with all HydCircle RLS policies).
- */
+function buildSyntheticEmail(params: BridgeExternalAuthParams): string {
+  if (params.provider === 'phone' && params.phone) {
+    const digits = params.phone.replace(/\D/g, '');
+    return `phone_${digits}@phone.hydcircle.local`;
+  }
+  const safeId = params.externalId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `ig_${safeId}@instagram.hydcircle.local`;
+}
+
 export async function bridgeExternalAuthToSupabase(
   params: BridgeExternalAuthParams
 ): Promise<BridgeExternalAuthResult> {
   const admin = getSupabaseAdminClient();
-  if (!admin) {
-    throw new Error(
-      'Supabase Admin client is not configured (missing SUPABASE_SERVICE_ROLE_KEY).'
-    );
-  }
+  const syntheticEmail = buildSyntheticEmail(params);
 
-  const { provider, externalId, syntheticEmail, phone, instagramUsername } =
-    params;
-
-  let targetEmail = syntheticEmail.toLowerCase();
   let existingProfile: Partial<Profile> | null = null;
 
-  // 1. Check whether an existing HydCircle profile already owns this verified phone or Instagram ID
-  if (provider === 'instagram') {
+  if (params.provider === 'phone' && params.phone) {
     const { data } = await admin
       .from('profiles')
-      .select('*')
-      .eq('instagram_id', externalId)
+      .select('id, email, username, interests, profile_completed')
+      .eq('phone', params.phone)
       .maybeSingle();
-    if (data) existingProfile = data as Profile;
-  } else if (provider === 'phone' && phone) {
+    existingProfile = data as Partial<Profile> | null;
+  } else if (params.provider === 'instagram') {
     const { data } = await admin
       .from('profiles')
-      .select('*')
-      .eq('phone', phone)
+      .select('id, email, username, interests, profile_completed')
+      .eq('instagram_id', params.externalId)
       .maybeSingle();
-    if (data) existingProfile = data as Profile;
+    existingProfile = data as Partial<Profile> | null;
   }
+
+  let targetEmail = syntheticEmail;
 
   if (existingProfile?.id) {
-    const { data: userLookup } = await admin.auth.admin.getUserById(
+    const { data: userRes } = await admin.auth.admin.getUserById(
       existingProfile.id
     );
-    if (userLookup?.user?.email) {
-      targetEmail = userLookup.user.email.toLowerCase();
+    if (userRes?.user?.email) {
+      targetEmail = userRes.user.email;
+    } else if (userRes?.user) {
+      await admin.auth.admin.updateUserById(existingProfile.id, {
+        email: syntheticEmail,
+        email_confirm: true,
+      });
     }
   } else {
-    // 2. Provision a confirmed Supabase Auth user if one does not already exist for targetEmail
-    const { error: createError } = await admin.auth.admin.createUser({
-      email: targetEmail,
-      email_confirm: true,
-      phone: phone || undefined,
-      phone_confirm: Boolean(phone),
-      user_metadata: {
-        auth_provider: provider,
-        external_id: externalId,
-        phone: phone ?? null,
-        instagram_id: provider === 'instagram' ? externalId : null,
-        instagram_username: instagramUsername ?? null,
-      },
-    });
-
-    // Ignore "already registered" errors so returning users who haven't finished onboarding still bridge cleanly
-    if (
-      createError &&
-      !/already|registered|exists|duplicate/i.test(createError.message)
-    ) {
-      throw new Error(`Could not provision auth user: ${createError.message}`);
+    // Attempt creating the user; if already created from an earlier incomplete attempt, continue cleanly.
+    const metadata: Record<string, unknown> = {
+      auth_provider: params.provider,
+      full_name: params.fullName ?? '',
+      avatar_url: params.avatarUrl ?? null,
+    };
+    if (params.phone) metadata.phone = params.phone;
+    if (params.provider === 'instagram') {
+      metadata.instagram_id = params.externalId;
+      if (params.instagramUsername) {
+        metadata.instagram_username = params.instagramUsername;
+      }
     }
+
+    await admin.auth.admin.createUser({
+      email: syntheticEmail,
+      email_confirm: true,
+      user_metadata: metadata,
+    });
   }
 
-  // 3. Generate a one-time magiclink token_hash to mint a genuine Supabase Auth session on the client
-  const { data: linkData, error: linkError } =
+  const { data: linkData, error: linkErr } =
     await admin.auth.admin.generateLink({
       type: 'magiclink',
       email: targetEmail,
     });
 
   const tokenHash = linkData?.properties?.hashed_token;
-  const userId = linkData?.user?.id ?? existingProfile?.id;
+  const userId = linkData?.user?.id;
 
-  if (linkError || !tokenHash || !userId) {
+  if (linkErr || !tokenHash || !userId) {
     throw new Error(
-      `Could not issue Supabase session link: ${linkError?.message ?? 'missing token_hash'}`
+      linkErr?.message || 'Unable to establish authenticated session.'
     );
   }
 
-  // 4. Determine whether this user still needs HydCircle profile onboarding
   if (!existingProfile) {
     const { data: profileRow } = await admin
       .from('profiles')
-      .select('*')
+      .select('id, username, interests, profile_completed')
       .eq('id', userId)
       .maybeSingle();
-    if (profileRow) existingProfile = profileRow as Profile;
+    existingProfile = profileRow as Partial<Profile> | null;
   }
 
-  const needsOnboarding = !isProfileComplete(existingProfile);
-
   return {
-    tokenHash,
-    email: targetEmail,
     userId,
-    needsOnboarding,
+    email: targetEmail,
+    tokenHash,
+    needsOnboarding: !isProfileComplete(existingProfile),
   };
 }

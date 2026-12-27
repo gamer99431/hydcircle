@@ -1,881 +1,1525 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  MessageSquare,
-  Bookmark,
-  Pin,
-  Pencil,
-  Trash2,
-  Flag,
-  Lock,
   Briefcase,
-  Gamepad2,
-  Utensils,
   Calendar,
-  FolderOpen,
-  FileText,
-  ChevronDown,
-  ChevronUp,
-  Send,
   Check,
-  X,
+  Download,
+  Edit3,
+  Flag,
+  Gamepad2,
+  Heart,
+  Lock,
+  MapPin,
+  MessageCircle,
+  Mic,
+  MoreHorizontal,
+  Pin,
+  Send,
+  ShieldBan,
+  Sparkles,
+  Star,
+  Trash2,
   Users,
+  Utensils,
+  X,
 } from 'lucide-react';
+import UserAvatar from '@/components/UserAvatar';
+import {
+  extractHashtags,
+  extractMentions,
+  formatRelativeTime,
+  STARTER_GIFS,
+  tokenizeRichText,
+} from '@/lib/feed-utils';
+import { formatBytes } from '@/lib/media';
+import { getRoleMeta, isStaffRole } from '@/lib/rbac';
+import { supabase } from '@/lib/supabase';
 import type {
-  Channel,
   Comment,
-  GifItem,
+  MeetupRsvp,
+  PollVote,
   Post,
-  PostAttachment,
+  PostLike,
   PostVisibility,
-  Profile,
+  PublicProfile,
+  UserRole,
 } from '@/lib/types';
-import { CURATED_GIFS, INTERESTS, getInterestMeta, timeAgo } from '@/lib/constants';
-import { Avatar } from './Avatar';
 
 interface PostCardProps {
   post: Post;
-  author?: Profile;
-  channel?: Channel | null;
-  currentUser: Profile;
+  author: PublicProfile | undefined;
+  currentUserId: string;
+  currentUsername: string;
+  currentUserRole: UserRole;
+  profilesById: Record<string, PublicProfile>;
+  likes: PostLike[];
+  pollVotes: PollVote[];
+  meetupRsvps: MeetupRsvp[];
   comments: Comment[];
-  profilesById: Record<string, Profile>;
-  isSaved: boolean;
-  onToggleSave: (postId: string) => void;
-  onSelectUser: (profile: Profile) => void;
-  onSelectChannel?: (channelId: string) => void;
-  onRequestReferral: (author: Profile, role: string, company: string) => void;
-  onUpdateAttachments: (postId: string, attachments: PostAttachment[]) => Promise<void>;
-  onEditPost: (
+  nowMs: number;
+  isLocalPreview?: boolean;
+  onSelectHashtag: (slug: string) => void;
+  onSelectMention: (username: string) => void;
+  onPostUpdated: (updated: Post) => void;
+  onPostDeleted: (postId: string) => void;
+  onLikeToggled: (postId: string, liked: boolean) => void;
+  onPollVoted: (postId: string, optionIndex: number) => void;
+  onMeetupRsvped: (
     postId: string,
-    updates: { content: string; interest: string; visibility: PostVisibility }
-  ) => Promise<void>;
-  onTogglePin: (postId: string, pinned: boolean) => Promise<void>;
-  onDeletePost: (postId: string) => Promise<void>;
-  onReportPost: (post: Post) => void;
-  onAddComment: (postId: string, content: string, gif: GifItem | null) => Promise<void>;
-  onEditComment: (commentId: string, content: string) => Promise<void>;
-  onDeleteComment: (commentId: string) => Promise<void>;
+    status: 'going' | 'interested' | null
+  ) => void;
+  onCommentAdded: (comment: Comment) => void;
+  onCommentUpdated: (comment: Comment) => void;
+  onCommentDeleted: (commentId: string) => void;
+  onUserBlocked: (blockedUserId: string, blockedUsername: string) => void;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-export function PostCard({
+const REPORT_REASONS = [
+  'Spam, scam, or fake referral',
+  'Harassment, hate speech, or abuse',
+  'Inappropriate or unsafe media',
+  'Sharing private personal information',
+] as const;
+
+export default function PostCard({
   post,
   author,
-  channel,
-  currentUser,
-  comments,
+  currentUserId,
+  currentUsername,
+  currentUserRole,
   profilesById,
-  isSaved,
-  onToggleSave,
-  onSelectUser,
-  onSelectChannel,
-  onRequestReferral,
-  onUpdateAttachments,
-  onEditPost,
-  onTogglePin,
-  onDeletePost,
-  onReportPost,
-  onAddComment,
-  onEditComment,
-  onDeleteComment,
+  likes,
+  pollVotes,
+  meetupRsvps,
+  comments,
+  nowMs,
+  isLocalPreview = false,
+  onSelectHashtag,
+  onSelectMention,
+  onPostUpdated,
+  onPostDeleted,
+  onLikeToggled,
+  onPollVoted,
+  onMeetupRsvped,
+  onCommentAdded,
+  onCommentUpdated,
+  onCommentDeleted,
+  onUserBlocked,
+  onNotify,
 }: PostCardProps) {
-  const isOwner = post.author_id === currentUser.id;
-  const interestMeta = getInterestMeta(post.interest);
+  const isOwnPost = post.author_id === currentUserId;
+  const viewerIsStaff = isStaffRole(currentUserRole);
+  const authorUsername =
+    author?.username || (isOwnPost ? currentUsername : 'member');
+  const authorIcon = author?.avatar_icon || '🦊';
+  const authorAvatarUrl = author?.avatar_url || null;
+  const authorRoleMeta =
+    author && isStaffRole(author.role) ? getRoleMeta(author.role) : null;
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
 
   // Edit post state
   const [editingPost, setEditingPost] = useState(false);
   const [editContent, setEditContent] = useState(post.content);
-  const [editInterest, setEditInterest] = useState(post.interest);
-  const [editVisibility, setEditVisibility] = useState<PostVisibility>(post.visibility);
+  const [editVisibility, setEditVisibility] = useState<PostVisibility>(
+    post.visibility
+  );
+  const [savingEdit, setSavingEdit] = useState(false);
 
-  // Expanded folders
-  const [openFolders, setOpenFolders] = useState<Record<number, boolean>>({});
+  // In-page modals (Delete / Report / Block — zero alert/confirm!)
+  const [confirmDeleteModal, setConfirmDeleteModal] = useState(false);
+  const [deletingPost, setDeletingPost] = useState(false);
 
-  // Comments state
-  const [showComments, setShowComments] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
+
+  const [blockModalOpen, setBlockModalOpen] = useState(false);
+  const [blockingUser, setBlockingUser] = useState(false);
+
+  useEffect(() => {
+    if (!confirmDeleteModal && !reportModalOpen && !blockModalOpen && !menuOpen) {
+      return;
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return;
+      if (confirmDeleteModal) setConfirmDeleteModal(false);
+      else if (reportModalOpen) setReportModalOpen(false);
+      else if (blockModalOpen) setBlockModalOpen(false);
+      else if (menuOpen) setMenuOpen(false);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [blockModalOpen, confirmDeleteModal, menuOpen, reportModalOpen]);
+
+  // Comment composer & edit/delete state
   const [commentText, setCommentText] = useState('');
-  const [commentGif, setCommentGif] = useState<GifItem | null>(null);
-  const [showGifPicker, setShowGifPicker] = useState(false);
+  const [commentGifPicker, setCommentGifPicker] = useState(false);
+  const [commentGifUrl, setCommentGifUrl] = useState<string | null>(null);
+  const [customCommentGif, setCustomCommentGif] = useState('');
+  const [sendingComment, setSendingComment] = useState(false);
+
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentText, setEditingCommentText] = useState('');
+  const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<
+    string | null
+  >(null);
 
-  async function savePostEdits() {
-    await onEditPost(post.id, {
-      content: editContent.trim(),
-      interest: editInterest,
-      visibility: editVisibility,
+  const isLiked = likes.some((l) => l.user_id === currentUserId);
+  const myPollVote = pollVotes.find((v) => v.user_id === currentUserId);
+  const myRsvp = meetupRsvps.find((r) => r.user_id === currentUserId);
+
+  const goingCount = meetupRsvps.filter((r) => r.status === 'going').length;
+  const interestedCount = meetupRsvps.filter(
+    (r) => r.status === 'interested'
+  ).length;
+
+  function renderRichContent(text: string) {
+    const tokens = tokenizeRichText(text);
+    return tokens.map((tok, idx) => {
+      if (tok.type === 'hashtag') {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => onSelectHashtag(tok.value)}
+            className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+          >
+            {tok.raw}
+          </button>
+        );
+      }
+      if (tok.type === 'mention') {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => onSelectMention(tok.value)}
+            className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+          >
+            {tok.raw}
+          </button>
+        );
+      }
+      return <span key={idx}>{tok.raw}</span>;
     });
-    setEditingPost(false);
   }
 
-  async function handleCommentSubmit(e: React.FormEvent) {
+  async function handleToggleLike() {
+    const nextLiked = !isLiked;
+    onLikeToggled(post.id, nextLiked);
+
+    if (isLocalPreview) return;
+
+    if (nextLiked) {
+      const { error } = await supabase
+        .from('post_likes')
+        .upsert(
+          { post_id: post.id, user_id: currentUserId },
+          { onConflict: 'post_id,user_id' }
+        );
+      if (error) {
+        onLikeToggled(post.id, !nextLiked);
+        onNotify(error.message, 'error');
+      }
+    } else {
+      const { error } = await supabase
+        .from('post_likes')
+        .delete()
+        .eq('post_id', post.id)
+        .eq('user_id', currentUserId);
+      if (error) {
+        onLikeToggled(post.id, !nextLiked);
+        onNotify(error.message, 'error');
+      }
+    }
+  }
+
+  async function handleVotePoll(optionIndex: number) {
+    onPollVoted(post.id, optionIndex);
+    if (isLocalPreview) return;
+
+    const { error } = await supabase.from('poll_votes').upsert(
+      {
+        post_id: post.id,
+        user_id: currentUserId,
+        option_index: optionIndex,
+      },
+      { onConflict: 'post_id,user_id' }
+    );
+    if (error) {
+      onNotify(error.message, 'error');
+    }
+  }
+
+  async function handleToggleRsvp(targetStatus: 'going' | 'interested') {
+    const nextStatus = myRsvp?.status === targetStatus ? null : targetStatus;
+    onMeetupRsvped(post.id, nextStatus);
+    if (isLocalPreview) return;
+
+    if (nextStatus === null) {
+      const { error } = await supabase
+        .from('meetup_rsvps')
+        .delete()
+        .eq('post_id', post.id)
+        .eq('user_id', currentUserId);
+      if (error) onNotify(error.message, 'error');
+    } else {
+      const { error } = await supabase.from('meetup_rsvps').upsert(
+        {
+          post_id: post.id,
+          user_id: currentUserId,
+          status: nextStatus,
+        },
+        { onConflict: 'post_id,user_id' }
+      );
+      if (error) onNotify(error.message, 'error');
+    }
+  }
+
+  async function handleToggleSquad() {
+    const currentSquad = Array.isArray(post.payload.squad_user_ids)
+      ? post.payload.squad_user_ids
+      : [post.author_id];
+    const maxSlots = post.payload.max_slots ?? 5;
+    const inSquad = currentSquad.includes(currentUserId);
+
+    if (!inSquad && currentSquad.length >= maxSlots) {
+      onNotify('This gaming squad is already full!', 'info');
+      return;
+    }
+
+    const nextSquad = inSquad
+      ? currentSquad.filter((id) => id !== currentUserId)
+      : [...currentSquad, currentUserId];
+
+    const nextPayload = { ...post.payload, squad_user_ids: nextSquad };
+    const optimistic: Post = { ...post, payload: nextPayload };
+    onPostUpdated(optimistic);
+
+    if (isLocalPreview) {
+      onNotify(inSquad ? 'Left squad.' : 'Joined gaming squad!', 'success');
+      return;
+    }
+
+    const { error } = await supabase
+      .from('posts')
+      .update({ payload: nextPayload })
+      .eq('id', post.id);
+    if (error) {
+      onPostUpdated(post);
+      onNotify(error.message, 'error');
+    } else {
+      onNotify(inSquad ? 'Left squad.' : 'Joined gaming squad!', 'success');
+    }
+  }
+
+  async function handleTogglePin() {
+    setMenuOpen(false);
+    const nextPinned = !post.is_pinned;
+    const optimistic: Post = { ...post, is_pinned: nextPinned };
+    onPostUpdated(optimistic);
+
+    if (isLocalPreview) {
+      onNotify(nextPinned ? 'Post pinned.' : 'Post unpinned.', 'info');
+      return;
+    }
+
+    const { error } = await supabase
+      .from('posts')
+      .update({ is_pinned: nextPinned })
+      .eq('id', post.id);
+
+    if (error) {
+      onPostUpdated(post);
+      onNotify(error.message, 'error');
+    } else {
+      onNotify(nextPinned ? 'Post pinned.' : 'Post unpinned.', 'info');
+    }
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!commentText.trim() && !commentGif) return;
-    await onAddComment(post.id, commentText.trim(), commentGif);
+    const cleanText = editContent.trim();
+    if (post.post_type === 'text' && !cleanText) {
+      onNotify('Post text cannot be empty.', 'error');
+      return;
+    }
+
+    const nextHashtags = extractHashtags(cleanText);
+    const nextMentions = extractMentions(cleanText);
+    const updatedLocal: Post = {
+      ...post,
+      content: cleanText,
+      visibility: editVisibility,
+      hashtags: nextHashtags,
+      mentions: nextMentions,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (isLocalPreview) {
+      onPostUpdated(updatedLocal);
+      setEditingPost(false);
+      onNotify('Post updated!', 'success');
+      return;
+    }
+
+    setSavingEdit(true);
+    const { data, error } = await supabase
+      .from('posts')
+      .update({
+        content: cleanText,
+        visibility: editVisibility,
+        hashtags: nextHashtags,
+        mentions: nextMentions,
+      })
+      .eq('id', post.id)
+      .select('*')
+      .single();
+    setSavingEdit(false);
+
+    if (error || !data) {
+      onNotify(error?.message || 'Could not update post.', 'error');
+      return;
+    }
+
+    onPostUpdated(data as Post);
+    setEditingPost(false);
+    onNotify('Post updated!', 'success');
+  }
+
+  async function handleConfirmDeletePost() {
+    if (isLocalPreview) {
+      setConfirmDeleteModal(false);
+      onPostDeleted(post.id);
+      onNotify('Post deleted.', 'info');
+      return;
+    }
+
+    setDeletingPost(true);
+    const { error } = await supabase.from('posts').delete().eq('id', post.id);
+    setDeletingPost(false);
+
+    if (error) {
+      onNotify(error.message, 'error');
+      return;
+    }
+
+    setConfirmDeleteModal(false);
+    onPostDeleted(post.id);
+    onNotify('Post deleted.', 'info');
+  }
+
+  async function handleSubmitReport(e: React.FormEvent) {
+    e.preventDefault();
+    const combinedReason = reportDetails.trim()
+      ? `${reportReason} — ${reportDetails.trim()}`
+      : reportReason;
+
+    if (isLocalPreview) {
+      setReportModalOpen(false);
+      setReportDetails('');
+      onNotify('Report submitted to HydCircle moderators.', 'success');
+      return;
+    }
+
+    setSubmittingReport(true);
+    const { error } = await supabase.from('reports').insert({
+      reporter_id: currentUserId,
+      target_type: 'post',
+      target_id: post.id,
+      reason: combinedReason,
+    });
+    setSubmittingReport(false);
+
+    if (error) {
+      onNotify(error.message, 'error');
+      return;
+    }
+
+    setReportModalOpen(false);
+    setReportDetails('');
+    onNotify('Report submitted to HydCircle moderators.', 'success');
+  }
+
+  async function handleConfirmBlock() {
+    if (isLocalPreview) {
+      setBlockModalOpen(false);
+      onUserBlocked(post.author_id, authorUsername);
+      return;
+    }
+
+    setBlockingUser(true);
+    const { error } = await supabase.from('blocks').upsert(
+      {
+        blocker_id: currentUserId,
+        blocked_id: post.author_id,
+      },
+      { onConflict: 'blocker_id,blocked_id' }
+    );
+    setBlockingUser(false);
+
+    if (error) {
+      onNotify(error.message, 'error');
+      return;
+    }
+
+    setBlockModalOpen(false);
+    onUserBlocked(post.author_id, authorUsername);
+  }
+
+  async function handleSendComment(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = commentText.trim();
+    if (!clean && !commentGifUrl) return;
+
+    const nowIso = new Date().toISOString();
+    if (isLocalPreview) {
+      onCommentAdded({
+        id: `local-comment-${Date.now()}`,
+        post_id: post.id,
+        author_id: currentUserId,
+        content: clean,
+        gif_url: commentGifUrl,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+      setCommentText('');
+      setCommentGifUrl(null);
+      setCommentGifPicker(false);
+      return;
+    }
+
+    setSendingComment(true);
+    const { data, error } = await supabase
+      .from('comments')
+      .insert({
+        post_id: post.id,
+        author_id: currentUserId,
+        content: clean,
+        gif_url: commentGifUrl,
+      })
+      .select('*')
+      .single();
+    setSendingComment(false);
+
+    if (error || !data) {
+      onNotify(error?.message || 'Failed to add reply.', 'error');
+      return;
+    }
+
+    onCommentAdded(data as Comment);
     setCommentText('');
-    setCommentGif(null);
-    setShowGifPicker(false);
-    setShowComments(true);
+    setCommentGifUrl(null);
+    setCommentGifPicker(false);
   }
 
-  function handleJoinSquad(idx: number) {
-    const next = post.attachments.map((att, i) => {
-      if (i !== idx || att.type !== 'gaming_lfg') return att;
-      const joined = att.members.includes(currentUser.id);
-      if (!joined && att.members.length >= att.maxSlots) return att;
-      return {
-        ...att,
-        members: joined
-          ? att.members.filter((id) => id !== currentUser.id)
-          : [...att.members, currentUser.id],
-      };
-    });
-    void onUpdateAttachments(post.id, next);
+  async function handleSaveCommentEdit(comment: Comment) {
+    const clean = editingCommentText.trim();
+    if (!clean && !comment.gif_url) {
+      onNotify('Comment cannot be empty.', 'error');
+      return;
+    }
+
+    if (isLocalPreview) {
+      onCommentUpdated({
+        ...comment,
+        content: clean,
+        updated_at: new Date().toISOString(),
+      });
+      setEditingCommentId(null);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('comments')
+      .update({ content: clean })
+      .eq('id', comment.id)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      onNotify(error?.message || 'Could not update comment.', 'error');
+      return;
+    }
+
+    onCommentUpdated(data as Comment);
+    setEditingCommentId(null);
   }
 
-  function handleRsvp(idx: number) {
-    const next = post.attachments.map((att, i) => {
-      if (i !== idx || att.type !== 'meetup_rsvp') return att;
-      const going = att.attendees.includes(currentUser.id);
-      return {
-        ...att,
-        attendees: going
-          ? att.attendees.filter((id) => id !== currentUser.id)
-          : [...att.attendees, currentUser.id],
-      };
-    });
-    void onUpdateAttachments(post.id, next);
+  async function handleDeleteComment(commentId: string) {
+    if (isLocalPreview) {
+      onCommentDeleted(commentId);
+      setConfirmDeleteCommentId(null);
+      return;
+    }
+
+    const { error } = await supabase
+      .from('comments')
+      .delete()
+      .eq('id', commentId);
+
+    if (error) {
+      onNotify(error.message, 'error');
+      return;
+    }
+
+    onCommentDeleted(commentId);
+    setConfirmDeleteCommentId(null);
   }
 
-  function handleVotePoll(idx: number, optionId: string) {
-    const next = post.attachments.map((att, i) => {
-      if (i !== idx || att.type !== 'poll') return att;
-      return {
-        ...att,
-        options: att.options.map((opt) => {
-          const withoutMe = opt.votes.filter((id) => id !== currentUser.id);
-          return opt.id === optionId
-            ? { ...opt, votes: [...withoutMe, currentUser.id] }
-            : { ...opt, votes: withoutMe };
-        }),
-      };
-    });
-    void onUpdateAttachments(post.id, next);
-  }
+  const totalPollVotes = pollVotes.length;
+  const squadMembers = Array.isArray(post.payload.squad_user_ids)
+    ? post.payload.squad_user_ids
+    : [post.author_id];
+  const joinedSquad = squadMembers.includes(currentUserId);
 
   return (
-    <article className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-4 space-y-3 shadow-xs transition">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2">
+    <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-3.5">
+      {/* Header: Public @username, badges, timestamp, overflow menu */}
+      <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Avatar
-            profile={author}
-            size="sm"
-            showPresence
-            onClick={() => author && onSelectUser(author)}
-          />
+          <button
+            type="button"
+            onClick={() => onSelectMention(authorUsername)}
+            className="shrink-0 cursor-pointer"
+          >
+            <UserAvatar
+              avatarUrl={authorAvatarUrl}
+              avatarIcon={authorIcon}
+              username={authorUsername}
+              size="md"
+            />
+          </button>
+
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => author && onSelectUser(author)}
-                className="text-sm font-bold hover:text-[var(--hc-accent)] transition truncate cursor-pointer"
+                onClick={() => onSelectMention(authorUsername)}
+                className="truncate text-sm font-bold text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
               >
-                @{author?.username || 'member'}
+                @{authorUsername}
               </button>
-              {post.pinned && (
-                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--hc-accent-soft)] text-[var(--hc-accent)]">
-                  <Pin className="w-2.5 h-2.5" /> Pinned
-                </span>
-              )}
-              {post.visibility === 'private' && (
-                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500">
-                  <Lock className="w-2.5 h-2.5" /> Friends
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--hc-muted)]">
-              <span>{timeAgo(post.created_at)}</span>
-              {post.edited && <span>• Edited</span>}
-              <span>•</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
-                {interestMeta.emoji} {interestMeta.label}
-              </span>
-              {channel && (
-                <button
-                  type="button"
-                  onClick={() => onSelectChannel?.(channel.id)}
-                  className="text-[var(--hc-accent)] font-semibold hover:underline cursor-pointer"
+
+              {authorRoleMeta && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${authorRoleMeta.badgeClass}`}
                 >
-                  #{channel.slug}
-                </button>
+                  <span>{authorRoleMeta.emoji}</span>
+                  <span>{authorRoleMeta.label}</span>
+                </span>
+              )}
+
+              {post.visibility === 'private' && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-[var(--success)]">
+                  <Lock className="h-2.5 w-2.5" />
+                  <span>Friends</span>
+                </span>
+              )}
+
+              {post.is_pinned && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+                  <Pin className="h-2.5 w-2.5" />
+                  <span>Pinned</span>
+                </span>
               )}
             </div>
+
+            <p className="text-xs text-[var(--text-muted)]">
+              {formatRelativeTime(post.created_at, nowMs)}
+            </p>
           </div>
         </div>
 
-        {/* Post Controls */}
-        <div className="flex items-center gap-1 shrink-0">
-          {isOwner && (
-            <>
-              <button
-                type="button"
-                onClick={() => onTogglePin(post.id, !post.pinned)}
-                title={post.pinned ? 'Unpin post' : 'Pin post'}
-                className={`p-1.5 rounded-lg hover:bg-[var(--hc-surface-2)] transition cursor-pointer ${
-                  post.pinned ? 'text-[var(--hc-accent)]' : 'text-[var(--hc-muted)]'
-                }`}
-              >
-                <Pin className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditContent(post.content);
-                  setEditInterest(post.interest);
-                  setEditVisibility(post.visibility);
-                  setEditingPost((v) => !v);
-                }}
-                title="Edit post"
-                className="p-1.5 rounded-lg text-[var(--hc-muted)] hover:text-[var(--hc-text)] hover:bg-[var(--hc-surface-2)] transition cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onDeletePost(post.id)}
-                title="Delete post"
-                className="p-1.5 rounded-lg text-[var(--hc-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
-          {!isOwner && (
-            <button
-              type="button"
-              onClick={() => onReportPost(post)}
-              title="Report post"
-              className="p-1.5 rounded-lg text-[var(--hc-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
-            >
-              <Flag className="w-3.5 h-3.5" />
-            </button>
+        {/* Overflow Menu */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="Post actions"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[var(--text-muted)] hover:border-[var(--border)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] cursor-pointer"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+
+          {menuOpen && (
+            <div className="absolute right-0 top-10 z-20 w-48 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-lg">
+              {(isOwnPost || viewerIsStaff) && (
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePin()}
+                  className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-2)] cursor-pointer"
+                >
+                  <Pin className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  <span>{post.is_pinned ? 'Unpin post' : 'Pin post'}</span>
+                </button>
+              )}
+
+              {isOwnPost && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setEditContent(post.content);
+                    setEditVisibility(post.visibility);
+                    setEditingPost(true);
+                  }}
+                  className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-2)] cursor-pointer"
+                >
+                  <Edit3 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  <span>Edit post</span>
+                </button>
+              )}
+
+              {(isOwnPost || viewerIsStaff) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setConfirmDeleteModal(true);
+                  }}
+                  className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[var(--danger)] hover:bg-rose-500/10 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete post</span>
+                </button>
+              )}
+
+              {!isOwnPost && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setReportModalOpen(true);
+                    }}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-2)] cursor-pointer"
+                  >
+                    <Flag className="h-3.5 w-3.5 text-[var(--warning)]" />
+                    <span>Report post</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setBlockModalOpen(true);
+                    }}
+                    className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[var(--danger)] hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    <ShieldBan className="h-3.5 w-3.5" />
+                    <span>Block @{authorUsername}</span>
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
 
-      {/* Body or Edit Form */}
+      {/* Inline Edit Mode vs Rendered Content */}
       {editingPost ? (
-        <div className="space-y-2.5 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
+        <form
+          onSubmit={(e) => void handleSaveEdit(e)}
+          className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
+        >
           <textarea
             value={editContent}
             onChange={(e) => setEditContent(e.target.value)}
             rows={3}
-            className="w-full rounded-xl bg-[var(--hc-surface)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={editInterest}
-              onChange={(e) => setEditInterest(e.target.value)}
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1 text-xs"
-            >
-              {INTERESTS.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.emoji} {i.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={editVisibility}
-              onChange={(e) => setEditVisibility(e.target.value as PostVisibility)}
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1 text-xs"
-            >
-              <option value="public">Public Feed</option>
-              <option value="private">Private (Friends Only)</option>
-            </select>
-            <div className="ml-auto flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setEditVisibility('public')}
+                className={`min-h-[32px] rounded-lg px-2.5 font-semibold cursor-pointer ${
+                  editVisibility === 'public'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                Public
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditVisibility('private')}
+                className={`min-h-[32px] rounded-lg px-2.5 font-semibold cursor-pointer ${
+                  editVisibility === 'private'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                Friends
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setEditingPost(false)}
-                className="px-2.5 py-1 rounded-lg text-xs border border-[var(--hc-border)] cursor-pointer"
+                className="min-h-[34px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
-                type="button"
-                onClick={savePostEdits}
-                className="px-3 py-1 rounded-lg text-xs font-semibold bg-[var(--hc-accent)] text-white cursor-pointer"
+                type="submit"
+                disabled={savingEdit}
+                className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
               >
-                Save
+                {savingEdit ? 'Saving…' : 'Save'}
               </button>
             </div>
           </div>
-        </div>
+        </form>
       ) : (
         post.content && (
-          <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-            {post.content}
+          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--text)]">
+            {renderRichContent(post.content)}
           </p>
         )
       )}
 
-      {/* Rich Media & Structured Cards */}
-      {Array.isArray(post.attachments) && post.attachments.length > 0 && (
-        <div className="space-y-2.5">
-          {post.attachments.map((att, idx) => {
-            if (att.type === 'image') {
-              return (
-                <div
-                  key={idx}
-                  className="rounded-xl overflow-hidden border border-[var(--hc-border)] bg-[var(--hc-surface-2)]"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={att.url}
-                    alt={att.name}
-                    className="w-full max-h-96 object-cover"
-                  />
-                </div>
-              );
-            }
-
-            if (att.type === 'video') {
-              return (
-                <video
-                  key={idx}
-                  controls
-                  src={att.url}
-                  className="w-full max-h-96 rounded-xl border border-[var(--hc-border)] bg-black"
-                />
-              );
-            }
-
-            if (att.type === 'audio') {
-              return (
-                <div
-                  key={idx}
-                  className="flex items-center gap-3 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]"
-                >
-                  <span className="text-lg">🎙️</span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold mb-1">{att.name}</p>
-                    <audio controls src={att.url} className="w-full h-8" />
-                  </div>
-                </div>
-              );
-            }
-
-            if (att.type === 'gif') {
-              return (
-                <div
-                  key={idx}
-                  className={`rounded-2xl p-4 bg-gradient-to-br ${att.gif.bg} text-white inline-flex items-center gap-3 min-w-[220px] shadow-sm`}
-                >
-                  <span className="text-3xl">{att.gif.emoji}</span>
-                  <div>
-                    <span className="text-[10px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded bg-black/25">
-                      GIF
-                    </span>
-                    <p className="text-sm font-bold mt-0.5">{att.gif.title}</p>
-                    {att.gif.subtitle && (
-                      <p className="text-xs text-white/85">{att.gif.subtitle}</p>
-                    )}
-                  </div>
-                </div>
-              );
-            }
-
-            if (att.type === 'file') {
-              return (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <FileText className="w-4 h-4 text-[var(--hc-accent)] shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold truncate">{att.name}</p>
-                      <p className="text-[11px] text-[var(--hc-muted)]">{att.sizeLabel}</p>
-                    </div>
-                  </div>
-                  {att.url && (
-                    <a
-                      href={att.url}
-                      download={att.name}
-                      className="text-xs font-semibold text-[var(--hc-accent)] hover:underline shrink-0"
-                    >
-                      Download
-                    </a>
-                  )}
-                </div>
-              );
-            }
-
-            if (att.type === 'folder') {
-              const isOpen = Boolean(openFolders[idx]);
-              return (
-                <div
-                  key={idx}
-                  className="rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] overflow-hidden"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenFolders((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                    }
-                    className="w-full flex items-center justify-between p-3 text-left hover:bg-[var(--hc-surface)]/50 transition cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <FolderOpen className="w-4 h-4 text-[var(--hc-accent)]" />
-                      <span className="text-xs font-semibold">{att.name}</span>
-                      <span className="text-[11px] text-[var(--hc-muted)]">
-                        ({att.files.length} files)
-                      </span>
-                    </div>
-                    {isOpen ? (
-                      <ChevronUp className="w-4 h-4 text-[var(--hc-muted)]" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-[var(--hc-muted)]" />
-                    )}
-                  </button>
-                  {isOpen && (
-                    <ul className="border-t border-[var(--hc-border)] divide-y divide-[var(--hc-border)] px-3 py-1">
-                      {att.files.map((f, fi) => (
-                        <li
-                          key={fi}
-                          className="py-1.5 flex items-center justify-between text-xs"
-                        >
-                          <span className="truncate">{f.name}</span>
-                          <span className="text-[11px] text-[var(--hc-muted)] shrink-0 ml-2">
-                            {f.sizeLabel}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            }
-
-            if (att.type === 'job_referral') {
-              return (
-                <div
-                  key={idx}
-                  className="rounded-xl p-3.5 bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="p-2 rounded-xl bg-[var(--hc-surface)] text-[var(--hc-accent)]">
-                      <Briefcase className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--hc-accent)]">
-                        Job Referral
-                      </span>
-                      <h4 className="text-sm font-bold">{att.role}</h4>
-                      <p className="text-xs text-[var(--hc-muted)]">
-                        {att.company} • {att.mode}
-                        {att.experience ? ` • ${att.experience}` : ''}
-                      </p>
-                    </div>
-                  </div>
-                  {author && !isOwner && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onRequestReferral(author, att.role, att.company)
-                      }
-                      className="px-3 py-1.5 rounded-xl bg-[var(--hc-accent)] text-white text-xs font-semibold hover:opacity-90 transition cursor-pointer"
-                    >
-                      Request Referral
-                    </button>
-                  )}
-                </div>
-              );
-            }
-
-            if (att.type === 'gaming_lfg') {
-              const joined = att.members.includes(currentUser.id);
-              const full = att.members.length >= att.maxSlots;
-              return (
-                <div
-                  key={idx}
-                  className="rounded-xl p-3.5 bg-[var(--hc-surface-2)] border border-[var(--hc-border)] flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-500">
-                      <Gamepad2 className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-500">
-                        Gaming LFG Squad
-                      </span>
-                      <h4 className="text-sm font-bold">{att.game}</h4>
-                      <p className="text-xs text-[var(--hc-muted)]">
-                        {att.rankMode} •{' '}
-                        <strong className="text-[var(--hc-text)]">
-                          {att.members.length}/{att.maxSlots} slots filled
-                        </strong>
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!joined && full}
-                    onClick={() => handleJoinSquad(idx)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                      joined
-                        ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
-                        : 'bg-[var(--hc-accent)] text-white hover:opacity-90 disabled:opacity-40'
-                    }`}
-                  >
-                    {joined ? '✓ In Squad' : full ? 'Squad Full' : 'Join Squad'}
-                  </button>
-                </div>
-              );
-            }
-
-            if (att.type === 'food_rating') {
-              return (
-                <div
-                  key={idx}
-                  className="rounded-xl p-3.5 bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="p-2 rounded-xl bg-amber-500/20 text-amber-500">
-                      <Utensils className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-500">
-                        Food Spot Rating • {att.priceRange}
-                      </span>
-                      <h4 className="text-sm font-bold">{att.spot}</h4>
-                      <p className="text-xs text-[var(--hc-muted)]">
-                        Dish: <strong className="text-[var(--hc-text)]">{att.dish}</strong>
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-sm font-bold text-amber-500">
-                      {'★'.repeat(att.rating)}
-                      {'☆'.repeat(Math.max(0, 5 - att.rating))}
-                    </div>
-                    <span className="text-[11px] text-[var(--hc-muted)]">
-                      {att.rating}.0 / 5
-                    </span>
-                  </div>
-                </div>
-              );
-            }
-
-            if (att.type === 'meetup_rsvp') {
-              const going = att.attendees.includes(currentUser.id);
-              return (
-                <div
-                  key={idx}
-                  className="rounded-xl p-3.5 bg-[var(--hc-surface-2)] border border-[var(--hc-border)] flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="p-2 rounded-xl bg-[var(--hc-accent-soft)] text-[var(--hc-accent)]">
-                      <Calendar className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--hc-accent)]">
-                        Hyderabad Meetup
-                      </span>
-                      <h4 className="text-sm font-bold">{att.title}</h4>
-                      <p className="text-xs text-[var(--hc-muted)]">
-                        {att.when} • {att.venue}
-                      </p>
-                      <p className="text-[11px] text-[var(--hc-muted)] mt-0.5 inline-flex items-center gap-1">
-                        <Users className="w-3 h-3" /> {att.attendees.length} going
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRsvp(idx)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                      going
-                        ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
-                        : 'bg-[var(--hc-accent)] text-white hover:opacity-90'
-                    }`}
-                  >
-                    {going ? '✓ Going' : 'RSVP Going'}
-                  </button>
-                </div>
-              );
-            }
-
-            if (att.type === 'poll') {
-              const totalVotes = att.options.reduce(
-                (sum, o) => sum + o.votes.length,
-                0
-              );
-              return (
-                <div
-                  key={idx}
-                  className="rounded-xl p-3.5 bg-[var(--hc-surface-2)] border border-[var(--hc-border)] space-y-2"
-                >
-                  <p className="text-xs font-bold">📊 {att.question}</p>
-                  <div className="space-y-1.5">
-                    {att.options.map((opt) => {
-                      const pct = totalVotes
-                        ? Math.round((opt.votes.length / totalVotes) * 100)
-                        : 0;
-                      const voted = opt.votes.includes(currentUser.id);
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleVotePoll(idx, opt.id)}
-                          className={`relative w-full overflow-hidden rounded-xl border px-3 py-2 text-left text-xs transition cursor-pointer ${
-                            voted
-                              ? 'border-[var(--hc-accent)] bg-[var(--hc-accent-soft)]'
-                              : 'border-[var(--hc-border)] bg-[var(--hc-surface)] hover:border-[var(--hc-accent)]'
-                          }`}
-                        >
-                          <div
-                            className="absolute inset-y-0 left-0 bg-[var(--hc-accent-soft)] transition-all"
-                            style={{ width: `${pct}%` }}
-                          />
-                          <div className="relative flex items-center justify-between font-medium">
-                            <span>
-                              {voted ? '✓ ' : ''}
-                              {opt.text}
-                            </span>
-                            <span className="text-[11px] text-[var(--hc-muted)]">
-                              {pct}% ({opt.votes.length})
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[11px] text-[var(--hc-muted)]">
-                    {totalVotes} vote{totalVotes === 1 ? '' : 's'}
-                  </p>
-                </div>
-              );
-            }
-
-            return null;
-          })}
+      {/* Rich Post Type Renderers */}
+      {post.post_type === 'image' && post.media_url && (
+        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={post.media_url}
+            alt="Post attachment"
+            className="max-h-[440px] w-full object-contain"
+          />
         </div>
       )}
 
-      {/* Footer Actions */}
-      <div className="flex items-center justify-between pt-2 border-t border-[var(--hc-border)]">
+      {post.post_type === 'video' && post.media_url && (
+        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-black">
+          <video
+            src={post.media_url}
+            controls
+            playsInline
+            preload="metadata"
+            className="max-h-[440px] w-full object-contain"
+          />
+        </div>
+      )}
+
+      {post.post_type === 'voice' && post.media_url && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5 text-[var(--accent-text)]">
+              <Mic className="h-3.5 w-3.5" />
+              <span>Voice Note</span>
+            </span>
+            {post.payload.duration_sec && (
+              <span>{post.payload.duration_sec}s</span>
+            )}
+          </div>
+          <audio controls src={post.media_url} className="h-10 w-full" />
+        </div>
+      )}
+
+      {post.post_type === 'gif' && post.media_url && (
+        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={post.media_url}
+            alt={post.payload.gif_label || 'GIF'}
+            className="max-h-72 w-full object-contain"
+          />
+        </div>
+      )}
+
+      {post.post_type === 'poll' && Array.isArray(post.payload.options) && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-3.5 space-y-2.5">
+          {post.payload.question && (
+            <p className="text-sm font-bold text-[var(--text)]">
+              {post.payload.question}
+            </p>
+          )}
+          <div className="space-y-2">
+            {post.payload.options.map((opt, idx) => {
+              const count = pollVotes.filter(
+                (v) => v.option_index === idx
+              ).length;
+              const pct =
+                totalPollVotes > 0
+                  ? Math.round((count / totalPollVotes) * 100)
+                  : 0;
+              const chosen = myPollVote?.option_index === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => void handleVotePoll(idx)}
+                  className={`relative flex min-h-[42px] w-full items-center justify-between overflow-hidden rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition cursor-pointer ${
+                    chosen
+                      ? 'border-[var(--accent)] bg-[var(--surface)] text-[var(--text)]'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]/60'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{ width: `${pct}%` }}
+                    className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--accent-soft)] transition-all"
+                  />
+                  <span className="relative flex items-center gap-1.5">
+                    {chosen && (
+                      <Check className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    )}
+                    <span>{opt}</span>
+                  </span>
+                  <span className="relative text-[var(--text-muted)]">
+                    {pct}% ({count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            {totalPollVotes} {totalPollVotes === 1 ? 'vote' : 'votes'} &middot;
+            Tap an option to vote
+          </p>
+        </div>
+      )}
+
+      {post.post_type === 'meetup' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[var(--accent-text)]">
+                <Calendar className="h-3.5 w-3.5" />
+                <span>Hyderabad Meetup</span>
+              </span>
+              <h3 className="mt-1 text-base font-bold text-[var(--text)]">
+                {post.payload.title || 'Community Meetup'}
+              </h3>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 text-xs text-[var(--text-muted)]">
+            {post.payload.when && (
+              <span className="inline-flex items-center gap-1">
+                <Calendar className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>{post.payload.when}</span>
+              </span>
+            )}
+            {post.payload.venue && (
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>{post.payload.venue}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleToggleRsvp('going')}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
+                myRsvp?.status === 'going'
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Going ({goingCount})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleRsvp('interested')}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
+                myRsvp?.status === 'interested'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <span>Interested ({interestedCount})</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {post.post_type === 'referral' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-4 space-y-2">
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[var(--accent-text)]">
+            <Briefcase className="h-3.5 w-3.5" />
+            <span>Job Referral</span>
+          </span>
+          <h3 className="text-base font-bold text-[var(--text)]">
+            {post.payload.role_title} &middot; {post.payload.company}
+          </h3>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {post.payload.work_mode && (
+              <span className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text)]">
+                {post.payload.work_mode}
+              </span>
+            )}
+            {post.payload.experience && (
+              <span className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text-muted)]">
+                Exp: {post.payload.experience}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {post.post_type === 'lfg' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[var(--accent-text)]">
+                <Gamepad2 className="h-3.5 w-3.5" />
+                <span>Gaming Squad (LFG)</span>
+              </span>
+              <h3 className="mt-0.5 text-base font-bold text-[var(--text)]">
+                {post.payload.game || 'Gaming Session'}
+              </h3>
+            </div>
+
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-bold text-[var(--accent-text)]">
+              <Users className="h-3.5 w-3.5" />
+              <span>
+                {squadMembers.length}/{post.payload.max_slots ?? 5} slots
+              </span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-muted)]">
+              Mode: {post.payload.rank_mode || 'Casual'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleToggleSquad()}
+              className={`min-h-[38px] rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+                joinedSquad
+                  ? 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                  : 'bg-[var(--accent)] text-white'
+              }`}
+            >
+              {joinedSquad ? 'Leave Squad' : 'Join Squad'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {post.post_type === 'food' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[var(--accent-text)]">
+              <Utensils className="h-3.5 w-3.5" />
+              <span>Food Spot Pick</span>
+            </span>
+            {post.payload.price_tier && (
+              <span className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-xs font-bold text-[var(--text)]">
+                {post.payload.price_tier}
+              </span>
+            )}
+          </div>
+          <h3 className="text-base font-bold text-[var(--text)]">
+            {post.payload.spot_name}
+          </h3>
+          {post.payload.dish_name && (
+            <p className="text-xs text-[var(--text-muted)]">
+              Must-try:{' '}
+              <strong className="text-[var(--text)]">
+                {post.payload.dish_name}
+              </strong>
+            </p>
+          )}
+          <div className="flex items-center gap-0.5 pt-0.5">
+            {[1, 2, 3, 4, 5].map((s) => (
+              <Star
+                key={s}
+                className={`h-4 w-4 ${
+                  s <= (post.payload.rating ?? 5)
+                    ? 'fill-amber-400 text-amber-400'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {post.post_type === 'file' && post.media_url && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-[var(--text)]">
+              {post.payload.file_name || 'Shared file'}
+            </p>
+            {typeof post.payload.file_size_bytes === 'number' && (
+              <p className="text-xs text-[var(--text-muted)]">
+                {formatBytes(post.payload.file_size_bytes)}
+              </p>
+            )}
+          </div>
+          <a
+            href={post.media_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Open</span>
+          </a>
+        </div>
+      )}
+
+      {/* Hashtag chips footer */}
+      {post.hashtags.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {post.hashtags.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => onSelectHashtag(tag)}
+              className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+            >
+              #{tag}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Action Bar: Like + Comments */}
+      <div className="flex items-center gap-2 border-t border-[var(--border)] pt-2.5">
         <button
           type="button"
-          onClick={() => setShowComments((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--hc-muted)] hover:text-[var(--hc-accent)] transition cursor-pointer"
+          onClick={() => void handleToggleLike()}
+          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
+            isLiked
+              ? 'bg-rose-500/14 text-rose-500'
+              : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+          }`}
         >
-          <MessageSquare className="w-4 h-4" />
-          {comments.length} {comments.length === 1 ? 'Comment' : 'Comments'}
+          <Heart className={`h-4 w-4 ${isLiked ? 'fill-rose-500' : ''}`} />
+          <span>{likes.length}</span>
         </button>
 
         <button
           type="button"
-          onClick={() => onToggleSave(post.id)}
-          className={`inline-flex items-center gap-1.5 text-xs font-medium transition cursor-pointer ${
-            isSaved
-              ? 'text-[var(--hc-accent)]'
-              : 'text-[var(--hc-muted)] hover:text-[var(--hc-text)]'
+          onClick={() => setCommentsOpen((prev) => !prev)}
+          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
+            commentsOpen
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+              : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
           }`}
         >
-          <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
-          {isSaved ? 'Saved' : 'Save'}
+          <MessageCircle className="h-4 w-4" />
+          <span>
+            {comments.length}{' '}
+            {comments.length === 1 ? 'Comment' : 'Comments'}
+          </span>
         </button>
       </div>
 
-      {/* Comments Section (Text + GIF replies, Inline Edit & Delete) */}
-      {showComments && (
-        <div className="pt-2 border-t border-[var(--hc-border)] space-y-3">
+      {/* Comments Drawer */}
+      {commentsOpen && (
+        <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/60 p-3.5">
           {comments.length === 0 ? (
-            <p className="text-xs text-[var(--hc-muted)]">
-              No comments yet. Drop a reply or a GIF!
+            <p className="text-center text-xs text-[var(--text-muted)] py-2">
+              No comments yet — drop the first reply or a GIF!
             </p>
           ) : (
             <div className="space-y-2.5">
               {comments.map((c) => {
                 const cAuthor = profilesById[c.author_id];
-                const isMine = c.author_id === currentUser.id;
-                const isEditing = editingCommentId === c.id;
+                const isOwnComment = c.author_id === currentUserId;
+                const cHandle =
+                  cAuthor?.username ||
+                  (isOwnComment ? currentUsername : 'member');
+                const isEditingThis = editingCommentId === c.id;
+                const isConfirmingDelete = confirmDeleteCommentId === c.id;
 
                 return (
                   <div
                     key={c.id}
-                    className="flex items-start gap-2 bg-[var(--hc-surface-2)] rounded-xl p-2.5 border border-[var(--hc-border)]"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2"
                   >
-                    <Avatar
-                      profile={cAuthor}
-                      size="xs"
-                      onClick={() => cAuthor && onSelectUser(cAuthor)}
-                    />
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => cAuthor && onSelectUser(cAuthor)}
-                            className="font-bold hover:text-[var(--hc-accent)] cursor-pointer"
-                          >
-                            @{cAuthor?.username || 'member'}
-                          </button>
-                          <span className="text-[10px] text-[var(--hc-muted)]">
-                            {timeAgo(c.created_at)}
-                            {c.edited ? ' • Edited' : ''}
-                          </span>
-                        </div>
-                        {isMine && !isEditing && (
-                          <div className="flex items-center gap-1">
-                            {c.content && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingCommentId(c.id);
-                                  setEditingCommentText(c.content);
-                                }}
-                                title="Edit comment"
-                                className="p-1 rounded text-[var(--hc-muted)] hover:text-[var(--hc-text)] cursor-pointer"
-                              >
-                                <Pencil className="w-3 h-3" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onDeleteComment(c.id)}
-                              title="Delete comment"
-                              className="p-1 rounded text-[var(--hc-muted)] hover:text-rose-500 cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        )}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <UserAvatar
+                          avatarUrl={cAuthor?.avatar_url}
+                          avatarIcon={cAuthor?.avatar_icon}
+                          username={cHandle}
+                          size="xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onSelectMention(cHandle)}
+                          className="truncate text-xs font-bold text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
+                        >
+                          @{cHandle}
+                        </button>
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          {formatRelativeTime(c.created_at, nowMs)}
+                        </span>
                       </div>
 
-                      {isEditing ? (
+                      {(isOwnComment || viewerIsStaff) && !isEditingThis && (
                         <div className="flex items-center gap-1.5">
-                          <input
-                            value={editingCommentText}
-                            onChange={(e) => setEditingCommentText(e.target.value)}
-                            className="flex-1 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1 text-xs outline-none focus:border-[var(--hc-accent)]"
-                          />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await onEditComment(c.id, editingCommentText.trim());
-                              setEditingCommentId(null);
-                            }}
-                            className="p-1.5 rounded-lg bg-[var(--hc-accent)] text-white cursor-pointer"
-                          >
-                            <Check className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingCommentId(null)}
-                            className="p-1.5 rounded-lg border border-[var(--hc-border)] cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          {c.content && (
-                            <p className="text-xs leading-relaxed break-words">
-                              {c.content}
-                            </p>
-                          )}
-                          {c.gif && (
-                            <div
-                              className={`mt-1 rounded-xl px-3 py-2 bg-gradient-to-br ${c.gif.bg} text-white inline-flex items-center gap-2`}
+                          {isOwnComment && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCommentId(c.id);
+                                setEditingCommentText(c.content);
+                              }}
+                              className="text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
                             >
-                              <span className="text-lg">{c.gif.emoji}</span>
-                              <div>
-                                <p className="text-[11px] font-bold leading-tight">
-                                  {c.gif.title}
-                                </p>
-                                {c.gif.subtitle && (
-                                  <p className="text-[10px] text-white/80">
-                                    {c.gif.subtitle}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
+                              Edit
+                            </button>
                           )}
-                        </>
+
+                          {isConfirmingDelete ? (
+                            <span className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteComment(c.id)}
+                                className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCommentId(null)}
+                                className="text-[11px] font-semibold text-[var(--text-muted)] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCommentId(c.id)}
+                              className="text-[11px] font-semibold text-[var(--danger)] hover:underline cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
+
+                    {isEditingThis ? (
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={editingCommentText}
+                          onChange={(e) =>
+                            setEditingCommentText(e.target.value)
+                          }
+                          className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveCommentEdit(c)}
+                          className="min-h-[36px] rounded-lg bg-[var(--accent)] px-3 text-xs font-bold text-white cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCommentId(null)}
+                          className="min-h-[36px] rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        {c.content && (
+                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--text)]">
+                            {renderRichContent(c.content)}
+                          </p>
+                        )}
+                        {c.gif_url && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={c.gif_url}
+                            alt="Comment GIF"
+                            className="mt-1.5 max-h-40 rounded-lg border border-[var(--border)] object-contain"
+                          />
+                        )}
+                      </>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
 
-          {/* Add Comment Form */}
-          <form onSubmit={handleCommentSubmit} className="space-y-2">
-            {commentGif && (
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[var(--hc-accent-soft)] text-xs text-[var(--hc-accent)]">
-                <span>
-                  {commentGif.emoji} GIF: {commentGif.title}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCommentGif(null)}
-                  className="cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <input
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                placeholder="Write a comment..."
-                className="flex-1 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
+          {/* Attached GIF preview for new comment */}
+          {commentGifUrl && (
+            <div className="relative inline-block">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={commentGifUrl}
+                alt="Selected GIF"
+                className="h-24 rounded-xl border border-[var(--border)] object-contain"
               />
               <button
                 type="button"
-                onClick={() => setShowGifPicker((v) => !v)}
-                className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold transition cursor-pointer ${
-                  showGifPicker
-                    ? 'border-[var(--hc-accent)] bg-[var(--hc-accent-soft)] text-[var(--hc-accent)]'
-                    : 'border-[var(--hc-border)] bg-[var(--hc-surface-2)] text-[var(--hc-muted)]'
-                }`}
+                aria-label="Remove GIF"
+                onClick={() => setCommentGifUrl(null)}
+                className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-white cursor-pointer"
               >
-                GIF
-              </button>
-              <button
-                type="submit"
-                disabled={!commentText.trim() && !commentGif}
-                className="p-2 rounded-xl bg-[var(--hc-accent)] text-white disabled:opacity-45 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
+          )}
 
-            {showGifPicker && (
-              <div className="grid grid-cols-3 gap-1.5 p-2 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
-                {CURATED_GIFS.map((gif) => (
+          {/* Comment GIF Picker */}
+          {commentGifPicker && (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2">
+              <div className="grid grid-cols-3 gap-1.5">
+                {STARTER_GIFS.map((g) => (
                   <button
-                    key={gif.id}
+                    key={g.id}
                     type="button"
                     onClick={() => {
-                      setCommentGif(gif);
-                      setShowGifPicker(false);
+                      setCommentGifUrl(g.url);
+                      setCommentGifPicker(false);
                     }}
-                    className={`rounded-lg p-2 bg-gradient-to-br ${gif.bg} text-white text-left cursor-pointer`}
+                    className="overflow-hidden rounded-lg border border-[var(--border)] hover:border-[var(--accent)] cursor-pointer"
                   >
-                    <div className="text-base">{gif.emoji}</div>
-                    <div className="text-[10px] font-bold truncate">{gif.title}</div>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={g.url}
+                      alt={g.label}
+                      className="h-14 w-full object-cover"
+                    />
                   </button>
                 ))}
               </div>
-            )}
+              <div className="flex gap-1.5">
+                <input
+                  type="url"
+                  value={customCommentGif}
+                  onChange={(e) => setCustomCommentGif(e.target.value)}
+                  placeholder="Or paste https://...gif URL"
+                  className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (customCommentGif.trim().startsWith('https://')) {
+                      setCommentGifUrl(customCommentGif.trim());
+                      setCustomCommentGif('');
+                      setCommentGifPicker(false);
+                    } else {
+                      onNotify('GIF URL must start with https://', 'error');
+                    }
+                  }}
+                  className="min-h-[36px] rounded-lg bg-[var(--accent-soft)] px-2.5 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
+                >
+                  Attach
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* New Comment Form */}
+          <form
+            onSubmit={(e) => void handleSendComment(e)}
+            className="flex items-center gap-2"
+          >
+            <button
+              type="button"
+              title="Add GIF"
+              aria-label="Add GIF to comment"
+              onClick={() => setCommentGifPicker((prev) => !prev)}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>GIF</span>
+            </button>
+            <input
+              type="text"
+              value={commentText}
+              onChange={(e) => setCommentText(e.target.value)}
+              placeholder="Write a reply…"
+              className="min-h-[40px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="submit"
+              disabled={sendingComment || (!commentText.trim() && !commentGifUrl)}
+              aria-label="Send comment"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
           </form>
+        </div>
+      )}
+
+      {/* In-Page Delete Post Modal */}
+      {confirmDeleteModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delete post confirmation"
+          onClick={() => setConfirmDeleteModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl space-y-4"
+          >
+            <h3 className="text-base font-bold text-[var(--text)]">
+              Delete this post?
+            </h3>
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+              This post and its comments will be permanently removed from
+              HydCircle.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteModal(false)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingPost}
+                onClick={() => void handleConfirmDeletePost()}
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+              >
+                {deletingPost ? 'Deleting…' : 'Delete Post'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-Page Report Post Modal */}
+      {reportModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Report post by @${authorUsername}`}
+          onClick={() => setReportModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleSubmitReport(e)}
+            className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[var(--text)]">
+                Report post by @{authorUsername}
+              </h3>
+              <button
+                type="button"
+                aria-label="Close report modal"
+                onClick={() => setReportModalOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {REPORT_REASONS.map((r) => (
+                <label
+                  key={r}
+                  className={`flex min-h-[40px] items-center gap-2.5 rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer ${
+                    reportReason === r
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="report-reason"
+                    value={r}
+                    checked={reportReason === r}
+                    onChange={() => setReportReason(r)}
+                  />
+                  <span>{r}</span>
+                </label>
+              ))}
+            </div>
+
+            <textarea
+              value={reportDetails}
+              onChange={(e) => setReportDetails(e.target.value)}
+              rows={2}
+              placeholder="Optional context for moderators…"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(false)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingReport}
+                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+              >
+                {submittingReport ? 'Submitting…' : 'Submit Report'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* In-Page Block User Modal */}
+      {blockModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Block @${authorUsername}`}
+          onClick={() => setBlockModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl space-y-4"
+          >
+            <h3 className="text-base font-bold text-[var(--text)]">
+              Block @{authorUsername}?
+            </h3>
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+              @{authorUsername}&apos;s posts, comments, stories, and direct
+              messages will be hidden immediately.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBlockModalOpen(false)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={blockingUser}
+                onClick={() => void handleConfirmBlock()}
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+              >
+                {blockingUser ? 'Blocking…' : `Block @${authorUsername}`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </article>

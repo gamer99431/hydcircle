@@ -1,806 +1,1198 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plus,
-  X,
-  Upload,
-  Trash2,
   Camera,
-  Video,
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Image as ImageIcon,
+  Loader2,
+  Plus,
+  RefreshCw,
   Square,
-  Play,
+  Trash2,
+  Video,
+  X,
 } from 'lucide-react';
-import type { Moment, MomentMediaType, Profile } from '@/lib/types';
-import { MOMENT_GRADIENTS, QUICK_EMOJIS, timeAgo } from '@/lib/constants';
-import { uploadMediaFile, isSafePersistedMediaUrl } from '@/lib/media';
-import { Avatar } from './Avatar';
-
-export const MAX_STORY_VIDEO_SECONDS = 30;
-
-function formatTimer(seconds: number): string {
-  const clamped = Math.max(0, Math.min(MAX_STORY_VIDEO_SECONDS, seconds));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-export function resolveStoryMedia(moment: Moment): {
-  url: string | null;
-  type: MomentMediaType;
-} {
-  const url = moment.media_url || moment.image_url || null;
-  if (!url) return { url: null, type: '' };
-  if (moment.media_type === 'image' || moment.media_type === 'video') {
-    return { url, type: moment.media_type };
-  }
-  const isVideo =
-    url.startsWith('data:video/') ||
-    /\.(webm|mp4|mov|m4v|ogg)(\?|$)/i.test(url);
-  return { url, type: isVideo ? 'video' : 'image' };
-}
-
-function pickSupportedVideoMime(): string {
-  if (typeof MediaRecorder === 'undefined') return '';
-  const candidates = [
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm',
-    'video/mp4',
-  ];
-  for (const mime of candidates) {
-    if (MediaRecorder.isTypeSupported(mime)) return mime;
-  }
-  return '';
-}
+import UserAvatar from '@/components/UserAvatar';
+import { formatRelativeTime } from '@/lib/feed-utils';
+import {
+  isSafePersistedMediaUrl,
+  normalizeContentType,
+  uploadHydCircleMedia,
+} from '@/lib/media';
+import { isStaffRole } from '@/lib/rbac';
+import { supabase } from '@/lib/supabase';
+import type { PublicProfile, Story, UserRole } from '@/lib/types';
 
 interface MomentsBarProps {
-  currentUser: Profile;
-  moments: Moment[];
-  profilesById: Record<string, Profile>;
-  onCreateMoment: (data: {
-    caption: string;
-    emoji: string;
-    bg_gradient: string;
-    image_url?: string | null;
-    media_url?: string | null;
-    media_type?: MomentMediaType;
-  }) => Promise<void>;
-  onDeleteMoment: (id: string) => Promise<void>;
-  onSelectUser: (profile: Profile) => void;
-  onNotify?: (message: string) => void;
+  stories: Story[];
+  currentUserId: string;
+  currentUsername: string;
+  currentUserAvatarUrl: string | null;
+  currentUserAvatarIcon: string;
+  currentUserRole: UserRole;
+  profilesById: Record<string, PublicProfile>;
+  blockedIds: Set<string>;
+  nowMs: number;
+  isLocalPreview?: boolean;
+  onStoryCreated: (story: Story) => void;
+  onStoryDeleted: (storyId: string) => void;
+  onOpenUserPopup: (userId: string) => void;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-export function MomentsBar({
-  currentUser,
-  moments,
+const MAX_VIDEO_STORY_SEC = 30;
+
+const STORY_REPORT_REASONS = [
+  'Spam or misleading content',
+  'Harassment or hate',
+  'Inappropriate or unsafe media',
+] as const;
+
+export default function MomentsBar({
+  stories,
+  currentUserId,
+  currentUsername,
+  currentUserAvatarUrl,
+  currentUserAvatarIcon,
+  currentUserRole,
   profilesById,
-  onCreateMoment,
-  onDeleteMoment,
-  onSelectUser,
+  blockedIds,
+  nowMs,
+  isLocalPreview = false,
+  onStoryCreated,
+  onStoryDeleted,
+  onOpenUserPopup,
   onNotify,
 }: MomentsBarProps) {
-  const [viewing, setViewing] = useState<Moment | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [caption, setCaption] = useState('');
-  const [emoji, setEmoji] = useState('☕');
-  const [gradient, setGradient] = useState(MOMENT_GRADIENTS[0]);
-  const [saving, setSaving] = useState(false);
-
-  // Selected or captured story media (uploaded to Supabase Storage on publish)
-  const [mediaFile, setMediaFile] = useState<File | null>(null);
-  const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string | null>(null);
-  const [mediaType, setMediaType] = useState<MomentMediaType>('');
-
-  // Live camera & 30s recording state
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-
-  const fileRef = useRef<HTMLInputElement>(null);
-  const liveVideoRef = useRef<HTMLVideoElement>(null);
-  const captureCanvasRef = useRef<HTMLCanvasElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const liveVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
-  const recordTimerRef = useRef<number | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
+  const previewObjectUrlRef = useRef<string | null>(null);
 
-  const clearRecordTimer = useCallback(() => {
-    if (recordTimerRef.current !== null) {
-      window.clearInterval(recordTimerRef.current);
-      recordTimerRef.current = null;
-    }
-  }, []);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createTab, setCreateTab] = useState<'upload' | 'camera'>('upload');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState('');
 
-  const stopCameraStream = useCallback(() => {
-    clearRecordTimer();
-    const rec = recorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      try {
-        rec.onstop = null;
-        rec.stop();
-      } catch {
-        // ignore recorder stop errors during teardown
-      }
+  // Recording & captured media state
+  const [recordingVideo, setRecordingVideo] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(MAX_VIDEO_STORY_SEC);
+  const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
+  const [capturedFilename, setCapturedFilename] = useState('');
+  const [capturedMime, setCapturedMime] = useState<'image' | 'video'>('image');
+  const [capturedContentType, setCapturedContentType] = useState('image/jpeg');
+  const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(
+    null
+  );
+  const [capturedDurationSec, setCapturedDurationSec] = useState(6);
+  const [caption, setCaption] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  // Viewer modal state
+  const [viewerAuthorId, setViewerAuthorId] = useState<string | null>(null);
+  const [viewerIndex, setViewerIndex] = useState(0);
+  const [confirmDeleteStoryId, setConfirmDeleteStoryId] = useState<
+    string | null
+  >(null);
+  const [reportOpenForId, setReportOpenForId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState<string>(
+    STORY_REPORT_REASONS[0]
+  );
+
+  const stopCameraTracks = useCallback(() => {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
     }
     recorderRef.current = null;
-    recordedChunksRef.current = [];
-
     if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
-      }
+      streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
     if (liveVideoRef.current) {
       liveVideoRef.current.srcObject = null;
     }
-    setIsRecording(false);
-    setRecordingSeconds(0);
-    setCameraOpen(false);
-  }, [clearRecordTimer]);
+    setCameraReady(false);
+    setRecordingVideo(false);
+  }, []);
 
-  const setManagedPreview = useCallback(
-    (file: File | null, type: MomentMediaType) => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
-      }
-      if (!file) {
-        setMediaFile(null);
-        setMediaPreviewUrl(null);
-        setMediaType('');
-        return;
-      }
-      const nextUrl = URL.createObjectURL(file);
-      previewUrlRef.current = nextUrl;
-      setMediaFile(file);
-      setMediaPreviewUrl(nextUrl);
-      setMediaType(type);
-    },
-    []
-  );
-
-  // Attach active MediaStream to <video> element once camera UI mounts
-  useEffect(() => {
-    if (cameraOpen && liveVideoRef.current && streamRef.current) {
-      liveVideoRef.current.srcObject = streamRef.current;
-      void liveVideoRef.current.play().catch(() => {
-        // autoplay may wait for gesture on some browsers
-      });
+  const clearCapturedPreview = useCallback(() => {
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current);
+      previewObjectUrlRef.current = null;
     }
-  }, [cameraOpen]);
+    setCapturedBlob(null);
+    setCapturedFilename('');
+    setCapturedPreviewUrl(null);
+    setCapturedDurationSec(6);
+    setFormError('');
+  }, []);
 
-  // Guaranteed cleanup on unmount
+  const closeCreateModal = useCallback(() => {
+    stopCameraTracks();
+    clearCapturedPreview();
+    setCaption('');
+    setCameraError('');
+    setCreateOpen(false);
+  }, [clearCapturedPreview, stopCameraTracks]);
+
   useEffect(() => {
     return () => {
-      stopCameraStream();
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
+      stopCameraTracks();
+      if (previewObjectUrlRef.current) {
+        URL.revokeObjectURL(previewObjectUrlRef.current);
       }
     };
-  }, [stopCameraStream]);
+  }, [stopCameraTracks]);
 
-  function handleCloseCreateModal() {
-    stopCameraStream();
-    setManagedPreview(null, '');
-    setCameraError(null);
-    setCaption('');
-    setCreating(false);
+  useEffect(() => {
+    if (!createOpen && !viewerAuthorId) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return;
+      if (reportOpenForId) {
+        setReportOpenForId(null);
+      } else if (confirmDeleteStoryId) {
+        setConfirmDeleteStoryId(null);
+      } else if (viewerAuthorId) {
+        setViewerAuthorId(null);
+      } else if (createOpen) {
+        closeCreateModal();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    closeCreateModal,
+    confirmDeleteStoryId,
+    createOpen,
+    reportOpenForId,
+    viewerAuthorId,
+  ]);
+
+  const startLiveCamera = useCallback(
+    async (targetFacing: 'user' | 'environment') => {
+      stopCameraTracks();
+      setCameraError('');
+
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        setCameraError(
+          'Live camera is not available on this device or browser. You can still upload a photo or 30s video!'
+        );
+        return;
+      }
+
+      try {
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: targetFacing },
+            audio: true,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: targetFacing },
+            audio: false,
+          });
+        }
+
+        streamRef.current = stream;
+        if (liveVideoRef.current) {
+          liveVideoRef.current.srcObject = stream;
+          await liveVideoRef.current.play().catch(() => {});
+        }
+        setCameraReady(true);
+      } catch {
+        setCameraError(
+          'Camera permission was denied or no camera was detected. Switch to Upload Media to share a photo or video.'
+        );
+      }
+    },
+    [stopCameraTracks]
+  );
+
+  // Start/stop camera when switching into Live Camera tab
+  useEffect(() => {
+    if (!createOpen || createTab !== 'camera' || capturedPreviewUrl) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void startLiveCamera(facingMode);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      stopCameraTracks();
+    };
+  }, [
+    capturedPreviewUrl,
+    createOpen,
+    createTab,
+    facingMode,
+    startLiveCamera,
+    stopCameraTracks,
+  ]);
+
+  // 30-second countdown & auto-stop during live video recording
+  useEffect(() => {
+    if (!recordingVideo) return;
+    const timer = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+            recorderRef.current.stop();
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [recordingVideo]);
+
+  // Active non-expired stories excluding blocked users
+  const activeStories = useMemo(() => {
+    return stories
+      .filter((s) => {
+        if (blockedIds.has(s.author_id)) return false;
+        const exp = Date.parse(s.expires_at);
+        return Number.isNaN(exp) ? true : exp > nowMs;
+      })
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  }, [blockedIds, nowMs, stories]);
+
+  const storiesByAuthor = useMemo(() => {
+    const map = new Map<string, Story[]>();
+    for (const s of activeStories) {
+      const list = map.get(s.author_id) ?? [];
+      list.push(s);
+      map.set(s.author_id, list);
+    }
+    return map;
+  }, [activeStories]);
+
+  const orderedAuthorIds = useMemo(() => {
+    const ids = Array.from(storiesByAuthor.keys());
+    ids.sort((a, b) => {
+      if (a === currentUserId) return -1;
+      if (b === currentUserId) return 1;
+      const lastA = storiesByAuthor.get(a)?.slice(-1)[0]?.created_at ?? '';
+      const lastB = storiesByAuthor.get(b)?.slice(-1)[0]?.created_at ?? '';
+      return Date.parse(lastB) - Date.parse(lastA);
+    });
+    return ids;
+  }, [currentUserId, storiesByAuthor]);
+
+  const viewerStories = viewerAuthorId
+    ? storiesByAuthor.get(viewerAuthorId) ?? []
+    : [];
+  const currentStory = viewerStories[viewerIndex] ?? null;
+
+  const advanceViewer = useCallback(() => {
+    if (!viewerAuthorId) return;
+    const list = storiesByAuthor.get(viewerAuthorId) ?? [];
+    if (viewerIndex + 1 < list.length) {
+      setViewerIndex((prev) => prev + 1);
+      return;
+    }
+    const authorPos = orderedAuthorIds.indexOf(viewerAuthorId);
+    if (authorPos >= 0 && authorPos + 1 < orderedAuthorIds.length) {
+      setViewerAuthorId(orderedAuthorIds[authorPos + 1]);
+      setViewerIndex(0);
+    } else {
+      setViewerAuthorId(null);
+      setViewerIndex(0);
+    }
+  }, [orderedAuthorIds, storiesByAuthor, viewerAuthorId, viewerIndex]);
+
+  function stepViewerBack() {
+    if (!viewerAuthorId) return;
+    if (viewerIndex > 0) {
+      setViewerIndex((prev) => prev - 1);
+      return;
+    }
+    const authorPos = orderedAuthorIds.indexOf(viewerAuthorId);
+    if (authorPos > 0) {
+      const prevAuthor = orderedAuthorIds[authorPos - 1];
+      const prevList = storiesByAuthor.get(prevAuthor) ?? [];
+      setViewerAuthorId(prevAuthor);
+      setViewerIndex(Math.max(0, prevList.length - 1));
+    }
   }
 
-  function handleUploadMediaChange(e: React.ChangeEvent<HTMLInputElement>) {
+  // Auto-advance photo stories after duration
+  useEffect(() => {
+    if (!currentStory || reportOpenForId || confirmDeleteStoryId) return;
+    if (currentStory.media_type === 'video') return;
+    const durationMs =
+      Math.min(15, Math.max(4, currentStory.duration_sec || 6)) * 1000;
+    const timer = window.setTimeout(() => {
+      advanceViewer();
+    }, durationMs);
+    return () => window.clearTimeout(timer);
+  }, [advanceViewer, confirmDeleteStoryId, currentStory, reportOpenForId]);
+
+  function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    stopCameraStream();
-    setCameraError(null);
+    clearCapturedPreview();
+    const cleanMime = normalizeContentType(file.type, file.name);
+    const isVid = cleanMime.startsWith('video/');
+    const isImg = cleanMime.startsWith('image/');
 
-    const detectedType: MomentMediaType = file.type.startsWith('video/')
-      ? 'video'
-      : 'image';
-    setManagedPreview(file, detectedType);
-  }
-
-  async function handleOpenCamera() {
-    setCameraError(null);
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      !navigator.mediaDevices.getUserMedia
-    ) {
-      const msg = 'Camera is unavailable in this browser. Use Upload Media instead.';
-      setCameraError(msg);
-      onNotify?.(msg);
+    if (!isVid && !isImg) {
+      setFormError('Please select a photo or video file for your story.');
       return;
     }
 
-    stopCameraStream();
-    setManagedPreview(null, '');
+    const localUrl = URL.createObjectURL(file);
+    previewObjectUrlRef.current = localUrl;
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
-      streamRef.current = stream;
-      setCameraOpen(true);
-    } catch {
-      const msg =
-        'Camera or microphone permission was denied. You can still Upload Media.';
-      setCameraError(msg);
-      onNotify?.(msg);
+    if (isVid) {
+      const probe = document.createElement('video');
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = () => {
+        const dur = Math.ceil(probe.duration || 15);
+        if (dur > MAX_VIDEO_STORY_SEC) {
+          clearCapturedPreview();
+          setFormError(
+            `Story videos can be at most ${MAX_VIDEO_STORY_SEC} seconds (selected clip is ${dur}s).`
+          );
+          return;
+        }
+        setCapturedDurationSec(Math.min(MAX_VIDEO_STORY_SEC, Math.max(1, dur)));
+      };
+      probe.src = localUrl;
     }
+
+    setCapturedBlob(file);
+    setCapturedFilename(file.name);
+    setCapturedMime(isVid ? 'video' : 'image');
+    setCapturedContentType(cleanMime);
+    setCapturedPreviewUrl(localUrl);
+    if (!isVid) setCapturedDurationSec(6);
   }
 
-  function handleCapturePhoto() {
+  function handleSnapPhoto() {
     const video = liveVideoRef.current;
-    const canvas = captureCanvasRef.current;
-    if (!video || !canvas) return;
+    if (!video || !cameraReady) return;
 
     const width = video.videoWidth || 720;
-    const height = video.videoHeight || 1280;
+    const height = video.videoHeight || 960;
+    const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(video, 0, 0, width, height);
 
+    ctx.drawImage(video, 0, 0, width, height);
     canvas.toBlob(
       (blob) => {
         if (!blob) {
-          onNotify?.('Could not capture photo from camera.');
+          setFormError('Could not capture photo from camera.');
           return;
         }
-        const photoFile = new File([blob], `story-photo-${Date.now()}.jpg`, {
-          type: 'image/jpeg',
-        });
-        stopCameraStream();
-        setManagedPreview(photoFile, 'image');
+        stopCameraTracks();
+        clearCapturedPreview();
+        const url = URL.createObjectURL(blob);
+        previewObjectUrlRef.current = url;
+        setCapturedBlob(blob);
+        setCapturedFilename('camera-story.jpg');
+        setCapturedMime('image');
+        setCapturedContentType('image/jpeg');
+        setCapturedPreviewUrl(url);
+        setCapturedDurationSec(6);
       },
       'image/jpeg',
-      0.85
+      0.88
     );
   }
 
-  function handleStopRecording() {
-    clearRecordTimer();
-    const rec = recorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      try {
-        rec.stop();
-      } catch {
-        stopCameraStream();
-      }
-    } else {
-      stopCameraStream();
-    }
-  }
-
-  function handleStartRecording() {
+  function handleStartVideoRecording() {
     const stream = streamRef.current;
     if (!stream || typeof MediaRecorder === 'undefined') {
-      const msg =
-        'Video recording is not supported in this browser. Try Photo or Upload Media.';
-      setCameraError(msg);
-      onNotify?.(msg);
+      setFormError('Video recording is not supported in this browser.');
       return;
     }
 
-    recordedChunksRef.current = [];
-    const mimeType = pickSupportedVideoMime();
+    setFormError('');
+    const preferredMime = MediaRecorder.isTypeSupported('video/webm')
+      ? 'video/webm'
+      : MediaRecorder.isTypeSupported('video/mp4')
+        ? 'video/mp4'
+        : '';
 
-    try {
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+    const startedAt = performance.now();
+    const recorder = preferredMime
+      ? new MediaRecorder(stream, { mimeType: preferredMime })
+      : new MediaRecorder(stream);
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunksRef.current.push(ev.data);
-        }
-      };
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) chunks.push(ev.data);
+    };
 
-      recorder.onstop = () => {
-        clearRecordTimer();
-        const finalMime =
-          recorder.mimeType || mimeType || 'video/webm';
-        const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
-        const blob = new Blob(recordedChunksRef.current, { type: finalMime });
-        recordedChunksRef.current = [];
-        recorderRef.current = null;
+    recorder.onstop = () => {
+      const elapsedSec = Math.min(
+        MAX_VIDEO_STORY_SEC,
+        Math.max(1, Math.round((performance.now() - startedAt) / 1000))
+      );
+      const cleanType = normalizeContentType(
+        recorder.mimeType || 'video/webm',
+        'story.webm'
+      );
+      const ext = cleanType.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: cleanType });
+      stopCameraTracks();
 
-        // Release camera tracks immediately after recording finishes
-        if (streamRef.current) {
-          for (const track of streamRef.current.getTracks()) {
-            track.stop();
-          }
-          streamRef.current = null;
-        }
-        if (liveVideoRef.current) {
-          liveVideoRef.current.srcObject = null;
-        }
-        setIsRecording(false);
-        setRecordingSeconds(0);
-        setCameraOpen(false);
-
-        if (blob.size > 0) {
-          const videoFile = new File([blob], `story-video-${Date.now()}.${ext}`, {
-            type: finalMime,
-          });
-          setManagedPreview(videoFile, 'video');
-        }
-      };
-
-      recorderRef.current = recorder;
-      recorder.start(250);
-      setIsRecording(true);
-      setRecordingSeconds(0);
-
-      clearRecordTimer();
-      let elapsed = 0;
-      recordTimerRef.current = window.setInterval(() => {
-        elapsed += 1;
-        setRecordingSeconds(elapsed);
-        if (elapsed >= MAX_STORY_VIDEO_SECONDS) {
-          clearRecordTimer();
-          if (recorder.state !== 'inactive') {
-            recorder.stop();
-          }
-        }
-      }, 1000);
-    } catch {
-      const msg = 'Failed to start video recording. Please try Upload Media.';
-      setCameraError(msg);
-      onNotify?.(msg);
-    }
-  }
-
-  async function handlePublish(e: React.FormEvent) {
-    e.preventDefault();
-    if (!caption.trim() && !mediaFile) return;
-
-    setSaving(true);
-    setCameraError(null);
-    try {
-      let uploadedUrl: string | null = null;
-      let finalMediaType: MomentMediaType = '';
-
-      if (mediaFile) {
-        finalMediaType = mediaType || (mediaFile.type.startsWith('video/') ? 'video' : 'image');
-        uploadedUrl = await uploadMediaFile({
-          file: mediaFile,
-          filename: mediaFile.name,
-          folder: 'moments',
-          userId: currentUser.id,
-          compressImageMaxDim: finalMediaType === 'image' ? 1080 : undefined,
-          contentType:
-            mediaFile.type ||
-            (finalMediaType === 'video' ? 'video/webm' : 'image/jpeg'),
-        });
-        if (!isSafePersistedMediaUrl(uploadedUrl)) {
-          throw new Error('Upload produced an invalid media URL.');
-        }
+      if (blob.size <= 0) {
+        setFormError('Recorded video was empty. Please try again.');
+        return;
       }
 
-      await onCreateMoment({
-        caption: caption.trim(),
-        emoji,
-        bg_gradient: gradient,
-        media_url: uploadedUrl,
-        media_type: finalMediaType,
-        image_url: finalMediaType === 'image' ? uploadedUrl : null,
-      });
+      clearCapturedPreview();
+      const url = URL.createObjectURL(blob);
+      previewObjectUrlRef.current = url;
+      setCapturedBlob(blob);
+      setCapturedFilename(`camera-story.${ext}`);
+      setCapturedMime('video');
+      setCapturedContentType(cleanType);
+      setCapturedPreviewUrl(url);
+      setCapturedDurationSec(elapsedSec);
+    };
 
-      handleCloseCreateModal();
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Story upload failed. Please try again.';
-      setCameraError(msg);
-      onNotify?.(msg);
-    } finally {
-      setSaving(false);
+    recorderRef.current = recorder;
+    setSecondsLeft(MAX_VIDEO_STORY_SEC);
+    setRecordingVideo(true);
+    recorder.start();
+  }
+
+  function handleStopVideoRecording() {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
     }
   }
 
-  const viewingMedia = viewing ? resolveStoryMedia(viewing) : null;
+  async function handlePublishStory(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError('');
+
+    if (!capturedBlob) {
+      setFormError('Upload or capture a photo or 30s video first.');
+      return;
+    }
+
+    setPublishing(true);
+    try {
+      let persistedUrl = '';
+
+      if (isLocalPreview) {
+        persistedUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('Failed to encode preview.'));
+          reader.readAsDataURL(capturedBlob);
+        });
+      } else {
+        const uploaded = await uploadHydCircleMedia({
+          file: capturedBlob,
+          filename: capturedFilename || 'story.jpg',
+          folder: 'stories',
+          userId: currentUserId,
+          compressMaxDim: capturedMime === 'image' ? 1400 : undefined,
+          contentType: capturedContentType,
+        });
+        persistedUrl = uploaded.url;
+      }
+
+      if (!isSafePersistedMediaUrl(persistedUrl)) {
+        throw new Error('Story media URL could not be verified.');
+      }
+
+      const createdAtIso = new Date().toISOString();
+      const expiresAtIso = new Date(
+        Date.now() + 24 * 60 * 60 * 1000
+      ).toISOString();
+
+      if (isLocalPreview) {
+        const localStory: Story = {
+          id: `local-story-${crypto.randomUUID()}`,
+          author_id: currentUserId,
+          caption: caption.trim(),
+          media_url: persistedUrl,
+          media_type: capturedMime,
+          duration_sec: Math.min(MAX_VIDEO_STORY_SEC, capturedDurationSec),
+          expires_at: expiresAtIso,
+          created_at: createdAtIso,
+        };
+        onStoryCreated(localStory);
+        onNotify('Story shared for 24 hours!', 'success');
+        closeCreateModal();
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('stories')
+        .insert({
+          author_id: currentUserId,
+          caption: caption.trim(),
+          media_url: persistedUrl,
+          media_type: capturedMime,
+          duration_sec: Math.min(MAX_VIDEO_STORY_SEC, capturedDurationSec),
+          expires_at: expiresAtIso,
+        })
+        .select('*')
+        .single();
+
+      if (error || !data) {
+        throw new Error(error?.message || 'Could not publish story.');
+      }
+
+      onStoryCreated(data as Story);
+      onNotify('Story shared for 24 hours!', 'success');
+      closeCreateModal();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to publish story.';
+      setFormError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function handleDeleteStory(story: Story) {
+    if (!isLocalPreview) {
+      const { error } = await supabase
+        .from('stories')
+        .delete()
+        .eq('id', story.id);
+      if (error) {
+        onNotify(error.message, 'error');
+        return;
+      }
+    }
+
+    setConfirmDeleteStoryId(null);
+    onStoryDeleted(story.id);
+    onNotify('Story deleted.', 'info');
+
+    if (viewerStories.length <= 1) {
+      setViewerAuthorId(null);
+      setViewerIndex(0);
+    } else {
+      setViewerIndex((prev) => Math.max(0, prev - 1));
+    }
+  }
+
+  async function handleReportStory(e: React.FormEvent, story: Story) {
+    e.preventDefault();
+    if (!isLocalPreview) {
+      const { error } = await supabase.from('reports').insert({
+        reporter_id: currentUserId,
+        target_type: 'story',
+        target_id: story.id,
+        reason: reportReason,
+      });
+      if (error) {
+        onNotify(error.message, 'error');
+        return;
+      }
+    }
+    setReportOpenForId(null);
+    onNotify('Story reported to HydCircle moderators.', 'success');
+  }
+
+  const myActiveStories = storiesByAuthor.get(currentUserId) ?? [];
 
   return (
     <>
-      <section className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-3.5">
-        <div className="flex items-center justify-between gap-2 mb-2.5">
-          <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--hc-text)]">
-              Public Stories
-            </h2>
-            <p className="text-[11px] text-[var(--hc-muted)]">
-              Visible to everyone · Photo or 30s video
-            </p>
+      <section
+        aria-label="24h Public Stories"
+        className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-xs"
+      >
+        <div className="mb-2.5 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wide text-[var(--text)]">
+              24h City Stories
+            </span>
+            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
+              Public
+            </span>
           </div>
-          <span className="text-[11px] text-[var(--hc-muted)] shrink-0">
-            {moments.length} active
-          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setCreateTab('upload');
+              setCreateOpen(true);
+            }}
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-xl bg-[var(--accent-soft)] px-2.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add Story</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-3 overflow-x-auto pb-1">
-          {/* Add Public Story button */}
-          {!currentUser.is_suspended && (
-            <button
-              type="button"
-              onClick={() => setCreating(true)}
-              className="flex flex-col items-center gap-1.5 shrink-0 group cursor-pointer"
-            >
-              <div className="w-14 h-14 rounded-2xl border-2 border-dashed border-[var(--hc-accent-border)] bg-[var(--hc-accent-soft)] flex items-center justify-center text-[var(--hc-accent)] group-hover:scale-105 transition">
-                <Plus className="w-6 h-6" />
-              </div>
-              <span className="text-[11px] font-medium text-[var(--hc-muted)] max-w-[68px] truncate">
-                Add Story
+          {/* Add Story Tile */}
+          <button
+            type="button"
+            onClick={() => {
+              setCreateTab('camera');
+              setCreateOpen(true);
+            }}
+            className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center cursor-pointer"
+          >
+            <span className="relative flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface-2)] text-xl transition group-hover:scale-105">
+              {currentUserAvatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={currentUserAvatarUrl}
+                  alt={`@${currentUsername}`}
+                  className="h-full w-full rounded-2xl object-cover opacity-85"
+                />
+              ) : (
+                <span>{currentUserAvatarIcon || '🦊'}</span>
+              )}
+              <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xs">
+                <Camera className="h-3 w-3" />
               </span>
-            </button>
-          )}
+            </span>
+            <span className="w-full truncate text-[11px] font-semibold text-[var(--text)]">
+              {myActiveStories.length > 0 ? 'New Story' : 'Your Story'}
+            </span>
+          </button>
 
-          {moments.map((m) => {
-            const author = profilesById[m.author_id];
-            const media = resolveStoryMedia(m);
+          {/* Active Story Rings */}
+          {orderedAuthorIds.map((authorId) => {
+            const author = profilesById[authorId];
+            const authorStories = storiesByAuthor.get(authorId) ?? [];
+            const handle =
+              author?.username ||
+              (authorId === currentUserId ? currentUsername : 'member');
+            const latest = authorStories[authorStories.length - 1];
+
             return (
               <button
-                key={m.id}
+                key={authorId}
                 type="button"
-                onClick={() => setViewing(m)}
-                className="flex flex-col items-center gap-1.5 shrink-0 group cursor-pointer"
+                onClick={() => {
+                  setViewerAuthorId(authorId);
+                  setViewerIndex(0);
+                  setConfirmDeleteStoryId(null);
+                  setReportOpenForId(null);
+                }}
+                className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center cursor-pointer"
               >
-                <div
-                  className={`relative w-14 h-14 rounded-2xl p-0.5 bg-gradient-to-tr ${m.bg_gradient} group-hover:scale-105 transition`}
+                <span
+                  className="flex h-14 w-14 items-center justify-center rounded-2xl p-[2.5px] transition group-hover:scale-105"
+                  style={{
+                    background:
+                      'linear-gradient(135deg, var(--accent), #f59e0b)',
+                  }}
                 >
-                  <div className="w-full h-full rounded-[14px] bg-[var(--hc-surface)] flex items-center justify-center overflow-hidden text-xl relative">
-                    {media.url && media.type === 'video' ? (
-                      <>
-                        <video
-                          src={media.url}
-                          muted
-                          playsInline
-                          preload="metadata"
-                          className="w-full h-full object-cover"
-                        />
-                        <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center">
-                          <Play className="w-2.5 h-2.5 fill-current" />
-                        </span>
-                      </>
-                    ) : media.url && media.type === 'image' ? (
+                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-[13px] bg-[var(--surface)] text-xl">
+                    {latest?.media_type === 'image' ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={media.url}
-                        alt={m.caption || 'Public Story'}
-                        className="w-full h-full object-cover"
+                        src={latest.media_url}
+                        alt={`@${handle} story`}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : author?.avatar_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={author.avatar_url}
+                        alt={`@${handle}`}
+                        className="h-full w-full object-cover"
                       />
                     ) : (
-                      <span>{m.emoji || author?.avatar_emoji || '✨'}</span>
+                      <span>{author?.avatar_icon || '🦊'}</span>
                     )}
-                  </div>
-                </div>
-                <span className="text-[11px] font-medium text-[var(--hc-text)] max-w-[68px] truncate">
-                  @{author?.username || 'member'}
+                  </span>
+                </span>
+                <span className="w-full truncate text-[11px] font-semibold text-[var(--text)]">
+                  @{handle}
                 </span>
               </button>
             );
           })}
 
-          {moments.length === 0 && (
-            <p className="text-xs text-[var(--hc-muted)] pl-1">
-              Share a photo or 30s video from around Hyderabad — chai runs, builds, or biryani finds!
-            </p>
+          {orderedAuthorIds.length === 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreateTab('upload');
+                setCreateOpen(true);
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-2)]/75 px-3.5 py-2 text-left text-xs font-semibold text-[var(--accent-text)] transition hover:border-[var(--accent)] cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>Add the first 24h story</span>
+            </button>
           )}
         </div>
       </section>
 
-      {/* Story Viewer Modal */}
-      {viewing && viewingMedia && (
+      {/* Create Story Modal (Upload Media + Live Camera 30s Auto-Stop) */}
+      {createOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setViewing(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create 24-hour story"
+          onClick={closeCreateModal}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-xs"
         >
           <div
-            className={`relative w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl bg-gradient-to-br ${viewing.bg_gradient} text-white shadow-2xl min-h-[460px] flex flex-col justify-between p-5`}
             onClick={(e) => e.stopPropagation()}
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-2xl space-y-4"
           >
-            {viewingMedia.url && viewingMedia.type === 'image' && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={viewingMedia.url}
-                alt={viewing.caption || 'Public Story'}
-                className="absolute inset-0 w-full h-full object-cover opacity-90"
-              />
-            )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/50 pointer-events-none" />
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold text-[var(--text)]">
+                  Share a 24h Hyderabad Story
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Photos or up to 30-second videos
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close create story dialog"
+                onClick={closeCreateModal}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
 
-            <div className="relative z-10 flex items-center justify-between">
+            {/* Mode Switcher: Upload Media / Live Camera */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
               <button
                 type="button"
                 onClick={() => {
-                  const author = profilesById[viewing.author_id];
-                  if (author) {
-                    setViewing(null);
-                    onSelectUser(author);
-                  }
+                  stopCameraTracks();
+                  clearCapturedPreview();
+                  setCreateTab('upload');
                 }}
-                className="flex items-center gap-2.5 cursor-pointer"
+                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  createTab === 'upload'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
               >
-                <Avatar profile={profilesById[viewing.author_id]} size="sm" />
-                <div className="text-left">
-                  <p className="text-sm font-bold leading-tight">
-                    @{profilesById[viewing.author_id]?.username || 'member'}
-                  </p>
-                  <p className="text-[11px] text-white/80">
-                    {timeAgo(viewing.created_at)}
-                  </p>
-                </div>
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span>Upload Media</span>
               </button>
-              <div className="flex items-center gap-1.5">
-                {viewing.author_id === currentUser.id && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearCapturedPreview();
+                  setCreateTab('camera');
+                }}
+                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  createTab === 'camera'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>Live Camera (30s)</span>
+              </button>
+            </div>
+
+            {formError && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-[var(--danger)]">
+                {formError}
+              </div>
+            )}
+
+            {/* Preview if media already captured/selected */}
+            {capturedPreviewUrl ? (
+              <form
+                onSubmit={(e) => void handlePublishStory(e)}
+                className="space-y-3.5"
+              >
+                <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-black">
+                  {capturedMime === 'video' ? (
+                    <video
+                      src={capturedPreviewUrl}
+                      controls
+                      playsInline
+                      className="max-h-72 w-full object-contain"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={capturedPreviewUrl}
+                      alt="Story preview"
+                      className="max-h-72 w-full object-contain"
+                    />
+                  )}
                   <button
                     type="button"
-                    onClick={async () => {
-                      await onDeleteMoment(viewing.id);
-                      setViewing(null);
-                    }}
-                    className="p-2 rounded-full bg-black/40 hover:bg-rose-600/80 transition cursor-pointer"
-                    title="Delete story"
+                    onClick={clearCapturedPreview}
+                    className="absolute right-2.5 top-2.5 rounded-xl bg-black/75 px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    Retake / Change
                   </button>
-                )}
+                </div>
+
+                <input
+                  type="text"
+                  value={caption}
+                  maxLength={120}
+                  onChange={(e) => setCaption(e.target.value)}
+                  placeholder="Add a short caption (optional)…"
+                  className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                />
+
+                <button
+                  type="submit"
+                  disabled={publishing}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-white disabled:opacity-60 cursor-pointer"
+                >
+                  {publishing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Publishing Story…</span>
+                    </>
+                  ) : (
+                    <span>Publish Story</span>
+                  )}
+                </button>
+              </form>
+            ) : createTab === 'upload' ? (
+              <div className="space-y-3">
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={handleFileChosen}
+                  className="hidden"
+                />
                 <button
                   type="button"
-                  onClick={() => setViewing(null)}
-                  className="p-2 rounded-full bg-black/40 hover:bg-black/60 transition cursor-pointer"
-                  aria-label="Close story"
+                  onClick={() => uploadInputRef.current?.click()}
+                  className="flex min-h-[170px] w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface-2)]/70 p-6 text-center transition hover:border-[var(--accent)] cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <ImageIcon className="h-8 w-8 text-[var(--accent-text)]" />
+                  <span className="text-sm font-bold text-[var(--text)]">
+                    Choose a Photo or Video (max 30s)
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)]">
+                    Up to 10 MB photos &middot; 25 MB videos &middot; Expires in
+                    24h
+                  </span>
                 </button>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-3">
+                {cameraError ? (
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-5 text-center space-y-3">
+                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                      {cameraError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setCreateTab('upload')}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      <span>Switch to Upload Media</span>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-black aspect-[3/4] max-h-72 w-full">
+                      <video
+                        ref={liveVideoRef}
+                        muted
+                        playsInline
+                        autoPlay
+                        className="h-full w-full object-cover"
+                      />
 
-            <div className="relative z-10 text-center my-auto py-4 space-y-3">
-              {viewingMedia.url && viewingMedia.type === 'video' ? (
-                <video
-                  src={viewingMedia.url}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="w-full max-h-72 rounded-2xl bg-black/80 object-contain shadow-lg"
-                />
-              ) : !viewingMedia.url ? (
-                <div className="text-6xl mb-2">{viewing.emoji}</div>
-              ) : null}
+                      {/* 30s Live Recording Countdown Pill */}
+                      <div className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            recordingVideo
+                              ? 'animate-pulse bg-rose-500'
+                              : 'bg-emerald-400'
+                          }`}
+                        />
+                        <span>
+                          {recordingVideo
+                            ? `Recording · ${secondsLeft}s left`
+                            : 'Max 30s video'}
+                        </span>
+                      </div>
 
-              {viewing.caption && (
-                <p className="text-base font-semibold leading-snug drop-shadow px-2">
-                  {viewing.caption}
-                </p>
-              )}
-            </div>
+                      {!recordingVideo && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFacingMode((prev) =>
+                              prev === 'user' ? 'environment' : 'user'
+                            )
+                          }
+                          className="absolute right-3 top-3 inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-black/70 px-2.5 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>Flip</span>
+                        </button>
+                      )}
+                    </div>
 
-            <div className="relative z-10 text-[11px] text-white/75 text-center">
-              Public Stories · Visible to everyone · Tap outside to close
-            </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={!cameraReady || recordingVideo}
+                        onClick={handleSnapPhoto}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Camera className="h-4 w-4 text-[var(--accent-text)]" />
+                        <span>Snap Photo</span>
+                      </button>
+
+                      {recordingVideo ? (
+                        <button
+                          type="button"
+                          onClick={handleStopVideoRecording}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Square className="h-3.5 w-3.5" />
+                          <span>Stop ({secondsLeft}s)</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!cameraReady}
+                          onClick={handleStartVideoRecording}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          <Video className="h-4 w-4" />
+                          <span>Record 30s Video</span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Add Public Story Modal */}
-      {creating && (
+      {/* Full-Screen Story Viewer Modal (`max-h-[90dvh]`) */}
+      {currentStory && viewerAuthorId && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={handleCloseCreateModal}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Story viewer"
+          onClick={() => setViewerAuthorId(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4 backdrop-blur-xs"
         >
-          <form
-            onSubmit={handlePublish}
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4 shadow-xl"
+            className="relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/15 bg-neutral-950 text-white shadow-2xl"
           >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold">Add Public Story</h3>
-                <p className="text-[11px] text-[var(--hc-muted)]">
-                  Visible to everyone · Photo or 30s video
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleCloseCreateModal}
-                className="p-1.5 rounded-lg hover:bg-[var(--hc-surface-2)] cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Media Source Controls */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] hover:border-[var(--hc-accent)] transition cursor-pointer"
-              >
-                <Upload className="w-4 h-4 text-[var(--hc-accent)]" />
-                Upload Media
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleOpenCamera()}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] hover:border-[var(--hc-accent)] transition cursor-pointer"
-              >
-                <Camera className="w-4 h-4 text-[var(--hc-accent)]" />
-                Open Camera
-              </button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*,video/*"
-                onChange={handleUploadMediaChange}
-                className="hidden"
-              />
-            </div>
-
-            {cameraError && (
-              <div className="text-xs px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-500/30 text-amber-500">
-                {cameraError}
-              </div>
-            )}
-
-            {/* Live Camera Box OR Story Preview */}
-            {cameraOpen ? (
-              <div className="space-y-2.5">
-                <div className="relative rounded-2xl overflow-hidden bg-black aspect-[4/3] flex items-center justify-center">
-                  <video
-                    ref={liveVideoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    className="w-full h-full object-cover"
+            {/* Multi-segment progress bar */}
+            <div className="flex gap-1 px-3 pt-3">
+              {viewerStories.map((seg, idx) => (
+                <div
+                  key={seg.id}
+                  className="h-1 flex-1 overflow-hidden rounded-full bg-white/25"
+                >
+                  <div
+                    className={`h-full rounded-full bg-white transition-all ${
+                      idx <= viewerIndex ? 'w-full' : 'w-0'
+                    }`}
                   />
-                  {isRecording && (
-                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[11px] font-bold">
-                      <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                      {formatTimer(recordingSeconds)} / 00:30
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={stopCameraStream}
-                    className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
-                    title="Close camera"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
                 </div>
+              ))}
+            </div>
 
-                <canvas ref={captureCanvasRef} className="hidden" />
+            {/* Viewer Header: Author @username + timestamp + Delete/Report/Close */}
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = currentStory.author_id;
+                  setViewerAuthorId(null);
+                  onOpenUserPopup(target);
+                }}
+                className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+              >
+                <UserAvatar
+                  avatarUrl={profilesById[currentStory.author_id]?.avatar_url}
+                  avatarIcon={profilesById[currentStory.author_id]?.avatar_icon}
+                  username={profilesById[currentStory.author_id]?.username}
+                  size="sm"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold hover:underline">
+                    @
+                    {profilesById[currentStory.author_id]?.username ||
+                      (currentStory.author_id === currentUserId
+                        ? currentUsername
+                        : 'member')}
+                  </p>
+                  <p className="text-[11px] text-white/70">
+                    {formatRelativeTime(currentStory.created_at, nowMs)}
+                  </p>
+                </div>
+              </button>
 
-                <div className="flex items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCapturePhoto}
-                    disabled={isRecording}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border border-[var(--hc-border)] bg-[var(--hc-surface-2)] hover:border-[var(--hc-accent)] disabled:opacity-45 cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    Photo
-                  </button>
-                  {!isRecording ? (
-                    <button
-                      type="button"
-                      onClick={handleStartRecording}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500 cursor-pointer"
-                    >
-                      <Video className="w-3.5 h-3.5" />
-                      Record 30s
-                    </button>
+              <div className="flex items-center gap-1.5">
+                {(currentStory.author_id === currentUserId ||
+                  isStaffRole(currentUserRole)) &&
+                  (confirmDeleteStoryId === currentStory.id ? (
+                    <span className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteStory(currentStory)}
+                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteStoryId(null)}
+                        className="rounded-lg bg-white/15 px-2 py-1 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </span>
                   ) : (
                     <button
                       type="button"
-                      onClick={handleStopRecording}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500 cursor-pointer"
+                      aria-label="Delete story"
+                      onClick={() => setConfirmDeleteStoryId(currentStory.id)}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-rose-300 hover:bg-white/20 cursor-pointer"
                     >
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      Stop ({formatTimer(recordingSeconds)} / 00:30)
+                      <Trash2 className="h-4 w-4" />
                     </button>
-                  )}
-                </div>
-              </div>
-            ) : mediaPreviewUrl ? (
-              <div className="relative rounded-2xl overflow-hidden bg-black/90 border border-[var(--hc-border)]">
-                {mediaType === 'video' ? (
-                  <video
-                    src={mediaPreviewUrl}
-                    controls
-                    playsInline
-                    className="w-full max-h-60 object-contain"
-                  />
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={mediaPreviewUrl}
-                    alt="Story media preview"
-                    className="w-full max-h-60 object-cover"
-                  />
+                  ))}
+
+                {currentStory.author_id !== currentUserId && (
+                  <button
+                    type="button"
+                    aria-label="Report story"
+                    onClick={() =>
+                      setReportOpenForId((prev) =>
+                        prev === currentStory.id ? null : currentStory.id
+                      )
+                    }
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-amber-300 hover:bg-white/20 cursor-pointer"
+                  >
+                    <Flag className="h-4 w-4" />
+                  </button>
                 )}
+
                 <button
                   type="button"
-                  onClick={() => setManagedPreview(null, '')}
-                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-rose-600 transition cursor-pointer"
-                  title="Remove media"
-                  aria-label="Clear media"
+                  aria-label="Close story viewer"
+                  onClick={() => setViewerAuthorId(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-            ) : (
-              <div
-                className={`relative rounded-2xl bg-gradient-to-br ${gradient} text-white p-6 min-h-[160px] flex flex-col items-center justify-center text-center overflow-hidden`}
+            </div>
+
+            {/* Story Media */}
+            <div className="relative flex min-h-[320px] flex-1 items-center justify-center bg-black">
+              {currentStory.media_type === 'video' ? (
+                <video
+                  key={currentStory.id}
+                  src={currentStory.media_url}
+                  autoPlay
+                  controls
+                  playsInline
+                  onEnded={advanceViewer}
+                  className="max-h-[64dvh] w-full object-contain"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={currentStory.id}
+                  src={currentStory.media_url}
+                  alt={currentStory.caption || 'Story'}
+                  className="max-h-[64dvh] w-full object-contain"
+                />
+              )}
+
+              <button
+                type="button"
+                aria-label="Previous story"
+                onClick={stepViewerBack}
+                className="absolute left-2 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 cursor-pointer"
               >
-                <div className="relative z-10 space-y-2">
-                  <div className="text-4xl">{emoji}</div>
-                  <p className="text-sm font-semibold drop-shadow">
-                    {caption || 'Evening Irani chai & Osmania biscuits!'}
-                  </p>
-                </div>
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+
+              <button
+                type="button"
+                aria-label="Next story"
+                onClick={advanceViewer}
+                className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 cursor-pointer"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </div>
+
+            {currentStory.caption && (
+              <div className="border-t border-white/10 bg-neutral-900/90 px-4 py-3 text-center text-xs font-medium text-white">
+                {currentStory.caption}
               </div>
             )}
 
-            <input
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              maxLength={140}
-              placeholder="Add a caption for Hyderabad..."
-              className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-sm outline-none focus:border-[var(--hc-accent)]"
-            />
-
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_EMOJIS.slice(0, 10).map((em) => (
-                <button
-                  key={em}
-                  type="button"
-                  onClick={() => setEmoji(em)}
-                  className={`w-8 h-8 rounded-lg text-base flex items-center justify-center border cursor-pointer ${
-                    emoji === em
-                      ? 'border-[var(--hc-accent)] bg-[var(--hc-accent-soft)]'
-                      : 'border-[var(--hc-border)] bg-[var(--hc-surface-2)]'
-                  }`}
+            {/* Inline Report Drawer */}
+            {reportOpenForId === currentStory.id && (
+              <form
+                onSubmit={(e) => void handleReportStory(e, currentStory)}
+                className="border-t border-white/15 bg-neutral-900 p-3.5 space-y-2.5"
+              >
+                <p className="text-xs font-bold">Report this story</p>
+                <select
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                  className="min-h-[38px] w-full rounded-xl border border-white/20 bg-neutral-800 px-3 text-xs text-white"
                 >
-                  {em}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {MOMENT_GRADIENTS.map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() => setGradient(g)}
-                  className={`w-6 h-6 rounded-full bg-gradient-to-tr ${g} cursor-pointer ${
-                    gradient === g
-                      ? 'ring-2 ring-[var(--hc-accent)] ring-offset-2 ring-offset-[var(--hc-surface)]'
-                      : ''
-                  }`}
-                />
-              ))}
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving || isRecording || (!caption.trim() && !mediaFile)}
-              className="w-full py-2.5 rounded-xl bg-[var(--hc-accent)] text-white text-sm font-semibold hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
-            >
-              {saving ? 'Uploading & Sharing...' : 'Share Public Story'}
-            </button>
-          </form>
+                  {STORY_REPORT_REASONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReportOpenForId(null)}
+                    className="min-h-[36px] rounded-xl bg-white/10 px-3 text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="min-h-[36px] rounded-xl bg-amber-500 px-3.5 text-xs font-bold text-black cursor-pointer"
+                  >
+                    Submit Report
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </>

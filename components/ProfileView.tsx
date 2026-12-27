@@ -1,606 +1,843 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
-  Bookmark,
-  Shield,
-  Palette,
-  Sun,
-  Moon,
-  Upload,
   Check,
-  Ban,
+  Edit3,
+  Loader2,
+  Lock,
   LogOut,
-  FileText,
+  Palette,
+  Pin,
+  Shield,
+  Trash2,
 } from 'lucide-react';
+import ThemeToggle from '@/components/ThemeToggle';
+import AvatarPicker from '@/components/AvatarPicker';
+import UserAvatar from '@/components/UserAvatar';
+import {
+   setHydCirclePalette,
+} from '@/components/ThemeHydrator';
+import {
+  AVATAR_ICONS,
+  DM_POLICY_OPTIONS,
+  GENDER_OPTIONS,
+  INTERESTS,
+  PALETTES,
+  PRESENCE_OPTIONS,
+} from '@/lib/constants';
+import {
+  extractHashtags,
+  extractMentions,
+  formatRelativeTime,
+} from '@/lib/feed-utils';
+import { getRoleMeta, isStaffRole } from '@/lib/rbac';
+import { supabase } from '@/lib/supabase';
 import type {
-  AccountPrivacy,
-  ColorMode,
   DmPolicy,
   Post,
+  PostVisibility,
+  PresenceStatus,
   Profile,
-  ThemePaletteId,
 } from '@/lib/types';
-import {
-  AVATARS,
-  INTERESTS,
-  LOOKING_FOR_TAGS,
-  THEME_PALETTES,
-} from '@/lib/constants';
-import Link from 'next/link';
-import { uploadMediaFile, isSafePersistedMediaUrl } from '@/lib/media';
-import { isStaffRole } from '@/lib/rbac';
-import { Avatar } from './Avatar';
 
 interface ProfileViewProps {
-  currentUser: Profile;
-  myPosts: Post[];
-  savedPosts: Post[];
-  blockedProfiles: Profile[];
-  palette: ThemePaletteId;
-  colorMode: ColorMode;
-  onChangePalette: (p: ThemePaletteId) => void;
-  onToggleColorMode: () => void;
-  onUpdateProfile: (updates: Partial<Profile>) => Promise<void>;
-  onUnblock: (blockedId: string) => Promise<void>;
-  onSignOut: () => Promise<void>;
-  renderPost: (post: Post) => React.ReactNode;
-  onNotify?: (message: string) => void;
+  profile: Profile;
+  posts: Post[];
+  nowMs: number;
+  isLocalPreview?: boolean;
+  onProfileUpdated: (next: Profile) => void;
+  onPresenceChange: (next: PresenceStatus) => void;
+  onPostUpdated: (updated: Post) => void;
+  onPostDeleted: (postId: string) => void;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-export function ProfileView({
-  currentUser,
-  myPosts,
-  savedPosts,
-  blockedProfiles,
-  palette,
-  colorMode,
-  onChangePalette,
-  onToggleColorMode,
-  onUpdateProfile,
-  onUnblock,
-  onSignOut,
-  renderPost,
+export default function ProfileView({
+  profile,
+  posts,
+  nowMs,
+  isLocalPreview = false,
+  onProfileUpdated,
+  onPresenceChange,
+  onPostUpdated,
+  onPostDeleted,
   onNotify,
 }: ProfileViewProps) {
-  const [subTab, setSubTab] = useState<'posts' | 'saved' | 'edit' | 'settings'>('posts');
-  const fileRef = useRef<HTMLInputElement>(null);
+  const router = useRouter();
 
-  // Edit Profile form
-  const [fullName, setFullName] = useState(currentUser.full_name || '');
-  const [bio, setBio] = useState(currentUser.bio || '');
-  const [statusToday, setStatusToday] = useState(currentUser.status_today || '');
-  const [avatarEmoji, setAvatarEmoji] = useState(currentUser.avatar_emoji || '🦊');
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(
-    currentUser.avatar_url ?? null
+  // Editable profile fields
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url);
+  const [avatarIcon, setAvatarIcon] = useState<string>(
+    profile.avatar_icon || AVATAR_ICONS[0]
   );
-  const [interests, setInterests] = useState<string[]>(currentUser.interests ?? []);
-  const [lookingFor, setLookingFor] = useState<string[]>(
-    currentUser.socials?.looking_for ?? []
+  const [fullName, setFullName] = useState(profile.full_name || '');
+  const [dob, setDob] = useState(profile.dob || '');
+  const [gender, setGender] = useState(profile.gender || GENDER_OPTIONS[0]);
+  const [bio, setBio] = useState(profile.bio || '');
+  const [statusText, setStatusText] = useState(profile.status_text || '');
+  const [interests, setInterests] = useState<string[]>(profile.interests || []);
+  const [isPrivate, setIsPrivate] = useState<boolean>(profile.is_private);
+  const [dmPolicy, setDmPolicy] = useState<DmPolicy>(profile.dm_policy);
+  const [instagram, setInstagram] = useState(
+    profile.socials?.instagram || ''
   );
-  const [instagram, setInstagram] = useState(currentUser.socials?.instagram ?? '');
-  const [linkedin, setLinkedin] = useState(currentUser.socials?.linkedin ?? '');
-  const [reddit, setReddit] = useState(currentUser.socials?.reddit ?? '');
-  const [facebook, setFacebook] = useState(currentUser.socials?.facebook ?? '');
-  const [saving, setSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState('');
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [linkedin, setLinkedin] = useState(profile.socials?.linkedin || '');
+  const [reddit, setReddit] = useState(profile.socials?.reddit || '');
 
-  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setAvatarError(null);
-    setUploadingAvatar(true);
-    try {
-      const url = await uploadMediaFile({
-        file,
-        filename: file.name,
-        folder: 'avatars',
-        userId: currentUser.id,
-        compressImageMaxDim: 320,
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // My Posts manager state
+  const [myPostsFilter, setMyPostsFilter] = useState<
+    'all' | 'public' | 'private' | 'pinned'
+  >('all');
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState('');
+  const [editVisibility, setEditVisibility] =
+    useState<PostVisibility>('public');
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(
+    null
+  );
+
+  const roleMeta = getRoleMeta(profile.role);
+  const realEmail =
+    profile.email && !profile.email.endsWith('.hydcircle.local')
+      ? profile.email
+      : null;
+
+  const myPosts = useMemo(() => {
+    return posts
+      .filter((p) => {
+        if (p.author_id !== profile.id) return false;
+        if (myPostsFilter === 'public') return p.visibility === 'public';
+        if (myPostsFilter === 'private') return p.visibility === 'private';
+        if (myPostsFilter === 'pinned') return p.is_pinned;
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+        return Date.parse(b.created_at) - Date.parse(a.created_at);
       });
-      if (!isSafePersistedMediaUrl(url)) {
-        throw new Error('Upload produced an invalid avatar URL.');
-      }
-      setAvatarUrl(url);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Could not upload avatar image.';
-      setAvatarError(msg);
-      onNotify?.(msg);
-    } finally {
-      setUploadingAvatar(false);
-    }
+  }, [myPostsFilter, posts, profile.id]);
+
+  function toggleInterest(id: string) {
+    setInterests((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
   }
 
-  async function handleSaveProfile(e: React.FormEvent) {
+  async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
-    await onUpdateProfile({
-      full_name: fullName.trim() || currentUser.full_name,
-      bio: bio.trim(),
-      status_today: statusToday.trim(),
-      avatar_emoji: avatarEmoji,
+    if (interests.length < 1) {
+      onNotify('Select at least 1 Hyderabad interest.', 'error');
+      return;
+    }
+
+    const updatedRecord: Profile = {
+      ...profile,
       avatar_url: avatarUrl,
+      avatar_icon: avatarIcon,
+      full_name: fullName.trim(),
+      dob: dob || null,
+      gender,
+      bio: bio.trim(),
+      status_text: statusText.trim(),
       interests,
+      is_private: isPrivate,
+      dm_policy: dmPolicy,
       socials: {
-        instagram: instagram.trim(),
+        instagram: instagram.trim().replace(/^@+/, ''),
         linkedin: linkedin.trim(),
-        reddit: reddit.trim(),
-        facebook: facebook.trim(),
-        looking_for: lookingFor,
+        reddit: reddit.trim().replace(/^u\//i, ''),
       },
-    });
-    setSaving(false);
-    setSavedNotice('Profile updated!');
-    setTimeout(() => setSavedNotice(''), 2500);
+      updated_at: new Date().toISOString(),
+    };
+
+    if (isLocalPreview) {
+      onProfileUpdated(updatedRecord);
+      onNotify('Profile & privacy settings saved!', 'success');
+      return;
+    }
+
+    setSavingProfile(true);
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        avatar_url: updatedRecord.avatar_url,
+        avatar_icon: updatedRecord.avatar_icon,
+        full_name: updatedRecord.full_name,
+        dob: updatedRecord.dob,
+        gender: updatedRecord.gender,
+        bio: updatedRecord.bio,
+        status_text: updatedRecord.status_text,
+        interests: updatedRecord.interests,
+        is_private: updatedRecord.is_private,
+        dm_policy: updatedRecord.dm_policy,
+        socials: updatedRecord.socials,
+      })
+      .eq('id', profile.id)
+      .select('*')
+      .single();
+    setSavingProfile(false);
+
+    if (error || !data) {
+      onNotify(error?.message || 'Could not save settings.', 'error');
+      return;
+    }
+
+    onProfileUpdated(data as Profile);
+    onNotify('Profile & privacy settings saved!', 'success');
+  }
+
+  async function handleTogglePinPost(post: Post) {
+    const nextPinned = !post.is_pinned;
+    const optimistic = { ...post, is_pinned: nextPinned };
+    onPostUpdated(optimistic);
+
+    if (!isLocalPreview) {
+      const { error } = await supabase
+        .from('posts')
+        .update({ is_pinned: nextPinned })
+        .eq('id', post.id);
+      if (error) {
+        onPostUpdated(post);
+        onNotify(error.message, 'error');
+        return;
+      }
+    }
+    onNotify(nextPinned ? 'Pinned post!' : 'Unpinned post.', 'info');
+  }
+
+  async function handleSavePostEdit(post: Post) {
+    const clean = editContent.trim();
+    if (post.post_type === 'text' && !clean) {
+      onNotify('Post content cannot be empty.', 'error');
+      return;
+    }
+
+    const hashtags = extractHashtags(clean);
+    const mentions = extractMentions(clean);
+    const updatedLocal: Post = {
+      ...post,
+      content: clean,
+      visibility: editVisibility,
+      hashtags,
+      mentions,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (isLocalPreview) {
+      onPostUpdated(updatedLocal);
+      setEditingPostId(null);
+      onNotify('Post updated!', 'success');
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('posts')
+      .update({
+        content: clean,
+        visibility: editVisibility,
+        hashtags,
+        mentions,
+      })
+      .eq('id', post.id)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      onNotify(error?.message || 'Could not update post.', 'error');
+      return;
+    }
+
+    onPostUpdated(data as Post);
+    setEditingPostId(null);
+    onNotify('Post updated!', 'success');
+  }
+
+  async function handleConfirmDeleteOwnPost(postId: string) {
+    if (!isLocalPreview) {
+      const { error } = await supabase.from('posts').delete().eq('id', postId);
+      if (error) {
+        onNotify(error.message, 'error');
+        return;
+      }
+    }
+    setConfirmDeletePostId(null);
+    onPostDeleted(postId);
+    onNotify('Post deleted.', 'info');
+  }
+
+  async function handleLogOut() {
+    await supabase.auth.signOut();
+    router.replace('/signup?mode=login');
   }
 
   return (
     <div className="space-y-4">
-      {/* Own Profile Summary Header */}
-      <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <Avatar profile={currentUser} size="lg" showPresence />
-          <div>
-            <h2 className="text-lg font-bold">@{currentUser.username}</h2>
-            <p className="text-xs text-[var(--hc-muted)]">
-              Private name: <strong className="text-[var(--hc-text)]">{currentUser.full_name}</strong> (only visible to you)
-            </p>
-            {currentUser.bio && (
-              <p className="text-xs text-[var(--hc-muted)] mt-1 max-w-md">
-                {currentUser.bio}
+      {/* 1. Header, Avatar, Staff Portal Shortcut & Theme Appearance */}
+      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <UserAvatar
+              avatarUrl={avatarUrl}
+              avatarIcon={avatarIcon}
+              username={profile.username}
+              size="xl"
+            />
+
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg sm:text-xl font-extrabold text-[var(--text)]">
+                  @{profile.username}
+                </h1>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${roleMeta.badgeClass}`}
+                >
+                  <span>{roleMeta.emoji}</span>
+                  <span>{roleMeta.label}</span>
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                Public HydCircle handle &middot; {posts.filter((p) => p.author_id === profile.id).length} posts
               </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isStaffRole(profile.role) && (
+              <Link
+                href="/admin"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 text-xs font-bold text-[var(--warning)] hover:opacity-90"
+              >
+                <Shield className="h-3.5 w-3.5" />
+                <span>Open Admin Portal</span>
+              </Link>
             )}
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2">
-          {isStaffRole(currentUser.role) && !currentUser.is_suspended && (
-            <Link
-              href="/admin"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--hc-accent-border)] bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] text-xs font-semibold hover:opacity-90 transition"
+            <button
+              type="button"
+              onClick={() => void handleLogOut()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
             >
-              <Shield className="w-3.5 h-3.5" /> Admin Portal
-            </Link>
-          )}
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] text-xs font-semibold hover:text-rose-500 hover:border-rose-500/30 transition cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out
-          </button>
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Log Out</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-1.5 bg-[var(--hc-surface)] border border-[var(--hc-border)] p-1 rounded-xl text-xs font-semibold">
-        <button
-          type="button"
-          onClick={() => setSubTab('posts')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${
-            subTab === 'posts'
-              ? 'bg-[var(--hc-accent)] text-white'
-              : 'text-[var(--hc-muted)]'
-          }`}
-        >
-          <FileText className="w-3.5 h-3.5" /> My Posts ({myPosts.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('saved')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${
-            subTab === 'saved'
-              ? 'bg-[var(--hc-accent)] text-white'
-              : 'text-[var(--hc-muted)]'
-          }`}
-        >
-          <Bookmark className="w-3.5 h-3.5" /> Saved ({savedPosts.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('edit')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${
-            subTab === 'edit'
-              ? 'bg-[var(--hc-accent)] text-white'
-              : 'text-[var(--hc-muted)]'
-          }`}
-        >
-          Edit Profile
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('settings')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${
-            subTab === 'settings'
-              ? 'bg-[var(--hc-accent)] text-white'
-              : 'text-[var(--hc-muted)]'
-          }`}
-        >
-          <Shield className="w-3.5 h-3.5" /> Privacy &amp; Themes
-        </button>
-      </div>
+        {/* Modern Anime Avatar Presets & Custom Avatar Studio */}
+        <AvatarPicker
+          avatarUrl={avatarUrl}
+          avatarIcon={avatarIcon}
+          userId={profile.id}
+          isLocalPreview={isLocalPreview}
+          preferredGenderFilter={
+            gender === 'Female'
+              ? 'female'
+              : gender === 'Male'
+                ? 'male'
+                : 'all'
+          }
+          onChange={(nextUrl, nextIcon) => {
+            setAvatarUrl(nextUrl);
+            setAvatarIcon(nextIcon);
+          }}
+          onError={(msg) => msg && onNotify(msg, 'error')}
+        />
 
-      {/* MY POSTS */}
-      {subTab === 'posts' && (
-        <div className="space-y-3">
-          {myPosts.length === 0 ? (
-            <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-8 text-center text-xs text-[var(--hc-muted)]">
-              You haven&apos;t published any posts yet. Use the Public or Private feed to create your first post!
-            </div>
-          ) : (
-            myPosts.map(renderPost)
-          )}
-        </div>
-      )}
+        {/* Appearance: 4 Theme Palettes + Light/Dark Toggle */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[var(--text)]">
+              <Palette className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+              <span>Appearance &amp; Theme</span>
+            </span>
+            <ThemeToggle showPalettes />
+          </div>
 
-      {/* SAVED POSTS */}
-      {subTab === 'saved' && (
-        <div className="space-y-3">
-          {savedPosts.length === 0 ? (
-            <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-8 text-center text-xs text-[var(--hc-muted)]">
-              No saved posts yet. Tap Save on any post to bookmark it here.
-            </div>
-          ) : (
-            savedPosts.map(renderPost)
-          )}
-        </div>
-      )}
-
-      {/* EDIT PROFILE */}
-      {subTab === 'edit' && (
-        <form
-          onSubmit={handleSaveProfile}
-          className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4"
-        >
-          <h3 className="text-sm font-bold">Profile &amp; Linked Socials</h3>
-
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]">
-            <div className="w-14 h-14 rounded-2xl bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] text-2xl flex items-center justify-center overflow-hidden">
-              {avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={avatarUrl}
-                  alt="Avatar"
-                  className="w-full h-full object-cover"
+          <div className="grid grid-cols-2 gap-2">
+            {PALETTES.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setHydCirclePalette(p.id)}
+                className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+              >
+                <span
+                  className="h-4 w-4 shrink-0 rounded-full"
+                  style={{ backgroundColor: p.darkSwatch }}
                 />
-              ) : (
-                avatarEmoji
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2">
+                <span className="truncate">{p.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Privacy, Presence & Private Account Details Form */}
+      <form
+        onSubmit={(e) => void handleSaveSettings(e)}
+        className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xs space-y-5"
+      >
+        <h2 className="text-base font-extrabold text-[var(--text)]">
+          Privacy, Presence &amp; Account Details
+        </h2>
+
+        {/* Privacy & DM Policy Toggles */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5 space-y-2">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+              Account Privacy
+            </p>
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
               <button
                 type="button"
-                onClick={() => {
-                  setAvatarUrl(null);
-                  setAvatarEmoji(AVATARS[Math.floor(Math.random() * AVATARS.length)]);
-                }}
-                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] cursor-pointer"
+                onClick={() => setIsPrivate(false)}
+                className={`min-h-[36px] rounded-lg text-xs font-bold cursor-pointer ${
+                  !isPrivate
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)]'
+                }`}
               >
-                🎲 Random Icon
+                Public
               </button>
               <button
                 type="button"
-                disabled={uploadingAvatar}
-                onClick={() => fileRef.current?.click()}
-                className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] disabled:opacity-50 cursor-pointer"
+                onClick={() => setIsPrivate(true)}
+                className={`min-h-[36px] rounded-lg text-xs font-bold cursor-pointer ${
+                  isPrivate
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)]'
+                }`}
               >
-                <Upload className="w-3.5 h-3.5" />{' '}
-                {uploadingAvatar ? 'Uploading...' : 'Upload Photo'}
+                Private
               </button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                onChange={handleAvatarUpload}
-                className="hidden"
-              />
             </div>
           </div>
-          {avatarError && (
-            <p className="text-xs px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-500">
-              {avatarError}
-            </p>
-          )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                Full Name (private)
-              </label>
-              <input
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
-              />
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5 space-y-2">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+              Who Can Send You DMs
+            </p>
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+              {DM_POLICY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDmPolicy(opt.id)}
+                  className={`min-h-[36px] rounded-lg text-xs font-bold cursor-pointer ${
+                    dmPolicy === opt.id
+                      ? 'bg-[var(--accent)] text-white'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-                Up For It Today
-              </label>
-              <input
-                value={statusToday}
-                onChange={(e) => setStatusToday(e.target.value)}
-                placeholder="e.g. Evening chai or Valorant duo"
-                className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
-              />
+          </div>
+        </div>
+
+        {/* Presence & Up For It Today */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+              Live Presence
+            </span>
+            <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+              {PRESENCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onPresenceChange(opt.id)}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold cursor-pointer ${
+                    profile.presence === opt.id
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${opt.dotClass}`} />
+                  <span>{opt.label}</span>
+                </button>
+              ))}
             </div>
           </div>
 
           <div>
-            <label className="block text-[11px] font-medium text-[var(--hc-muted)] mb-1">
-              Bio
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
+              &ldquo;Up For It Today&rdquo; Status
             </label>
-            <textarea
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              rows={2}
-              placeholder="Builder in Hyderabad, biryani connoisseur..."
-              className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
+            <input
+              type="text"
+              maxLength={80}
+              value={statusText}
+              onChange={(e) => setStatusText(e.target.value)}
+              placeholder="Irani chai @ 6 PM ☕ or weekend badminton"
+              className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
           </div>
+        </div>
 
-          <div>
-            <p className="text-[11px] font-medium text-[var(--hc-muted)] mb-1.5">
-              Looking for:
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {LOOKING_FOR_TAGS.map((tag) => {
-                const active = lookingFor.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() =>
-                      setLookingFor((prev) =>
-                        prev.includes(tag)
-                          ? prev.filter((t) => t !== tag)
-                          : [...prev, tag]
-                      )
-                    }
-                    className={`px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer ${
-                      active
-                        ? 'bg-[var(--hc-accent)] text-white border-[var(--hc-accent)]'
-                        : 'bg-[var(--hc-surface-2)] text-[var(--hc-muted)] border-[var(--hc-border)]'
-                    }`}
-                  >
-                    {tag}
-                  </button>
-                );
-              })}
-            </div>
+        {/* Public Bio, Interests & Socials */}
+        <div>
+          <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            Public Bio
+          </label>
+          <input
+            type="text"
+            maxLength={160}
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            placeholder="Tell Hyderabad what you build, eat, or play…"
+            className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            Hyderabad Interests
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {INTERESTS.map((item) => {
+              const active = interests.includes(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => toggleInterest(item.id)}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
+                  }`}
+                >
+                  <span>{item.emoji}</span>
+                  <span>{item.label}</span>
+                  {active && <Check className="h-3.5 w-3.5" />}
+                </button>
+              );
+            })}
           </div>
+        </div>
 
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <p className="text-[11px] font-medium text-[var(--hc-muted)] mb-1.5">
-              Interests:
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {INTERESTS.map((i) => {
-                const active = interests.includes(i.id);
-                return (
-                  <button
-                    key={i.id}
-                    type="button"
-                    onClick={() =>
-                      setInterests((prev) =>
-                        prev.includes(i.id)
-                          ? prev.filter((x) => x !== i.id)
-                          : [...prev, i.id]
-                      )
-                    }
-                    className={`px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer ${
-                      active
-                        ? 'bg-[var(--hc-accent)] text-white border-[var(--hc-accent)]'
-                        : 'bg-[var(--hc-surface-2)] text-[var(--hc-muted)] border-[var(--hc-border)]'
-                    }`}
-                  >
-                    {i.emoji} {i.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
+              Instagram (optional)
+            </label>
             <input
+              type="text"
               value={instagram}
               onChange={(e) => setInstagram(e.target.value)}
-              placeholder="Instagram handle (e.g. @hyd_builder)"
-              className="rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none"
+              placeholder="@handle"
+              className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
+              LinkedIn (optional)
+            </label>
             <input
+              type="text"
               value={linkedin}
               onChange={(e) => setLinkedin(e.target.value)}
-              placeholder="LinkedIn username"
-              className="rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none"
+              placeholder="in/username"
+              className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
+              Reddit (optional)
+            </label>
             <input
+              type="text"
               value={reddit}
               onChange={(e) => setReddit(e.target.value)}
-              placeholder="Reddit (e.g. u/hydfoodie)"
-              className="rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none"
-            />
-            <input
-              value={facebook}
-              onChange={(e) => setFacebook(e.target.value)}
-              placeholder="Facebook profile"
-              className="rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none"
+              placeholder="u/username"
+              className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
           </div>
+        </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 rounded-xl bg-[var(--hc-accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-            >
-              {saving ? 'Saving...' : 'Save Changes'}
-            </button>
-            {savedNotice && (
-              <span className="text-xs text-emerald-500 font-semibold inline-flex items-center gap-1">
-                <Check className="w-3.5 h-3.5" /> {savedNotice}
-              </span>
-            )}
+        {/* Private Account Section (Strictly visible only to self) */}
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/55 p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--text)]">
+              <Lock className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+              <span>Private Account Details (Only visible to you)</span>
+            </span>
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              {realEmail && (
+                <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 font-semibold text-[var(--text-muted)]">
+                  {realEmail}
+                </span>
+              )}
+              {profile.phone && (
+                <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 font-semibold text-[var(--text-muted)]">
+                  {profile.phone}
+                </span>
+              )}
+            </div>
           </div>
-        </form>
-      )}
 
-      {/* PRIVACY, DM SETTINGS, COLOR THEMES & BLOCKED USERS */}
-      {subTab === 'settings' && (
-        <div className="space-y-4">
-          {/* Privacy & DMs */}
-          <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4">
-            <h3 className="text-sm font-bold flex items-center gap-1.5">
-              <Shield className="w-4 h-4 text-[var(--hc-accent)]" />
-              Privacy &amp; Direct Message Settings
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
+                Full Name
+              </label>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
+                Date of Birth
+              </label>
+              <input
+                type="date"
+                value={dob}
+                onChange={(e) => setDob(e.target.value)}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
+                Gender
+              </label>
+              <select
+                value={gender}
+                onChange={(e) => setGender(e.target.value)}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+              >
+                {GENDER_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={savingProfile}
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+        >
+          {savingProfile ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Saving Settings…</span>
+            </>
+          ) : (
+            <span>Save Profile Settings</span>
+          )}
+        </button>
+      </form>
+
+      {/* 3. My Posts Manager */}
+      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-[var(--text)]">
+            My Posts
+          </h2>
+
+          <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'public', label: 'Public' },
+                { id: 'private', label: 'Friends' },
+                { id: 'pinned', label: 'Pinned' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setMyPostsFilter(f.id)}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-bold cursor-pointer ${
+                  myPostsFilter === f.id
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {myPosts.length === 0 ? (
+          <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+            No posts in this filter yet.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {myPosts.map((p) => {
+              const isEditing = editingPostId === p.id;
+              return (
+                <div
+                  key={p.id}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-bold text-[var(--accent-text)]">
+                        {p.visibility === 'private' ? 'Friends' : 'Public'}
+                      </span>
+                      {p.is_pinned && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--text)]">
+                          <Pin className="h-3 w-3 text-[var(--accent-text)]" />
+                          <span>Pinned</span>
+                        </span>
+                      )}
+                      <span className="text-[var(--text-muted)]">
+                        {formatRelativeTime(p.created_at, nowMs)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePinPost(p)}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--text)] cursor-pointer"
+                      >
+                        <Pin className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span>{p.is_pinned ? 'Unpin' : 'Pin'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPostId(p.id);
+                          setEditContent(p.content);
+                          setEditVisibility(p.visibility);
+                        }}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--text)] cursor-pointer"
+                      >
+                        <Edit3 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span>Edit</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePostId(p.id)}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 text-xs font-bold text-[var(--danger)] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {isEditing ? (
+                    <div className="space-y-2.5">
+                      <textarea
+                        rows={3}
+                        value={editContent}
+                        onChange={(e) => setEditContent(e.target.value)}
+                        className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setEditVisibility('public')}
+                            className={`min-h-[32px] rounded-lg px-2.5 font-bold cursor-pointer ${
+                              editVisibility === 'public'
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            Public
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditVisibility('private')}
+                            className={`min-h-[32px] rounded-lg px-2.5 font-bold cursor-pointer ${
+                              editVisibility === 'private'
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            Friends
+                          </button>
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPostId(null)}
+                            className="min-h-[34px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSavePostEdit(p)}
+                            className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words text-xs sm:text-sm leading-relaxed text-[var(--text)]">
+                      {p.content || `(${p.post_type} post)`}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* In-Page Confirm Delete Own Post Modal */}
+      {confirmDeletePostId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setConfirmDeletePostId(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl space-y-4"
+          >
+            <h3 className="text-base font-extrabold text-[var(--text)]">
+              Delete your post?
             </h3>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 py-2 border-b border-[var(--hc-border)]">
-              <div>
-                <p className="text-xs font-semibold">Account Privacy</p>
-                <p className="text-[11px] text-[var(--hc-muted)]">
-                  Private accounts lock your profile timeline for non-Friends.
-                </p>
-              </div>
-              <div className="inline-flex rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] p-0.5 text-xs font-semibold">
-                {(['public', 'private'] as AccountPrivacy[]).map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => onUpdateProfile({ account_privacy: val })}
-                    className={`px-3 py-1 rounded-lg capitalize cursor-pointer ${
-                      currentUser.account_privacy === val
-                        ? 'bg-[var(--hc-accent)] text-white'
-                        : 'text-[var(--hc-muted)]'
-                    }`}
-                  >
-                    {val}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 py-1">
-              <div>
-                <p className="text-xs font-semibold">Direct Message Policy</p>
-                <p className="text-[11px] text-[var(--hc-muted)]">
-                  Route DMs from non-Friends into your Requests tab or allow everyone.
-                </p>
-              </div>
-              <div className="inline-flex rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] p-0.5 text-xs font-semibold">
-                {(
-                  [
-                    { id: 'requests', label: 'Request DM' },
-                    { id: 'everyone', label: 'Everyone' },
-                  ] as { id: DmPolicy; label: string }[]
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onUpdateProfile({ dm_policy: opt.id })}
-                    className={`px-3 py-1 rounded-lg cursor-pointer ${
-                      currentUser.dm_policy === opt.id
-                        ? 'bg-[var(--hc-accent)] text-white'
-                        : 'text-[var(--hc-muted)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Dark Mode & 4-Palette Color Theme Picker */}
-          <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold flex items-center gap-1.5">
-                <Palette className="w-4 h-4 text-[var(--hc-accent)]" />
-                Appearance &amp; Color Theme
-              </h3>
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+              This post and its replies will be permanently deleted.
+            </p>
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={onToggleColorMode}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] text-xs font-semibold cursor-pointer"
+                onClick={() => setConfirmDeletePostId(null)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
               >
-                {colorMode === 'dark' ? (
-                  <>
-                    <Sun className="w-3.5 h-3.5 text-amber-400" /> Switch to Light
-                  </>
-                ) : (
-                  <>
-                    <Moon className="w-3.5 h-3.5 text-[var(--hc-accent)]" /> Switch to Dark
-                  </>
-                )}
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleConfirmDeleteOwnPost(confirmDeletePostId)
+                }
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white cursor-pointer"
+              >
+                Delete Post
               </button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {THEME_PALETTES.map((tp) => {
-                const active = palette === tp.id;
-                return (
-                  <button
-                    key={tp.id}
-                    type="button"
-                    onClick={() => onChangePalette(tp.id)}
-                    className={`flex items-center gap-3 p-3 rounded-xl border text-left transition cursor-pointer ${
-                      active
-                        ? 'border-[var(--hc-accent)] bg-[var(--hc-accent-soft)]'
-                        : 'border-[var(--hc-border)] bg-[var(--hc-surface-2)] hover:border-[var(--hc-accent)]'
-                    }`}
-                  >
-                    <span
-                      className="w-8 h-8 rounded-xl shrink-0 shadow-xs"
-                      style={{ backgroundColor: tp.swatch }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold truncate">{tp.name}</p>
-                      <p className="text-[11px] text-[var(--hc-muted)] truncate">
-                        {tp.description}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Blocked Users */}
-          <div className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-bold flex items-center gap-1.5">
-              <Ban className="w-4 h-4 text-rose-500" />
-              Blocked Users ({blockedProfiles.length})
-            </h3>
-            {blockedProfiles.length === 0 ? (
-              <p className="text-xs text-[var(--hc-muted)]">
-                You haven&apos;t blocked anyone.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {blockedProfiles.map((bp) => (
-                  <div
-                    key={bp.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)]"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Avatar profile={bp} size="xs" />
-                      <span className="text-xs font-semibold">@{bp.username}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onUnblock(bp.id)}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--hc-border)] text-xs font-semibold hover:border-[var(--hc-accent)] cursor-pointer"
-                    >
-                      Unblock
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       )}

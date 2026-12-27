@@ -1,140 +1,196 @@
 @import "tailwindcss";
 
-/* =========================================================
-   HydCircle Theme System: Light & Low-Glare Dark Modes
+/* ============================================================
+   HydCircle v2 Design System & Theme Engine
    4 Palettes: violet | coral | gold | mint
-   ========================================================= */
+   2 Modes: light (WCAG AA crisp) | dark (WCAG AA low-glare)
+   ============================================================ */
 
-:root {
+:root,
+:root[data-mode="light"] {
   color-scheme: light;
-  --hc-bg: #f4f5f9;
-  --hc-surface: #ffffff;
-  --hc-surface-2: #f8f9fc;
-  --hc-border: #e4e7f0;
-  --hc-text: #111827;
-  --hc-muted: #64748b;
-  --hc-accent: #7c3aed;
-  --hc-accent-soft: rgba(124, 58, 237, 0.11);
-  --hc-accent-border: rgba(124, 58, 237, 0.3);
+  --font-geist-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+
+  /* Default palette: Midnight Violet (Light) */
+  --bg: #f4f5fa;
+  --surface: #ffffff;
+  --surface-2: #eef0f8;
+  --border: #dfe3f0;
+  --text: #141826;
+  --text-muted: #525d73;
+  --accent: #6d28d9;
+  --accent-soft: rgba(109, 40, 217, 0.12);
+  --accent-text: #5b21b6;
+
+  /* Semantic status colors (Light) */
+  --danger: #dc2626;
+  --success: #047857;
+  --warning: #b45309;
 }
 
-/* Light mode palette accents */
+/* Light Palettes */
 :root[data-palette="violet"],
-:root[data-theme="violet"] {
-  --hc-accent: #7c3aed;
-  --hc-accent-soft: rgba(124, 58, 237, 0.11);
-  --hc-accent-border: rgba(124, 58, 237, 0.32);
+:root[data-mode="light"][data-palette="violet"] {
+  --bg: #f4f5fa;
+  --surface: #ffffff;
+  --surface-2: #eef0f8;
+  --border: #dfe3f0;
+  --text: #141826;
+  --text-muted: #525d73;
+  --accent: #6d28d9;
+  --accent-soft: rgba(109, 40, 217, 0.12);
+  --accent-text: #5b21b6;
 }
 
 :root[data-palette="coral"],
-:root[data-theme="coral"] {
-  --hc-accent: #ea580c;
-  --hc-accent-soft: rgba(234, 88, 12, 0.11);
-  --hc-accent-border: rgba(234, 88, 12, 0.32);
+:root[data-mode="light"][data-palette="coral"] {
+  --bg: #f7f5f4;
+  --surface: #ffffff;
+  --surface-2: #f1ece9;
+  --border: #e4dcd7;
+  --text: #1c1917;
+  --text-muted: #57534e;
+  --accent: #c2410c;
+  --accent-soft: rgba(194, 65, 12, 0.12);
+  --accent-text: #9a3412;
 }
 
 :root[data-palette="gold"],
-:root[data-theme="gold"] {
-  --hc-accent: #b45309;
-  --hc-accent-soft: rgba(180, 83, 9, 0.12);
-  --hc-accent-border: rgba(180, 83, 9, 0.32);
+:root[data-mode="light"][data-palette="gold"] {
+  --bg: #f7f5ef;
+  --surface: #ffffff;
+  --surface-2: #f0ece0;
+  --border: #e3dcc9;
+  --text: #1f1b13;
+  --text-muted: #5c5343;
+  --accent: #a16207;
+  --accent-soft: rgba(161, 98, 7, 0.13);
+  --accent-text: #854d0e;
 }
 
 :root[data-palette="mint"],
-:root[data-theme="mint"] {
-  --hc-accent: #059669;
-  --hc-accent-soft: rgba(5, 150, 105, 0.11);
-  --hc-accent-border: rgba(5, 150, 105, 0.32);
+:root[data-mode="light"][data-palette="mint"] {
+  --bg: #f2f7f5;
+  --surface: #ffffff;
+  --surface-2: #e7f1ed;
+  --border: #d5e5de;
+  --text: #10201b;
+  --text-muted: #466057;
+  --accent: #047857;
+  --accent-soft: rgba(4, 120, 87, 0.12);
+  --accent-text: #065f46;
 }
 
-/* Low-glare Dark Mode surfaces per palette */
-:root[data-mode="dark"] {
+/* Low-Glare Dark Mode Palettes (No #000000 or harsh #FFFFFF) */
+:root[data-mode="dark"],
+:root[data-mode="dark"][data-palette="violet"] {
   color-scheme: dark;
-  --hc-bg: #0c0f17;
-  --hc-surface: #141925;
-  --hc-surface-2: rgba(255, 255, 255, 0.045);
-  --hc-border: rgba(255, 255, 255, 0.09);
-  --hc-text: #f1f5f9;
-  --hc-muted: #94a3b8;
-  --hc-accent: #8b5cf6;
-  --hc-accent-soft: rgba(139, 92, 246, 0.18);
-  --hc-accent-border: rgba(139, 92, 246, 0.38);
+  --bg: #0f131f;
+  --surface: #171d2e;
+  --surface-2: #20283d;
+  --border: rgba(226, 232, 248, 0.11);
+  --text: #e8edf7;
+  --text-muted: #9aa6be;
+  --accent: #8b5cf6;
+  --accent-soft: rgba(139, 92, 246, 0.18);
+  --accent-text: #c4b5fd;
+
+  --danger: #f87171;
+  --success: #34d399;
+  --warning: #fbbf24;
 }
 
-:root[data-mode="dark"][data-palette="coral"],
-:root[data-mode="dark"][data-theme="coral"] {
-  --hc-bg: #121215;
-  --hc-surface: #1a1a1f;
-  --hc-surface-2: rgba(255, 255, 255, 0.045);
-  --hc-border: rgba(255, 255, 255, 0.09);
-  --hc-accent: #f97059;
-  --hc-accent-soft: rgba(249, 112, 89, 0.18);
-  --hc-accent-border: rgba(249, 112, 89, 0.38);
+:root[data-mode="dark"][data-palette="coral"] {
+  color-scheme: dark;
+  --bg: #141417;
+  --surface: #1d1d22;
+  --surface-2: #27272e;
+  --border: rgba(245, 238, 235, 0.11);
+  --text: #ece9e7;
+  --text-muted: #a6a09b;
+  --accent: #f97352;
+  --accent-soft: rgba(249, 115, 82, 0.18);
+  --accent-text: #fdba9b;
 }
 
-:root[data-mode="dark"][data-palette="gold"],
-:root[data-mode="dark"][data-theme="gold"] {
-  --hc-bg: #12110e;
-  --hc-surface: #1c1a15;
-  --hc-surface-2: rgba(255, 245, 220, 0.045);
-  --hc-border: rgba(255, 235, 190, 0.1);
-  --hc-accent: #eab308;
-  --hc-accent-soft: rgba(234, 179, 8, 0.16);
-  --hc-accent-border: rgba(234, 179, 8, 0.36);
+:root[data-mode="dark"][data-palette="gold"] {
+  color-scheme: dark;
+  --bg: #14130f;
+  --surface: #1e1c16;
+  --surface-2: #29261e;
+  --border: rgba(250, 240, 210, 0.11);
+  --text: #efeadd;
+  --text-muted: #aba38f;
+  --accent: #eab308;
+  --accent-soft: rgba(234, 179, 8, 0.17);
+  --accent-text: #fde047;
 }
 
-:root[data-mode="dark"][data-palette="mint"],
-:root[data-mode="dark"][data-theme="mint"] {
-  --hc-bg: #0b1412;
-  --hc-surface: #11201c;
-  --hc-surface-2: rgba(210, 255, 240, 0.045);
-  --hc-border: rgba(200, 255, 235, 0.1);
-  --hc-accent: #10b981;
-  --hc-accent-soft: rgba(16, 185, 129, 0.18);
-  --hc-accent-border: rgba(16, 185, 129, 0.38);
+:root[data-mode="dark"][data-palette="mint"] {
+  color-scheme: dark;
+  --bg: #0d1614;
+  --surface: #14221f;
+  --surface-2: #1c2f2b;
+  --border: rgba(210, 245, 235, 0.11);
+  --text: #e6f2ef;
+  --text-muted: #93afa8;
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.18);
+  --accent-text: #6ee7b7;
 }
 
 @theme inline {
-  --color-background: var(--hc-bg);
-  --color-foreground: var(--hc-text);
+  --color-background: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-foreground: var(--text);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
+html,
 body {
-  background: var(--hc-bg);
-  color: var(--hc-text);
-  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-geist-sans);
+  overflow-x: hidden;
 }
 
-/* Smooth scrollbars */
+/* Safe-Area Helpers for Mobile PWA */
+.safe-pb {
+  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Smooth Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: var(--hc-border);
+  background: var(--border);
   border-radius: 9999px;
 }
 
-/* Keep transparent brand logo crisp on dark surfaces with zero white box */
-:root[data-mode="dark"] .hc-logo-img {
-  filter: brightness(1.45) saturate(1.15) drop-shadow(0 0 10px rgba(139, 92, 246, 0.28));
-}
-
-/* =========================================================
-   Animated BrandMark & Top-Bar Live Online Pill
-   ========================================================= */
-@keyframes hc-brand-float {
-  0%, 100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-2px);
-  }
-}
-
-@keyframes hc-orbit-spin {
+/* ============================================================
+   Animated BrandMark Orbit, Float & Live Online Radar Ping
+   ============================================================ */
+@keyframes hc-orbit {
   from {
     transform: rotate(0deg);
   }
@@ -143,14 +199,36 @@ body {
   }
 }
 
+@keyframes hc-radar {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  75%,
+  100% {
+    transform: scale(2.25);
+    opacity: 0;
+  }
+}
+
+@keyframes hc-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
 @keyframes hc-glyph-pop {
   0% {
     opacity: 0;
-    transform: scale(0.6) rotate(-14deg);
+    transform: scale(0.65) rotate(-12deg);
   }
   65% {
     opacity: 1;
-    transform: scale(1.12) rotate(5deg);
+    transform: scale(1.1) rotate(4deg);
   }
   100% {
     opacity: 1;
@@ -158,62 +236,52 @@ body {
   }
 }
 
-@keyframes hc-wordmark-shimmer {
-  0% {
+@keyframes hc-shimmer {
+  0%,
+  100% {
     background-position: 0% 50%;
   }
   50% {
     background-position: 100% 50%;
   }
-  100% {
-    background-position: 0% 50%;
-  }
 }
 
-.hc-brand-float {
-  animation: hc-brand-float 3.4s ease-in-out infinite;
+.animate-hc-orbit {
+  animation: hc-orbit 8.5s linear infinite;
 }
 
-.hc-orbit-spin {
-  animation: hc-orbit-spin 8s linear infinite;
+.animate-hc-radar {
+  animation: hc-radar 1.9s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
-.hc-glyph-pop {
-  animation: hc-glyph-pop 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.animate-hc-float {
+  animation: hc-float 3.4s ease-in-out infinite;
 }
 
-.hc-wordmark-shimmer {
+.animate-hc-glyph-pop {
+  animation: hc-glyph-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.hc-wordmark-gradient {
   background-image: linear-gradient(
     90deg,
-    var(--hc-text) 0%,
-    var(--hc-accent) 45%,
-    #f59e0b 65%,
-    var(--hc-text) 100%
+    var(--text) 0%,
+    var(--accent) 50%,
+    var(--text) 100%
   );
-  background-size: 220% 100%;
+  background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: hc-wordmark-shimmer 6s ease-in-out infinite;
-}
-
-.hc-online-pill {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.28);
-  color: #047857;
-}
-
-:root[data-mode="dark"] .hc-online-pill {
-  background: rgba(16, 185, 129, 0.16);
-  border-color: rgba(52, 211, 153, 0.32);
-  color: #34d399;
+  animation: hc-shimmer 6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hc-brand-float,
-  .hc-orbit-spin,
-  .hc-glyph-pop,
-  .hc-wordmark-shimmer {
+  .animate-hc-orbit,
+  .animate-hc-radar,
+  .animate-hc-float,
+  .animate-hc-glyph-pop,
+  .hc-wordmark-gradient {
     animation: none;
   }
 }

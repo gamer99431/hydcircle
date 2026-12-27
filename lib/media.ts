@@ -1,13 +1,59 @@
 import { supabase } from './supabase';
 
 export const STORAGE_BUCKET = 'hydcircle-media';
-export const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB for videos
-export const MAX_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB for images, audio, and files
-export const MAX_DATA_URL_FALLBACK_BYTES = 2 * 1024 * 1024; // 2 MB cap for data URL fallback
+export const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB
 
-export type MediaFolder = 'avatars' | 'posts' | 'moments' | 'dms';
+export type MediaFolder = 'avatars' | 'posts' | 'stories' | 'dms';
 
-const EXTENSION_MIME_MAP: Record<string, string> = {
+export const ALLOWED_UPLOAD_MIMES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'audio/webm',
+  'audio/mpeg',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/wav',
+  'application/pdf',
+  'text/plain',
+  'application/zip',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
+const BLOCKED_UPLOAD_MIMES = new Set<string>([
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript',
+  'text/xml',
+  'application/xml',
+]);
+
+const BLOCKED_UPLOAD_EXTENSIONS = new Set<string>([
+  'svg',
+  'svgz',
+  'html',
+  'htm',
+  'xhtml',
+  'xml',
+  'js',
+  'mjs',
+  'cjs',
+]);
+
+const EXT_TO_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   png: 'image/png',
@@ -39,47 +85,31 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/**
- * Normalizes a MIME type by stripping codec parameters (e.g. `video/webm;codecs=vp8,opus` -> `video/webm`)
- * so Supabase Storage `allowed_mime_types` policies accept MediaRecorder outputs cleanly.
- */
 export function normalizeContentType(mime?: string, filename?: string): string {
   const cleaned = (mime || '').split(';')[0].trim().toLowerCase();
-  if (cleaned && cleaned !== 'application/octet-stream') {
-    return cleaned;
-  }
+  if (cleaned && cleaned !== 'application/octet-stream') return cleaned;
   const ext = (filename || '').split('.').pop()?.toLowerCase() ?? '';
-  if (ext && EXTENSION_MIME_MAP[ext]) {
-    return EXTENSION_MIME_MAP[ext];
-  }
+  if (ext && EXT_TO_MIME[ext]) return EXT_TO_MIME[ext];
   return cleaned || 'application/octet-stream';
 }
 
-/**
- * Produces a URL-safe, path-traversal-safe filename while preserving the file extension.
- */
 export function sanitizeMediaFilename(filename: string): string {
   const base = (filename || 'upload').split(/[/\\]/).pop() ?? 'upload';
   const dotIdx = base.lastIndexOf('.');
-  const rawName = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+  const rawStem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
   const rawExt = dotIdx > 0 ? base.slice(dotIdx + 1) : '';
 
-  const safeName = rawName
-    .replace(/[^a-zA-Z0-9_-]/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 48);
+  const stem =
+    rawStem
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'upload';
 
-  const safeExt = rawExt.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 10);
-  const stem = safeName || 'upload';
-  return safeExt ? `${stem}.${safeExt}` : stem;
+  const ext = rawExt.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 10);
+  return ext ? `${stem}.${ext}` : stem;
 }
 
-/**
- * Generates a collision-safe, user-scoped Storage object path:
- * `${userId}/${folder}/${timestamp}-${rand}-${sanitizedName}`
- * Matches Supabase Storage RLS policy: `(storage.foldername(name))[1] = auth.uid()::text`.
- */
 export function buildUserStoragePath(
   userId: string,
   folder: MediaFolder,
@@ -87,25 +117,42 @@ export function buildUserStoragePath(
   now = Date.now(),
   randomSuffix?: string
 ): string {
-  const cleanUserId = userId.trim();
-  const safeName = sanitizeMediaFilename(filename);
   const rand =
     randomSuffix ??
     (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID().slice(0, 8)
       : Math.random().toString(36).slice(2, 10));
-  return `${cleanUserId}/${folder}/${now}-${rand}-${safeName}`;
+  return `${userId.trim()}/${folder}/${now}-${rand}-${sanitizeMediaFilename(filename)}`;
 }
 
-export type MediaValidationResult =
-  | { ok: true; contentType: string; maxBytes: number }
-  | { ok: false; error: string; maxBytes: number };
+const SAFE_RASTER_DATA_URI_RE =
+  /^data:(?:image\/(?:jpeg|jpg|png|gif|webp|avif)|audio\/(?:webm|mpeg|ogg|mp4|wav)|video\/(?:mp4|webm|quicktime))(?:;[a-z0-9=+-]+)*;base64,/i;
+
+export function isSafePersistedMediaUrl(
+  url: string | null | undefined
+): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:')) {
+    return SAFE_RASTER_DATA_URI_RE.test(trimmed);
+  }
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('/avatars/') ||
+    trimmed.startsWith('/api/avatar')
+  );
+}
 
 export function validateMediaFile(
   file: Pick<Blob, 'size' | 'type'>,
   filename: string,
   explicitContentType?: string
-): MediaValidationResult {
+):
+  | { ok: true; contentType: string; maxBytes: number }
+  | { ok: false; error: string; maxBytes: number } {
+  const ext = (filename || '').split('.').pop()?.toLowerCase() ?? '';
   const contentType = normalizeContentType(
     explicitContentType || file.type,
     filename
@@ -113,20 +160,38 @@ export function validateMediaFile(
   const isVideo = contentType.startsWith('video/');
   const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_MEDIA_BYTES;
 
+  if (
+    BLOCKED_UPLOAD_EXTENSIONS.has(ext) ||
+    BLOCKED_UPLOAD_MIMES.has(contentType)
+  ) {
+    return {
+      ok: false,
+      error:
+        'SVG, HTML, XML, and executable script files are blocked for security. Please upload a PNG, JPG, WebP, GIF, MP4, audio, or PDF file.',
+      maxBytes,
+    };
+  }
+
+  if (!ALLOWED_UPLOAD_MIMES.has(contentType)) {
+    return {
+      ok: false,
+      error: `Unsupported file format (${contentType || ext || 'unknown'}). Please upload a standard image, video, audio, or document.`,
+      maxBytes,
+    };
+  }
+
   if (file.size <= 0) {
     return {
       ok: false,
-      error: 'Selected file is empty. Please choose another file.',
+      error: 'Selected file is empty. Please pick another file.',
       maxBytes,
     };
   }
 
   if (file.size > maxBytes) {
-    const label = isVideo ? 'Video' : 'File';
-    const limitLabel = isVideo ? '25 MB' : '10 MB';
     return {
       ok: false,
-      error: `${label} is ${formatBytes(file.size)}, which exceeds the ${limitLabel} limit.`,
+      error: `${isVideo ? 'Video' : 'File'} is ${formatBytes(file.size)}, exceeding the ${isVideo ? '25 MB' : '10 MB'} limit.`,
       maxBytes,
     };
   }
@@ -134,150 +199,94 @@ export function validateMediaFile(
   return { ok: true, contentType, maxBytes };
 }
 
-/**
- * Returns true only for durable persisted URLs (never ephemeral `blob:` URLs).
- */
-export function isSafePersistedMediaUrl(url: string | null | undefined): boolean {
-  if (!url) return false;
-  return (
-    url.startsWith('https://') ||
-    url.startsWith('http://') ||
-    url.startsWith('data:')
-  );
-}
-
-export function canUseDataUrlFallback(byteLength: number): boolean {
-  return byteLength > 0 && byteLength < MAX_DATA_URL_FALLBACK_BYTES;
-}
-
-export function fileToDataUrl(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsDataURL(file);
-  });
-}
-
-export function fileToCompressedDataUrl(
+export function compressImageFile(
   file: File,
-  maxDimension = 1024
-): Promise<string> {
+  maxDimension = 1200
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+        const scale = Math.min(
+          1,
+          maxDimension / Math.max(img.width, img.height)
+        );
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(String(reader.result ?? ''));
+          resolve(file);
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        canvas.toBlob(
+          (blob) => resolve(blob ?? file),
+          'image/jpeg',
+          0.84
+        );
       };
-      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.src = String(reader.result ?? '');
     };
-    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.readAsDataURL(file);
   });
 }
 
-function dataUrlToBlob(dataUrl: string): Blob {
-  const [header, base64] = dataUrl.split(',');
-  const mimeMatch = header.match(/:(.*?);/);
-  const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: mime });
-}
-
-/**
- * Validates and uploads media (image, video, audio, or file) to Supabase Storage
- * (`hydcircle-media` bucket) under `${userId}/${folder}/${timestamp}-${rand}-${sanitizedName}`.
- *
- * - Enforces file size guards (25 MB videos, 10 MB images/audio/files).
- * - Sets explicit normalized `contentType` (including `audio/webm` and `video/webm`).
- * - Falls back to a data URL ONLY for small files (< 2 MB) so large videos never bloat Postgres
- *   `jsonb` rows or `localStorage`.
- */
-export async function uploadMediaFile(params: {
+export async function uploadHydCircleMedia(params: {
   file: Blob;
   filename: string;
   folder: MediaFolder;
-  userId?: string;
-  compressImageMaxDim?: number;
+  userId: string;
+  compressMaxDim?: number;
   contentType?: string;
-}): Promise<string> {
-  const {
-    file,
-    filename,
-    folder,
-    userId,
-    compressImageMaxDim,
-    contentType: explicitContentType,
-  } = params;
+}): Promise<{ url: string; contentType: string }> {
+  const { file, filename, folder, userId, compressMaxDim, contentType } =
+    params;
 
-  const validation = validateMediaFile(file, filename, explicitContentType);
-  if (!validation.ok) {
-    throw new Error(validation.error);
+  if (!userId.trim()) {
+    throw new Error('Sign in is required before uploading media.');
+  }
+
+  const check = validateMediaFile(file, filename, contentType);
+  if (!check.ok) {
+    throw new Error(check.error);
   }
 
   let uploadBlob: Blob = file;
-  let uploadContentType = validation.contentType;
-  let fallbackDataUrl: string | null = null;
+  let finalMime = check.contentType;
 
   if (
-    compressImageMaxDim &&
+    compressMaxDim &&
     file instanceof File &&
-    uploadContentType.startsWith('image/') &&
-    uploadContentType !== 'image/gif'
+    finalMime.startsWith('image/') &&
+    finalMime !== 'image/gif'
   ) {
-    fallbackDataUrl = await fileToCompressedDataUrl(file, compressImageMaxDim);
-    uploadBlob = dataUrlToBlob(fallbackDataUrl);
-    uploadContentType = 'image/jpeg';
+    uploadBlob = await compressImageFile(file, compressMaxDim);
+    finalMime = 'image/jpeg';
   }
 
-  let storageFailureReason = '';
+  const objectPath = buildUserStoragePath(userId, folder, filename);
+  const { error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .upload(objectPath, uploadBlob, {
+      contentType: finalMime,
+      upsert: false,
+    });
 
-  if (userId) {
-    const path = buildUserStoragePath(userId, folder, filename);
-    const { error } = await supabase.storage
-      .from(STORAGE_BUCKET)
-      .upload(path, uploadBlob, {
-        contentType: uploadContentType,
-        upsert: false,
-      });
-
-    if (!error) {
-      const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
-      if (data?.publicUrl && isSafePersistedMediaUrl(data.publicUrl)) {
-        return data.publicUrl;
-      }
-      storageFailureReason = 'Storage did not return a valid public URL.';
-    } else {
-      storageFailureReason = error.message;
-    }
-  } else {
-    storageFailureReason = 'User session not available for Storage upload.';
+  if (error) {
+    throw new Error(`Upload failed: ${error.message}`);
   }
 
-  if (canUseDataUrlFallback(uploadBlob.size)) {
-    const dataUrl = fallbackDataUrl ?? (await fileToDataUrl(uploadBlob));
-    if (isSafePersistedMediaUrl(dataUrl)) {
-      return dataUrl;
-    }
+  const { data } = supabase.storage
+    .from(STORAGE_BUCKET)
+    .getPublicUrl(objectPath);
+
+  if (!data?.publicUrl || !isSafePersistedMediaUrl(data.publicUrl)) {
+    throw new Error('Storage did not return a valid public media URL.');
   }
 
-  throw new Error(
-    `Could not upload ${sanitizeMediaFilename(filename)} (${formatBytes(uploadBlob.size)}): ${storageFailureReason || 'Supabase Storage upload failed'}. Files 2 MB or larger require the 'hydcircle-media' bucket.`
-  );
+  return { url: data.publicUrl, contentType: finalMime };
 }

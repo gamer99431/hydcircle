@@ -1,8 +1,12 @@
-import type { GifItem, ThemePaletteId } from './types';
+import type { DmPolicy, PaletteId, PresenceStatus } from './types';
 
-export const AVATARS = ['🦊', '🤖', '🐯', '🦉', '🥷', '🐼', '🐱', '🚀'];
+export interface InterestOption {
+  id: string;
+  label: string;
+  emoji: string;
+}
 
-export const INTERESTS = [
+export const INTERESTS: readonly InterestOption[] = [
   { id: 'food', label: 'Food & Biryani', emoji: '🍛' },
   { id: 'tech', label: 'Tech & Jobs', emoji: '💻' },
   { id: 'ai', label: 'AI & Builders', emoji: '🤖' },
@@ -10,167 +14,225 @@ export const INTERESTS = [
   { id: 'gaming', label: 'Gaming', emoji: '🎮' },
   { id: 'cafes', label: 'Cafes & Chai', emoji: '☕' },
   { id: 'meetups', label: 'Meetups', emoji: '🤝' },
-  { id: 'movies', label: 'Movies & Arts', emoji: '🎬' },
+  { id: 'arts', label: 'Movies & Arts', emoji: '🎬' },
 ] as const;
 
-export const LOOKING_FOR_TAGS = [
-  'Chai Buddy',
-  'Co-founder',
-  'Gaming Squad',
-  'Job Referral',
+export const AVATAR_ICONS = [
+  '🦊',
+  '🤖',
+  '🐯',
+  '🦉',
+  '🥷',
+  '🐼',
+  '🐱',
+  '🚀',
 ] as const;
 
-export const QUICK_EMOJIS = [
-  '🔥', '🍛', '☕', '🚀', '💻', '🎮', '🤝', '✨',
-  '😂', '🙌', '💯', '🎉', '❤️', '👀', '🏆', '⚡',
-];
+export interface AvatarPreset {
+  id: string;
+  label: string;
+  roleTag: string;
+  gender: 'male' | 'female';
+  src: string;
+  fallbackIcon: string;
+}
 
-export const CURATED_GIFS: GifItem[] = [
+export const ANIME_AVATARS: readonly AvatarPreset[] = [
   {
-    id: 'biryani-love',
-    title: 'Biryani Time!',
-    subtitle: 'Extra raita please',
-    emoji: '🍛✨',
-    bg: 'from-amber-500 via-orange-600 to-rose-600',
+    id: 'male-techie',
+    label: 'Arjun',
+    roleTag: 'Techie',
+    gender: 'male',
+    src: '/avatars/anime/male-techie.jpg',
+    fallbackIcon: '💻',
   },
   {
-    id: 'irani-chai',
-    title: 'Chai Break?',
-    subtitle: 'Osmania biscuit mandatory',
-    emoji: '☕🍪',
-    bg: 'from-amber-700 via-yellow-600 to-orange-500',
+    id: 'male-foodie',
+    label: 'Rohan',
+    roleTag: 'Chai Foodie',
+    gender: 'male',
+    src: '/avatars/anime/male-foodie.jpg',
+    fallbackIcon: '☕',
   },
   {
-    id: 'ship-it',
-    title: 'Ship It!',
-    subtitle: 'Deployed on Friday',
-    emoji: '🚀💻',
-    bg: 'from-violet-600 via-indigo-600 to-blue-600',
+    id: 'male-gamer',
+    label: 'Vikram',
+    roleTag: 'Gamer',
+    gender: 'male',
+    src: '/avatars/anime/male-gamer.jpg',
+    fallbackIcon: '🎮',
   },
   {
-    id: 'gg-squad',
-    title: 'GG Squad!',
-    subtitle: 'Queue up tonight',
-    emoji: '🎮🏆',
-    bg: 'from-emerald-500 via-teal-600 to-cyan-600',
+    id: 'male-creator',
+    label: 'Siddharth',
+    roleTag: 'Creator',
+    gender: 'male',
+    src: '/avatars/anime/male-creator.jpg',
+    fallbackIcon: '🚀',
   },
   {
-    id: 'mind-blown',
-    title: 'Mind Blown',
-    subtitle: 'Peak Hyd energy',
-    emoji: '🤯⚡',
-    bg: 'from-fuchsia-600 via-purple-600 to-indigo-600',
+    id: 'female-techie',
+    label: 'Ananya',
+    roleTag: 'Techie',
+    gender: 'female',
+    src: '/avatars/anime/female-techie.jpg',
+    fallbackIcon: '🤖',
   },
   {
-    id: 'lets-go',
-    title: 'Count Me In!',
-    subtitle: 'See you there',
-    emoji: '🙌🔥',
-    bg: 'from-rose-500 via-pink-600 to-orange-500',
+    id: 'female-foodie',
+    label: 'Kavya',
+    roleTag: 'Chai Foodie',
+    gender: 'female',
+    src: '/avatars/anime/female-foodie.jpg',
+    fallbackIcon: '🍛',
   },
-];
+  {
+    id: 'female-gamer',
+    label: 'Nisha',
+    roleTag: 'Gamer',
+    gender: 'female',
+    src: '/avatars/anime/female-gamer.jpg',
+    fallbackIcon: '🎮',
+  },
+  {
+    id: 'female-creator',
+    label: 'Meera',
+    roleTag: 'Creator',
+    gender: 'female',
+    src: '/avatars/anime/female-creator.jpg',
+    fallbackIcon: '🦉',
+  },
+] as const;
 
-export const MOMENT_GRADIENTS = [
-  'from-violet-600 via-purple-600 to-fuchsia-600',
-  'from-amber-500 via-orange-600 to-rose-600',
-  'from-emerald-600 via-teal-600 to-cyan-600',
-  'from-slate-800 via-indigo-800 to-violet-700',
-  'from-rose-600 via-pink-600 to-amber-500',
-];
-
-export const REPORT_REASONS = [
-  'Spam or misleading promotion',
-  'Harassment or hate speech',
-  'Scam / fake job posting',
-  'Off-topic or inappropriate content',
-  'Privacy violation (doxxing)',
-];
-
-export const THEME_PALETTES: {
-  id: ThemePaletteId;
+export interface PaletteOption {
+  id: PaletteId;
   name: string;
-  swatch: string;
-  description: string;
-}[] = [
+  subtitle: string;
+  lightSwatch: string;
+  darkSwatch: string;
+}
+
+export const PALETTES: readonly PaletteOption[] = [
   {
     id: 'violet',
-    name: 'Midnight Slate & Violet',
-    swatch: '#7c3aed',
-    description: 'Crisp slate with electric violet accents',
+    name: 'Midnight Violet',
+    subtitle: 'Crisp slate & royal violet',
+    lightSwatch: '#6d28d9',
+    darkSwatch: '#8b5cf6',
   },
   {
     id: 'coral',
-    name: 'Matte Charcoal & Coral',
-    swatch: '#f45d48',
-    description: 'Warm matte charcoal with vibrant coral',
+    name: 'Charcoal & Coral',
+    subtitle: 'Warm matte charcoal & terracotta coral',
+    lightSwatch: '#c2410c',
+    darkSwatch: '#f97352',
   },
   {
     id: 'gold',
-    name: 'Charcoal & Deccan Gold',
-    swatch: '#d97706',
-    description: 'Rich Hyderabad Deccan gold highlights',
+    name: 'Deccan Gold',
+    subtitle: 'Sandstone & warm Deccan gold',
+    lightSwatch: '#a16207',
+    darkSwatch: '#eab308',
   },
   {
     id: 'mint',
-    name: 'Deep Pine & Mint',
-    swatch: '#10b981',
-    description: 'Calm forest pine with fresh mint accents',
+    name: 'Pine & Mint',
+    subtitle: 'Deep pine & fresh emerald mint',
+    lightSwatch: '#047857',
+    darkSwatch: '#10b981',
   },
-];
+] as const;
 
-export function getInterestMeta(id: string) {
-  return (
-    INTERESTS.find((i) => i.id === id) ?? {
-      id,
-      label: id,
-      emoji: '✨',
-    }
-  );
+export const DM_POLICY_OPTIONS: readonly {
+  id: DmPolicy;
+  label: string;
+  description: string;
+}[] = [
+  {
+    id: 'request',
+    label: 'Request DM',
+    description: 'Non-friends land in your Requests tab until you accept.',
+  },
+  {
+    id: 'everyone',
+    label: 'Everyone',
+    description: 'Any signed-in HydCircle member can message your Inbox directly.',
+  },
+] as const;
+
+export const PRESENCE_OPTIONS: readonly {
+  id: PresenceStatus;
+  label: string;
+  dotClass: string;
+}[] = [
+  { id: 'online', label: 'Online', dotClass: 'bg-emerald-500' },
+  { id: 'away', label: 'Away', dotClass: 'bg-amber-400' },
+  { id: 'offline', label: 'Offline', dotClass: 'bg-slate-400' },
+] as const;
+
+export const BRAND_GLYPHS = ['HC', '💻', '🍛', '🤝', '☕', '🎮'] as const;
+
+export const THEME_STORAGE_KEYS = {
+  palette: 'hydcircle_palette',
+  mode: 'hydcircle_mode',
+  event: 'hydcircle-theme-change',
+} as const;
+
+export const GENDER_OPTIONS = [
+  'Prefer not to say',
+  'Female',
+  'Male',
+  'Non-binary',
+] as const;
+
+export interface DefaultChannelSeed {
+  slug: string;
+  name: string;
+  topic: string;
+  description: string;
 }
 
-export function timeAgo(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const sec = Math.max(1, Math.floor(diffMs / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  const day = Math.floor(hr / 24);
-  if (day < 7) return `${day}d ago`;
-  return new Date(iso).toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-  });
-}
-
-export function extractHashtags(text: string): string[] {
-  const matches = text.match(/#([a-zA-Z0-9_-]+)/g) ?? [];
-  return Array.from(
-    new Set(matches.map((m) => m.slice(1).toLowerCase()))
-  );
-}
-
-export function inferInterestFromText(
-  text: string,
-  fallback = 'food'
-): string {
-  const lower = text.toLowerCase();
-  if (/\b(biryani|haleem|mandi|dosa|food|restaurant|shawarma|diner)\b/.test(lower))
-    return 'food';
-  if (/\b(ai|llm|agent|gpt|gemini|ml|builder|ship|indie)\b/.test(lower))
-    return 'ai';
-  if (/\b(job|hiring|referral|sde|engineer|tech|hitech|interview|react|next)\b/.test(lower))
-    return 'tech';
-  if (/\b(startup|founder|cofounder|pitch|seed|vc|saas)\b/.test(lower))
-    return 'startups';
-  if (/\b(valorant|bgmi|cs2|fifa|gaming|squad|lfg|rank|ps5)\b/.test(lower))
-    return 'gaming';
-  if (/\b(chai|cafe|coffee|espresso|roastery|irani|biscuit)\b/.test(lower))
-    return 'cafes';
-  if (/\b(meetup|run|kbr|cycling|hangout|rsvp|weekend|trek)\b/.test(lower))
-    return 'meetups';
-  if (/\b(movie|film|cinema|art|theatre|music|concert|imax)\b/.test(lower))
-    return 'movies';
-  return fallback;
-}
+export const DEFAULT_CHANNELS: readonly DefaultChannelSeed[] = [
+  {
+    slug: 'biryani-hunt',
+    name: 'Biryani Hunt',
+    topic: 'food',
+    description:
+      'Best dum biryani, haleem, mandi & late-night food trails across Hyderabad',
+  },
+  {
+    slug: 'hitech-jobs',
+    name: 'HITEC Jobs & Referrals',
+    topic: 'tech',
+    description:
+      'Referrals, open tech roles, interview prep & career talk in Hyderabad',
+  },
+  {
+    slug: 'hyd-builders',
+    name: 'Hyderabad Builders',
+    topic: 'ai',
+    description:
+      'AI engineers, indie hackers, weekend shippers & demo nights',
+  },
+  {
+    slug: 'kbr-sunday-runs',
+    name: 'Weekend Runs & Meetups',
+    topic: 'meetups',
+    description:
+      'Morning runs, cycling clubs & casual community meetups',
+  },
+  {
+    slug: 'chai-and-cafes',
+    name: 'Chai & Work Cafes',
+    topic: 'cafes',
+    description:
+      'Irani chai stops, specialty roasters & work-friendly cafes',
+  },
+  {
+    slug: 'hyd-gamers',
+    name: 'Hyderabad Gamers',
+    topic: 'gaming',
+    description:
+      'Valorant, BGMI, EA FC, CS2 squads & weekend LAN nights',
+  },
+] as const;

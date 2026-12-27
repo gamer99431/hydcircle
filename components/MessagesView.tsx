@@ -1,709 +1,1290 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Send,
-  Paperclip,
-  Image as ImageIcon,
-  Mic,
-  Square,
-  Phone,
-  Video,
+  ArrowLeft,
   Check,
-  X,
-  FileText,
-  PhoneOff,
-  MicOff,
-  VideoOff,
+  CheckCheck,
+  Download,
   Lock,
+  MessageCircle,
+  Mic,
+  MicOff,
+  Paperclip,
+  Phone,
+  PhoneOff,
+  Send,
+  ShieldBan,
+  Square,
+  Users,
+  Video,
+  VideoOff,
+  X,
 } from 'lucide-react';
-import type { DirectMessage, MessageAttachment, Profile } from '@/lib/types';
-import { timeAgo } from '@/lib/constants';
+import UserAvatar from '@/components/UserAvatar';
+import { PRESENCE_OPTIONS } from '@/lib/constants';
+import { formatRelativeTime } from '@/lib/feed-utils';
 import {
-  uploadMediaFile,
-  formatBytes,
   isSafePersistedMediaUrl,
+  normalizeContentType,
+  uploadHydCircleMedia,
 } from '@/lib/media';
-import { Avatar } from './Avatar';
+import { supabase } from '@/lib/supabase';
+import type { Friendship, Message, PublicProfile } from '@/lib/types';
 
 interface MessagesViewProps {
-  currentUser: Profile;
-  profilesById: Record<string, Profile>;
-  messages: DirectMessage[];
-  friendIds: Set<string>;
-  blockedIds: Set<string>;
-  selectedPeerId: string | null;
-  draftText: string;
-  onSelectPeer: (peerId: string | null) => void;
-  onClearDraft: () => void;
-  onSendMessage: (
-    receiverId: string,
-    content: string,
-    attachment: MessageAttachment | null
-  ) => Promise<void>;
-  onRespondRequest: (senderId: string, accept: boolean) => Promise<void>;
-  onSelectUser: (profile: Profile) => void;
-  onNotify?: (message: string) => void;
+  currentUserId: string;
+  currentUsername: string;
+  profilesById: Record<string, PublicProfile>;
+  messages: Message[];
+  friendships: Friendship[];
+  blockedIds: string[];
+  initialPartnerId?: string | null;
+  nowMs: number;
+  isLocalPreview?: boolean;
+  onMessageSent: (msg: Message) => void;
+  onMessagesUpdated: (updated: Message[]) => void;
+  onMessagesRemovedForPartner: (partnerId: string) => void;
+  onUserBlocked: (blockedUserId: string, blockedUsername: string) => void;
+  onOpenUserPopup?: (userId: string) => void;
+  onFindFriends?: () => void;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-export function MessagesView({
-  currentUser,
+interface ThreadSummary {
+  partnerId: string;
+  partner: PublicProfile | undefined;
+  messages: Message[];
+  lastMessage: Message | null;
+  isFriend: boolean;
+  isIncomingRequest: boolean;
+  unreadCount: number;
+}
+
+export default function MessagesView({
+  currentUserId,
+  currentUsername,
   profilesById,
   messages,
-  friendIds,
+  friendships,
   blockedIds,
-  selectedPeerId,
-  draftText,
-  onSelectPeer,
-  onClearDraft,
-  onSendMessage,
-  onRespondRequest,
-  onSelectUser,
+  initialPartnerId = null,
+  nowMs,
+  isLocalPreview = false,
+  onMessageSent,
+  onMessagesUpdated,
+  onMessagesRemovedForPartner,
+  onUserBlocked,
+  onOpenUserPopup,
+  onFindFriends,
   onNotify,
 }: MessagesViewProps) {
-  const [subTab, setSubTab] = useState<'chats' | 'requests'>('chats');
-  const [text, setText] = useState(draftText);
-  const [pendingAttachment, setPendingAttachment] =
-    useState<MessageAttachment | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [recordSecs, setRecordSecs] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderStreamRef = useRef<MediaStream | null>(null);
+  const callVideoRef = useRef<HTMLVideoElement | null>(null);
+  const callStreamRef = useRef<MediaStream | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const [subTab, setSubTab] = useState<'inbox' | 'requests'>('inbox');
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(
+    initialPartnerId
+  );
+  const [mobileShowThread, setMobileShowThread] = useState<boolean>(
+    Boolean(initialPartnerId)
+  );
+
+  // Composer state
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [recordingAudio, setRecordingAudio] = useState(false);
+  const [audioSeconds, setAudioSeconds] = useState(0);
+
+  // In-page Block modal
+  const [confirmBlockPartner, setConfirmBlockPartner] =
+    useState<PublicProfile | null>(null);
+
+  // In-page Friend Call modal
   const [activeCall, setActiveCall] = useState<{
-    peer: Profile;
-    kind: 'voice' | 'video';
-    muted: boolean;
-    camOff: boolean;
+    mode: 'voice' | 'video';
+    partner: PublicProfile;
   } | null>(null);
+  const [callSeconds, setCallSeconds] = useState(0);
+  const [micMuted, setMicMuted] = useState(false);
+  const [cameraMuted, setCameraMuted] = useState(false);
+  const [callMediaNotice, setCallMediaNotice] = useState('');
 
-  const imgRef = useRef<HTMLInputElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
 
-  // Sync draft when navigated from "Request Referral"
-  if (draftText && text !== draftText) {
-    setText(draftText);
-    onClearDraft();
-  }
-
-  // Group conversations by peer
-  const chatPeersMap = new Map<string, DirectMessage[]>();
-  const requestPeersMap = new Map<string, DirectMessage[]>();
-
-  for (const m of messages) {
-    const peerId = m.sender_id === currentUser.id ? m.receiver_id : m.sender_id;
-    if (blockedIds.has(peerId) || m.status === 'declined') continue;
-
-    if (m.receiver_id === currentUser.id && m.is_request && m.status === 'pending') {
-      const list = requestPeersMap.get(peerId) ?? [];
-      list.push(m);
-      requestPeersMap.set(peerId, list);
-    } else {
-      const list = chatPeersMap.get(peerId) ?? [];
-      list.push(m);
-      chatPeersMap.set(peerId, list);
-    }
-  }
-
-  if (selectedPeerId && !chatPeersMap.has(selectedPeerId) && !requestPeersMap.has(selectedPeerId)) {
-    chatPeersMap.set(selectedPeerId, []);
-  }
-
-  const peerList = Array.from(
-    (subTab === 'requests' ? requestPeersMap : chatPeersMap).entries()
-  ).sort((a, b) => {
-    const aLast = a[1][a[1].length - 1]?.created_at ?? '9999';
-    const bLast = b[1][b[1].length - 1]?.created_at ?? '9999';
-    return bLast.localeCompare(aLast);
-  });
-
-  const activePeer = selectedPeerId ? profilesById[selectedPeerId] : null;
-  const isActivePeerFriend = selectedPeerId ? friendIds.has(selectedPeerId) : false;
-  const activeMessages = selectedPeerId
-    ? messages
-        .filter(
-          (m) =>
-            m.status !== 'declined' &&
-            ((m.sender_id === currentUser.id && m.receiver_id === selectedPeerId) ||
-              (m.sender_id === selectedPeerId && m.receiver_id === currentUser.id))
-        )
-        .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    : [];
-
-  const hasPendingIncomingFromPeer =
-    selectedPeerId != null && requestPeersMap.has(selectedPeerId);
-
-  function reportUploadFailure(err: unknown) {
-    const message =
-      err instanceof Error ? err.message : 'Attachment upload failed. Please try again.';
-    setUploadError(message);
-    onNotify?.(message);
-  }
-
-  async function handleImagePick(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploadError(null);
-    setUploading(true);
-    try {
-      const url = await uploadMediaFile({
-        file,
-        filename: file.name,
-        folder: 'dms',
-        userId: currentUser.id,
-        compressImageMaxDim: 1080,
-      });
-      if (!isSafePersistedMediaUrl(url)) {
-        throw new Error('Upload produced an invalid image URL.');
+  const acceptedFriendIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of friendships) {
+      if (f.status === 'accepted') {
+        const other =
+          f.requester_id === currentUserId ? f.addressee_id : f.requester_id;
+        if (!blockedSet.has(other)) set.add(other);
       }
-      setPendingAttachment({ type: 'image', name: file.name, url });
-    } catch (err) {
-      reportUploadFailure(err);
-    } finally {
-      setUploading(false);
     }
+    return set;
+  }, [blockedSet, currentUserId, friendships]);
+
+  // Sync external `initialPartnerId` selection
+  const [lastSyncedInitialId, setLastSyncedInitialId] = useState<string | null>(
+    initialPartnerId
+  );
+  if (initialPartnerId && initialPartnerId !== lastSyncedInitialId) {
+    setLastSyncedInitialId(initialPartnerId);
+    setSelectedPartnerId(initialPartnerId);
+    setMobileShowThread(true);
   }
 
-  async function handleFilePick(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploadError(null);
-    setUploading(true);
-    try {
-      const url = await uploadMediaFile({
-        file,
-        filename: file.name,
-        folder: 'dms',
-        userId: currentUser.id,
-      });
-      if (!isSafePersistedMediaUrl(url)) {
-        throw new Error('Upload produced an invalid attachment URL.');
+  const threads = useMemo(() => {
+    const grouped = new Map<string, Message[]>();
+    for (const m of messages) {
+      if (m.sender_id !== currentUserId && m.recipient_id !== currentUserId) {
+        continue;
       }
-      const isVideo = file.type.startsWith('video/');
-      setPendingAttachment({
-        type: isVideo ? 'video' : 'file',
-        name: file.name,
-        url,
-        sizeLabel: formatBytes(file.size),
-      });
-    } catch (err) {
-      reportUploadFailure(err);
-    } finally {
-      setUploading(false);
+      const partnerId =
+        m.sender_id === currentUserId ? m.recipient_id : m.sender_id;
+      if (blockedSet.has(partnerId)) continue;
+      const arr = grouped.get(partnerId) ?? [];
+      arr.push(m);
+      grouped.set(partnerId, arr);
     }
+
+    // Ensure selected partner appears even before first message is sent
+    if (
+      selectedPartnerId &&
+      selectedPartnerId !== currentUserId &&
+      !blockedSet.has(selectedPartnerId) &&
+      !grouped.has(selectedPartnerId)
+    ) {
+      grouped.set(selectedPartnerId, []);
+    }
+
+    const summaries: ThreadSummary[] = [];
+    for (const [partnerId, list] of grouped.entries()) {
+      const sorted = [...list].sort(
+        (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
+      );
+      const isFriend = acceptedFriendIds.has(partnerId);
+      const hasUnacceptedIncomingRequest =
+        !isFriend &&
+        sorted.some(
+          (m) => m.recipient_id === currentUserId && m.is_request === true
+        );
+      const unreadCount = sorted.filter(
+        (m) => m.recipient_id === currentUserId && !m.read_at
+      ).length;
+
+      summaries.push({
+        partnerId,
+        partner: profilesById[partnerId],
+        messages: sorted,
+        lastMessage: sorted[sorted.length - 1] ?? null,
+        isFriend,
+        isIncomingRequest: hasUnacceptedIncomingRequest,
+        unreadCount,
+      });
+    }
+
+    summaries.sort((a, b) => {
+      const tA = a.lastMessage ? Date.parse(a.lastMessage.created_at) : nowMs;
+      const tB = b.lastMessage ? Date.parse(b.lastMessage.created_at) : nowMs;
+      return tB - tA;
+    });
+
+    return summaries;
+  }, [
+    acceptedFriendIds,
+    blockedSet,
+    currentUserId,
+    messages,
+    nowMs,
+    profilesById,
+    selectedPartnerId,
+  ]);
+
+  const inboxThreads = useMemo(
+    () => threads.filter((t) => !t.isIncomingRequest),
+    [threads]
+  );
+  const requestThreads = useMemo(
+    () => threads.filter((t) => t.isIncomingRequest),
+    [threads]
+  );
+
+  const visibleList = subTab === 'inbox' ? inboxThreads : requestThreads;
+
+  const activePartnerId =
+    selectedPartnerId && !blockedSet.has(selectedPartnerId)
+      ? selectedPartnerId
+      : visibleList[0]?.partnerId ?? null;
+
+  const activeThread =
+    threads.find((t) => t.partnerId === activePartnerId) ?? null;
+  const activePartner = activePartnerId
+    ? profilesById[activePartnerId]
+    : undefined;
+  const isFriendThread = activePartnerId
+    ? acceptedFriendIds.has(activePartnerId)
+    : false;
+
+  // Mark unread incoming messages as read when viewing thread in Inbox
+  useEffect(() => {
+    if (!activeThread || activeThread.isIncomingRequest) return;
+    const unreadIncoming = activeThread.messages.filter(
+      (m) => m.recipient_id === currentUserId && !m.read_at
+    );
+    if (unreadIncoming.length === 0) return;
+
+    const readIso = new Date().toISOString();
+    const timer = window.setTimeout(() => {
+      onMessagesUpdated(
+        unreadIncoming.map((m) => ({ ...m, read_at: readIso }))
+      );
+      if (!isLocalPreview) {
+        const ids = unreadIncoming.map((m) => m.id);
+        void supabase
+          .from('messages')
+          .update({ read_at: readIso })
+          .in('id', ids);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeThread, currentUserId, isLocalPreview, onMessagesUpdated]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeThread?.messages.length]);
+
+  useEffect(() => {
+    if (!recordingAudio) return;
+    const timer = window.setInterval(() => {
+      setAudioSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [recordingAudio]);
+
+  const stopCallTracks = useCallback(() => {
+    if (callStreamRef.current) {
+      callStreamRef.current.getTracks().forEach((t) => t.stop());
+      callStreamRef.current = null;
+    }
+    if (callVideoRef.current) {
+      callVideoRef.current.srcObject = null;
+    }
+  }, []);
+
+  const endActiveCall = useCallback(() => {
+    stopCallTracks();
+    setActiveCall(null);
+    setCallSeconds(0);
+    setMicMuted(false);
+    setCameraMuted(false);
+    setCallMediaNotice('');
+  }, [stopCallTracks]);
+
+  useEffect(() => {
+    if (!confirmBlockPartner && !activeCall) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return;
+      if (confirmBlockPartner) {
+        setConfirmBlockPartner(null);
+      } else if (activeCall) {
+        endActiveCall();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeCall, confirmBlockPartner, endActiveCall]);
+
+  useEffect(() => {
+    return () => {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+      recorderStreamRef.current?.getTracks().forEach((t) => t.stop());
+      stopCallTracks();
+    };
+  }, [stopCallTracks]);
+
+  // Call duration timer & local preview stream
+  useEffect(() => {
+    if (!activeCall) return;
+    const timer = window.setInterval(() => {
+      setCallSeconds((prev) => prev + 1);
+    }, 1000);
+
+    let cancelled = false;
+    async function initLocalCallMedia() {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        setCallMediaNotice('Microphone/camera hardware unavailable locally.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: activeCall?.mode === 'video',
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        callStreamRef.current = stream;
+        if (activeCall?.mode === 'video' && callVideoRef.current) {
+          callVideoRef.current.srcObject = stream;
+          await callVideoRef.current.play().catch(() => {});
+        }
+      } catch {
+        if (!cancelled) {
+          setCallMediaNotice(
+            'Camera/microphone permission not granted — preview muted.'
+          );
+        }
+      }
+    }
+
+    void initLocalCallMedia();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      stopCallTracks();
+    };
+  }, [activeCall, stopCallTracks]);
+
+  function toggleCallMic() {
+    const nextMuted = !micMuted;
+    setMicMuted(nextMuted);
+    callStreamRef.current?.getAudioTracks().forEach((t) => {
+      t.enabled = !nextMuted;
+    });
   }
 
-  async function toggleVoice() {
-    if (recording) {
-      mediaRecorderRef.current?.stop();
-      setRecording(false);
-      if (timerRef.current) clearInterval(timerRef.current);
+  function toggleCallCamera() {
+    const nextMuted = !cameraMuted;
+    setCameraMuted(nextMuted);
+    callStreamRef.current?.getVideoTracks().forEach((t) => {
+      t.enabled = !nextMuted;
+    });
+  }
+
+  async function sendDirectMessage(params: {
+    text: string;
+    mediaUrl?: string | null;
+    mediaType?: string | null;
+  }) {
+    if (!activePartnerId) return;
+    const cleanText = params.text.trim();
+    if (!cleanText && !params.mediaUrl) return;
+
+    const partnerPolicy = activePartner?.dm_policy ?? 'request';
+    const shouldBeRequest = !isFriendThread && partnerPolicy === 'request';
+    const nowIso = new Date().toISOString();
+
+    if (isLocalPreview) {
+      const localMsg: Message = {
+        id: `local-msg-${crypto.randomUUID()}`,
+        sender_id: currentUserId,
+        recipient_id: activePartnerId,
+        content: cleanText,
+        media_url: params.mediaUrl ?? null,
+        media_type: params.mediaType ?? null,
+        is_request: shouldBeRequest,
+        read_at: null,
+        created_at: nowIso,
+      };
+      onMessageSent(localMsg);
+      setDraft('');
       return;
     }
-    setUploadError(null);
+
+    setSending(true);
+    const { data, error } = await supabase
+      .from('messages')
+      .insert({
+        sender_id: currentUserId,
+        recipient_id: activePartnerId,
+        content: cleanText,
+        media_url: params.mediaUrl ?? null,
+        media_type: params.mediaType ?? null,
+        is_request: shouldBeRequest,
+      })
+      .select('*')
+      .single();
+    setSending(false);
+
+    if (error || !data) {
+      onNotify(error?.message || 'Failed to send message.', 'error');
+      return;
+    }
+
+    onMessageSent(data as Message);
+    setDraft('');
+  }
+
+  async function handleAttachmentUpload(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activePartnerId || !isFriendThread) return;
+
+    setUploadingMedia(true);
+    try {
+      let persistedUrl = '';
+      let cleanMime = normalizeContentType(file.type, file.name);
+
+      if (isLocalPreview) {
+        persistedUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('Failed to read file.'));
+          reader.readAsDataURL(file);
+        });
+      } else {
+        const uploaded = await uploadHydCircleMedia({
+          file,
+          filename: file.name,
+          folder: 'dms',
+          userId: currentUserId,
+          compressMaxDim: cleanMime.startsWith('image/') ? 1200 : undefined,
+        });
+        persistedUrl = uploaded.url;
+        cleanMime = uploaded.contentType;
+      }
+
+      if (!isSafePersistedMediaUrl(persistedUrl)) {
+        throw new Error('Attachment URL invalid.');
+      }
+
+      await sendDirectMessage({
+        text: draft || file.name,
+        mediaUrl: persistedUrl,
+        mediaType: cleanMime,
+      });
+      onNotify('Sent attachment!', 'success');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to send attachment.',
+        'error'
+      );
+    } finally {
+      setUploadingMedia(false);
+    }
+  }
+
+  async function startAudioNote() {
+    if (!isFriendThread || !activePartnerId) return;
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      onNotify('Microphone recording is not available in this browser.', 'error');
+      return;
+    }
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      chunksRef.current = [];
-      let sec = 0;
-      setRecordSecs(0);
+      recorderStreamRef.current = stream;
+      const mime = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+      const recorder = mime
+        ? new MediaRecorder(stream, { mimeType: mime })
+        : new MediaRecorder(stream);
 
+      const chunks: BlobPart[] = [];
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+        if (ev.data.size > 0) chunks.push(ev.data);
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const audioMime = (recorder.mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
-        const blob = new Blob(chunksRef.current, { type: audioMime });
-        setUploading(true);
+        recorderStreamRef.current = null;
+        setRecordingAudio(false);
+
+        const cleanMime = normalizeContentType(
+          recorder.mimeType || 'audio/webm',
+          'voice.webm'
+        );
+        const blob = new Blob(chunks, { type: cleanMime });
+        if (blob.size <= 0) return;
+
+        setUploadingMedia(true);
         try {
-          const url = await uploadMediaFile({
-            file: blob,
-            filename: `dm-voice-${Date.now()}.webm`,
-            folder: 'dms',
-            userId: currentUser.id,
-            contentType: audioMime,
-          });
-          if (!isSafePersistedMediaUrl(url)) {
-            throw new Error('Upload produced an invalid audio URL.');
+          let url = '';
+          if (isLocalPreview) {
+            url = await new Promise<string>((resolve, reject) => {
+              const r = new FileReader();
+              r.onload = () => resolve(String(r.result ?? ''));
+              r.onerror = () => reject(new Error('Failed to encode audio.'));
+              r.readAsDataURL(blob);
+            });
+          } else {
+            const uploaded = await uploadHydCircleMedia({
+              file: blob,
+              filename: 'dm-voice.webm',
+              folder: 'dms',
+              userId: currentUserId,
+              contentType: cleanMime,
+            });
+            url = uploaded.url;
           }
-          setPendingAttachment({
-            type: 'audio',
-            name: `Voice message (${sec}s)`,
-            url,
-            durationSec: sec,
+          await sendDirectMessage({
+            text: 'Voice message',
+            mediaUrl: url,
+            mediaType: cleanMime,
           });
+          onNotify('Voice message sent!', 'success');
         } catch (err) {
-          reportUploadFailure(err);
+          onNotify(
+            err instanceof Error ? err.message : 'Failed to send voice note.',
+            'error'
+          );
         } finally {
-          setUploading(false);
+          setUploadingMedia(false);
         }
       };
 
-      mediaRecorderRef.current = recorder;
+      setAudioSeconds(0);
+      recorderRef.current = recorder;
       recorder.start();
-      setRecording(true);
-      timerRef.current = setInterval(() => {
-        sec += 1;
-        setRecordSecs(sec);
-      }, 1000);
+      setRecordingAudio(true);
     } catch {
-      reportUploadFailure(
-        new Error('Microphone permission is required for voice messages.')
-      );
+      onNotify('Microphone permission denied.', 'error');
     }
   }
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedPeerId || uploading) return;
-    const safeAttachment =
-      isActivePeerFriend &&
-      pendingAttachment &&
-      isSafePersistedMediaUrl(pendingAttachment.url)
-        ? pendingAttachment
-        : null;
-    if (!text.trim() && !safeAttachment) return;
-    await onSendMessage(selectedPeerId, text.trim(), safeAttachment);
-    setText('');
-    setPendingAttachment(null);
-    setUploadError(null);
+  function stopAudioNote() {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    }
+  }
+
+  async function handleAcceptRequest(thread: ThreadSummary) {
+    const incomingIds = thread.messages
+      .filter((m) => m.recipient_id === currentUserId && m.is_request)
+      .map((m) => m.id);
+
+    const readIso = new Date().toISOString();
+    const updated = thread.messages.map((m) =>
+      incomingIds.includes(m.id)
+        ? { ...m, is_request: false, read_at: readIso }
+        : m
+    );
+    onMessagesUpdated(updated);
+    setSubTab('inbox');
+    setSelectedPartnerId(thread.partnerId);
+
+    if (!isLocalPreview && incomingIds.length > 0) {
+      const { error } = await supabase
+        .from('messages')
+        .update({ is_request: false, read_at: readIso })
+        .in('id', incomingIds);
+      if (error) {
+        onNotify(error.message, 'error');
+        return;
+      }
+    }
+
+    onNotify(
+      `Moved @${thread.partner?.username || 'member'} to your Inbox!`,
+      'success'
+    );
+  }
+
+  async function handleDeclineRequest(thread: ThreadSummary) {
+    if (!isLocalPreview) {
+      const ids = thread.messages.map((m) => m.id);
+      if (ids.length > 0) {
+        const { error } = await supabase
+          .from('messages')
+          .delete()
+          .in('id', ids);
+        if (error) {
+          onNotify(error.message, 'error');
+          return;
+        }
+      }
+    }
+    onMessagesRemovedForPartner(thread.partnerId);
+    setSelectedPartnerId(null);
+    setMobileShowThread(false);
+    onNotify('Message request declined.', 'info');
+  }
+
+  async function handleBlockFromDm() {
+    if (!confirmBlockPartner) return;
+    const target = confirmBlockPartner;
+
+    if (!isLocalPreview) {
+      const { error } = await supabase.from('blocks').upsert(
+        {
+          blocker_id: currentUserId,
+          blocked_id: target.id,
+        },
+        { onConflict: 'blocker_id,blocked_id' }
+      );
+      if (error) {
+        onNotify(error.message, 'error');
+        return;
+      }
+    }
+
+    setConfirmBlockPartner(null);
+    setSelectedPartnerId(null);
+    setMobileShowThread(false);
+    onUserBlocked(target.id, target.username);
+  }
+
+  function formatDuration(sec: number): string {
+    const mins = String(Math.floor(sec / 60)).padStart(2, '0');
+    const rem = String(sec % 60).padStart(2, '0');
+    return `${mins}:${rem}`;
   }
 
   return (
-    <div className="space-y-3">
-      {/* Clean Messages heading (no "DMs: Requests" pill beside it!) */}
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-bold">Messages</h2>
-        <div className="inline-flex rounded-xl bg-[var(--hc-surface)] border border-[var(--hc-border)] p-1 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setSubTab('chats')}
-            className={`px-3 py-1 rounded-lg cursor-pointer ${
-              subTab === 'chats'
-                ? 'bg-[var(--hc-accent)] text-white'
-                : 'text-[var(--hc-muted)]'
-            }`}
-          >
-            Chats ({chatPeersMap.size})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('requests')}
-            className={`px-3 py-1 rounded-lg cursor-pointer ${
-              subTab === 'requests'
-                ? 'bg-[var(--hc-accent)] text-white'
-                : 'text-[var(--hc-muted)]'
-            }`}
-          >
-            Requests ({requestPeersMap.size})
-          </button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 min-h-[520px]">
-        {/* Conversation List */}
-        <div className="md:col-span-4 bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-2.5 space-y-1.5 overflow-y-auto max-h-[560px]">
-          {peerList.length === 0 ? (
-            <div className="p-6 text-center text-xs text-[var(--hc-muted)]">
-              {subTab === 'requests'
-                ? 'No pending DM requests.'
-                : 'No conversations yet. Click Message on any person or Request Referral on a job card!'}
+    <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xs">
+      <div className="grid min-h-[540px] grid-cols-1 md:grid-cols-[260px_1fr]">
+        {/* Left Pane: Inbox / Requests Sub-Tabs + Conversation List */}
+        <div
+          className={`border-b md:border-b-0 md:border-r border-[var(--border)] flex flex-col ${
+            mobileShowThread ? 'hidden md:flex' : 'flex'
+          }`}
+        >
+          <div className="p-3.5 border-b border-[var(--border)] space-y-3">
+            <div className="flex items-center justify-between">
+              <h1 className="text-base font-extrabold text-[var(--text)]">
+                Direct Messages
+              </h1>
+              <span className="text-xs text-[var(--text-muted)]">
+                @{currentUsername}
+              </span>
             </div>
-          ) : (
-            peerList.map(([peerId, list]) => {
-              const peer = profilesById[peerId];
-              const last = list[list.length - 1];
-              const isSelected = selectedPeerId === peerId;
-              return (
-                <button
-                  key={peerId}
-                  type="button"
-                  onClick={() => onSelectPeer(peerId)}
-                  className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl text-left transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)]'
-                      : 'hover:bg-[var(--hc-surface-2)] border border-transparent'
-                  }`}
-                >
-                  <Avatar profile={peer} size="sm" showPresence />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-bold truncate">
-                        @{peer?.username || 'member'}
-                      </span>
-                      {last && (
-                        <span className="text-[10px] text-[var(--hc-muted)] shrink-0">
-                          {timeAgo(last.created_at)}
+
+            {/* Clean Inbox / Requests Sub-Tabs */}
+            <div
+              role="tablist"
+              aria-label="Direct message folders"
+              className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'inbox'}
+                onClick={() => {
+                  setSubTab('inbox');
+                  setSelectedPartnerId(inboxThreads[0]?.partnerId ?? null);
+                }}
+                className={`min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer ${
+                  subTab === 'inbox'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Inbox ({inboxThreads.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'requests'}
+                onClick={() => {
+                  setSubTab('requests');
+                  setSelectedPartnerId(requestThreads[0]?.partnerId ?? null);
+                }}
+                className={`min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer ${
+                  subTab === 'requests'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Requests ({requestThreads.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-[var(--border)]">
+            {visibleList.length === 0 ? (
+              <div className="p-6 text-center space-y-2">
+                <MessageCircle className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
+                <p className="text-xs font-bold text-[var(--text)]">
+                  {subTab === 'inbox'
+                    ? 'Your Inbox is empty'
+                    : 'No pending DM Requests'}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {subTab === 'inbox'
+                    ? 'Tap Message on any member in People to start chatting.'
+                    : 'New messages from non-friends appear here first.'}
+                </p>
+                {subTab === 'inbox' && onFindFriends && (
+                  <button
+                    type="button"
+                    onClick={onFindFriends}
+                    className="mt-1 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>Find Friends</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              visibleList.map((t) => {
+                const handle = t.partner?.username || 'member';
+                const active = t.partnerId === activePartnerId;
+                const presenceOpt =
+                  PRESENCE_OPTIONS.find((p) => p.id === t.partner?.presence) ??
+                  PRESENCE_OPTIONS[2];
+
+                return (
+                  <button
+                    key={t.partnerId}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPartnerId(t.partnerId);
+                      setMobileShowThread(true);
+                    }}
+                    className={`flex w-full items-center gap-3 p-3.5 text-left transition cursor-pointer ${
+                      active
+                        ? 'bg-[var(--accent-soft)]/70'
+                        : 'hover:bg-[var(--surface-2)]/70'
+                    }`}
+                  >
+                    <span className="relative shrink-0">
+                      <UserAvatar
+                        avatarUrl={t.partner?.avatar_url}
+                        avatarIcon={t.partner?.avatar_icon}
+                        username={handle}
+                        size="md"
+                      />
+                      <span
+                        className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--surface)] ${presenceOpt.dotClass}`}
+                      />
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-xs font-extrabold text-[var(--text)]">
+                          @{handle}
                         </span>
-                      )}
+                        {t.lastMessage && (
+                          <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                            {formatRelativeTime(
+                              t.lastMessage.created_at,
+                              nowMs
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-xs text-[var(--text-muted)]">
+                        {t.lastMessage?.content ||
+                          (t.lastMessage?.media_url
+                            ? 'Sent an attachment'
+                            : 'Start conversation')}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-[var(--hc-muted)] truncate">
-                      {last?.content ||
-                        (last?.attachment ? `📎 ${last.attachment.name}` : 'Start chatting...')}
-                    </p>
-                  </div>
-                </button>
-              );
-            })
-          )}
+
+                    {t.unreadCount > 0 && (
+                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-white">
+                        {t.unreadCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
 
-        {/* Active Chat Thread */}
-        <div className="md:col-span-8 bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl flex flex-col overflow-hidden max-h-[560px]">
-          {!activePeer ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-xs text-[var(--hc-muted)]">
-              <p className="text-sm font-semibold text-[var(--hc-text)] mb-1">
+        {/* Right Pane: Active Conversation Thread */}
+        <div
+          className={`flex flex-col ${
+            mobileShowThread ? 'flex' : 'hidden md:flex'
+          }`}
+        >
+          {!activePartnerId || !activeThread ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-8 text-center space-y-2.5">
+              <MessageCircle className="h-9 w-9 text-[var(--accent-text)]" />
+              <p className="text-sm font-bold text-[var(--text)]">
                 Select a conversation
               </p>
-              <p>
-                Accept incoming DM requests or chat with Friends with voice notes, files, and calls.
+              <p className="max-w-xs text-xs text-[var(--text-muted)]">
+                Friends can exchange photos, files, voice notes, and calls.
+                Messages from non-friends stay safely in Requests until you
+                accept.
               </p>
+              {onFindFriends && (
+                <button
+                  type="button"
+                  onClick={onFindFriends}
+                  className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-4 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  <span>Find Friends</span>
+                </button>
+              )}
             </div>
           ) : (
             <>
               {/* Thread Header */}
-              <div className="px-4 py-3 border-b border-[var(--hc-border)] flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectUser(activePeer)}
-                  className="flex items-center gap-2.5 text-left cursor-pointer"
-                >
-                  <Avatar profile={activePeer} size="sm" showPresence />
-                  <div>
-                    <p className="text-sm font-bold leading-tight">
-                      @{activePeer.username}
-                    </p>
-                    <p className="text-[11px] text-[var(--hc-muted)]">
-                      {isActivePeerFriend
-                        ? 'Friends • Media & Calls unlocked'
-                        : 'Text DM • Become Friends to unlock media & calls'}
-                    </p>
-                  </div>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    aria-label="Back to conversations"
+                    onClick={() => setMobileShowThread(false)}
+                    className="md:hidden inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
 
-                {isActivePeerFriend && (
-                  <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      activePartner && onOpenUserPopup?.(activePartner.id)
+                    }
+                    className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                  >
+                    <UserAvatar
+                      avatarUrl={activePartner?.avatar_url}
+                      avatarIcon={activePartner?.avatar_icon}
+                      username={activePartner?.username}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-extrabold text-[var(--text)]">
+                        @{activePartner?.username || 'member'}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {isFriendThread ? 'Friends · Rich media & calls' : 'Text-only'}
+                      </p>
+                    </div>
+                  </button>
+                </div>
+
+                {/* Friend Call Controls + Block */}
+                <div className="flex items-center gap-1.5">
+                  {isFriendThread && activePartner && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Start voice call"
+                        title="Voice Call"
+                        onClick={() =>
+                          setActiveCall({
+                            mode: 'voice',
+                            partner: activePartner,
+                          })
+                        }
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                      >
+                        <Phone className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span className="hidden sm:inline">Call</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label="Start video call"
+                        title="Video Call"
+                        onClick={() =>
+                          setActiveCall({
+                            mode: 'video',
+                            partner: activePartner,
+                          })
+                        }
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                      >
+                        <Video className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <span className="hidden sm:inline">Video</span>
+                      </button>
+                    </>
+                  )}
+
+                  {activePartner && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setActiveCall({
-                          peer: activePeer,
-                          kind: 'voice',
-                          muted: false,
-                          camOff: true,
-                        })
-                      }
-                      title="Voice Call"
-                      className="p-2 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] hover:border-[var(--hc-accent)] text-[var(--hc-accent)] cursor-pointer"
+                      aria-label={`Block @${activePartner.username}`}
+                      title={`Block @${activePartner.username}`}
+                      onClick={() => setConfirmBlockPartner(activePartner)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
                     >
-                      <Phone className="w-4 h-4" />
+                      <ShieldBan className="h-4 w-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveCall({
-                          peer: activePeer,
-                          kind: 'video',
-                          muted: false,
-                          camOff: false,
-                        })
-                      }
-                      title="Video Call"
-                      className="p-2 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] hover:border-[var(--hc-accent)] text-[var(--hc-accent)] cursor-pointer"
-                    >
-                      <Video className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
-              {/* Pending DM Request Banner */}
-              {hasPendingIncomingFromPeer && (
-                <div className="px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-amber-500">
-                    @{activePeer.username} sent you a message request.
-                  </span>
-                  <div className="flex items-center gap-1.5">
+              {/* DM Request Banner (Accept / Decline / Block) */}
+              {activeThread.isIncomingRequest && (
+                <div className="border-b border-[var(--border)] bg-[var(--accent-soft)]/50 px-4 py-3 space-y-2">
+                  <p className="text-xs font-semibold text-[var(--text)]">
+                    <strong>@{activePartner?.username || 'member'}</strong> sent
+                    you a message request. Accept to move this chat to your
+                    Inbox.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={async () => {
-                        await onRespondRequest(activePeer.id, true);
-                        setSubTab('chats');
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[var(--hc-accent)] text-white font-semibold cursor-pointer"
+                      onClick={() => void handleAcceptRequest(activeThread)}
+                      className="min-h-[36px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
                     >
-                      <Check className="w-3.5 h-3.5" /> Accept
+                      Accept Request
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
-                        await onRespondRequest(activePeer.id, false);
-                        onSelectPeer(null);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-rose-500/30 text-rose-500 font-semibold cursor-pointer"
+                      onClick={() => void handleDeclineRequest(activeThread)}
+                      className="min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--text)] cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" /> Decline
+                      Decline
                     </button>
+                    {activePartner && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBlockPartner(activePartner)}
+                        className="min-h-[36px] rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 text-xs font-bold text-[var(--danger)] cursor-pointer"
+                      >
+                        Block
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* Messages Stream */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-                {activeMessages.length === 0 && (
-                  <p className="text-center text-xs text-[var(--hc-muted)] py-8">
-                    Say hi to @{activePeer.username}!
+              {/* Non-Friend Text-Only Notice */}
+              {!isFriendThread && !activeThread.isIncomingRequest && (
+                <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/65 px-4 py-2 text-[11px] text-[var(--text-muted)]">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                  <span>
+                    Text-only chat — add @{activePartner?.username || 'member'}{' '}
+                    as a Friend to unlock media, voice notes, and calls.
+                  </span>
+                </div>
+              )}
+
+              {/* Message Bubbles */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[420px]">
+                {activeThread.messages.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-[var(--text-muted)]">
+                    Say hello to @{activePartner?.username || 'member'}!
                   </p>
-                )}
-                {activeMessages.map((m) => {
-                  const mine = m.sender_id === currentUser.id;
-                  return (
-                    <div
-                      key={m.id}
-                      className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
-                    >
+                ) : (
+                  activeThread.messages.map((m) => {
+                    const mine = m.sender_id === currentUserId;
+                    return (
                       <div
-                        className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 space-y-1.5 ${
-                          mine
-                            ? 'bg-[var(--hc-accent)] text-white rounded-br-sm'
-                            : 'bg-[var(--hc-surface-2)] border border-[var(--hc-border)] text-[var(--hc-text)] rounded-bl-sm'
+                        key={m.id}
+                        className={`flex flex-col ${
+                          mine ? 'items-end' : 'items-start'
                         }`}
                       >
-                        {m.attachment && (
-                          <div>
-                            {m.attachment.type === 'image' && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={m.attachment.url}
-                                alt={m.attachment.name}
-                                className="rounded-xl max-h-56 object-cover"
-                              />
-                            )}
-                            {m.attachment.type === 'video' && (
-                              <video
-                                controls
-                                src={m.attachment.url}
-                                className="rounded-xl max-h-56"
-                              />
-                            )}
-                            {m.attachment.type === 'audio' && (
-                              <audio
-                                controls
-                                src={m.attachment.url}
-                                className="h-8 w-48"
-                              />
-                            )}
-                            {m.attachment.type === 'file' && (
-                              <a
-                                href={m.attachment.url}
-                                download={m.attachment.name}
-                                className="inline-flex items-center gap-1.5 text-xs underline"
-                              >
-                                <FileText className="w-3.5 h-3.5" />
-                                {m.attachment.name}
-                              </a>
-                            )}
-                          </div>
-                        )}
-                        {m.content && (
-                          <p className="text-xs leading-relaxed whitespace-pre-wrap break-words">
-                            {m.content}
-                          </p>
-                        )}
-                        <p
-                          className={`text-[10px] ${
-                            mine ? 'text-white/75 text-right' : 'text-[var(--hc-muted)]'
+                        <div
+                          className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 ${
+                            mine
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
                           }`}
                         >
-                          {timeAgo(m.created_at)}
-                          {m.is_request && m.status === 'pending' && mine
-                            ? ' • Request sent'
-                            : ''}
-                        </p>
+                          {m.content && (
+                            <p className="whitespace-pre-wrap break-words leading-relaxed">
+                              {m.content}
+                            </p>
+                          )}
+
+                          {m.media_url && m.media_type?.startsWith('image/') && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={m.media_url}
+                              alt="Chat attachment"
+                              className="max-h-56 rounded-xl object-contain"
+                            />
+                          )}
+
+                          {m.media_url && m.media_type?.startsWith('video/') && (
+                            <video
+                              src={m.media_url}
+                              controls
+                              playsInline
+                              className="max-h-56 rounded-xl bg-black object-contain"
+                            />
+                          )}
+
+                          {m.media_url && m.media_type?.startsWith('audio/') && (
+                            <audio
+                              controls
+                              src={m.media_url}
+                              className="h-9 w-52 max-w-full"
+                            />
+                          )}
+
+                          {m.media_url &&
+                            !m.media_type?.startsWith('image/') &&
+                            !m.media_type?.startsWith('video/') &&
+                            !m.media_type?.startsWith('audio/') && (
+                              <a
+                                href={m.media_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-black/20 px-2.5 py-1 text-xs font-bold underline"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Open file</span>
+                              </a>
+                            )}
+                        </div>
+
+                        <div className="mt-1 flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                          <span>{formatRelativeTime(m.created_at, nowMs)}</span>
+                          {mine &&
+                            (m.read_at ? (
+                              <span className="inline-flex items-center gap-0.5 text-[var(--accent-text)]">
+                                <CheckCheck className="h-3 w-3" />
+                                <span>Seen</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5">
+                                <Check className="h-3 w-3" />
+                                <span>Sent</span>
+                              </span>
+                            ))}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
+                <div ref={chatEndRef} />
               </div>
 
-              {/* Upload Status / Error Feedback */}
-              {uploading && (
-                <div className="px-4 py-2 border-t border-[var(--hc-border)] bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] text-xs font-medium">
-                  Uploading attachment...
-                </div>
-              )}
-              {uploadError && (
-                <div className="px-4 py-2 border-t border-rose-500/30 bg-rose-500/12 text-rose-500 flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate">{uploadError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setUploadError(null)}
-                    className="p-0.5 shrink-0 cursor-pointer"
-                    aria-label="Dismiss upload error"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {/* Pending Attachment Preview */}
-              {pendingAttachment && (
-                <div className="px-4 py-2 border-t border-[var(--hc-border)] bg-[var(--hc-surface-2)] flex items-center justify-between text-xs">
-                  <span className="truncate">
-                    📎 Ready to send: <strong>{pendingAttachment.name}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPendingAttachment(null)}
-                    className="p-1 text-rose-500 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {/* Message Composer */}
+              {/* Chat Composer */}
               <form
-                onSubmit={handleSend}
-                className="p-3 border-t border-[var(--hc-border)] flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendDirectMessage({ text: draft });
+                }}
+                className="border-t border-[var(--border)] bg-[var(--surface)] p-3 flex items-center gap-2"
               >
-                {isActivePeerFriend ? (
+                {isFriendThread && (
                   <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      onChange={(e) => void handleAttachmentUpload(e)}
+                      className="hidden"
+                    />
                     <button
                       type="button"
-                      onClick={() => imgRef.current?.click()}
-                      title="Send image"
-                      className="p-2 rounded-xl bg-[var(--hc-surface-2)] text-[var(--hc-muted)] hover:text-[var(--hc-text)] cursor-pointer"
+                      aria-label="Attach photo, video, or file"
+                      disabled={uploadingMedia || recordingAudio}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
                     >
-                      <ImageIcon className="w-4 h-4" />
+                      <Paperclip className="h-4 w-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => fileRef.current?.click()}
-                      title="Send file or video"
-                      className="p-2 rounded-xl bg-[var(--hc-surface-2)] text-[var(--hc-muted)] hover:text-[var(--hc-text)] cursor-pointer"
-                    >
-                      <Paperclip className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleVoice}
-                      title={recording ? `Stop (${recordSecs}s)` : 'Voice note'}
-                      className={`p-2 rounded-xl cursor-pointer ${
-                        recording
-                          ? 'bg-rose-500/15 text-rose-500'
-                          : 'bg-[var(--hc-surface-2)] text-[var(--hc-muted)] hover:text-[var(--hc-text)]'
-                      }`}
-                    >
-                      {recording ? (
-                        <Square className="w-4 h-4 fill-current" />
-                      ) : (
-                        <Mic className="w-4 h-4" />
-                      )}
-                    </button>
+
+                    {recordingAudio ? (
+                      <button
+                        type="button"
+                        onClick={stopAudioNote}
+                        className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        <span>{audioSeconds}s</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label="Record voice message"
+                        disabled={uploadingMedia}
+                        onClick={() => void startAudioNote()}
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
+                      >
+                        <Mic className="h-4 w-4" />
+                      </button>
+                    )}
                   </>
-                ) : (
-                  <span
-                    title="Media & voice messages unlock once you are Friends"
-                    className="p-2 rounded-xl bg-[var(--hc-surface-2)] text-[var(--hc-muted)]"
-                  >
-                    <Lock className="w-4 h-4" />
-                  </span>
                 )}
 
                 <input
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  placeholder={
-                    recording
-                      ? `Recording voice message (${recordSecs}s)...`
-                      : `Message @${activePeer.username}...`
-                  }
-                  className="flex-1 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={`Message @${activePartner?.username || 'member'}…`}
+                  className="min-h-[42px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
                 />
+
                 <button
                   type="submit"
-                  disabled={!text.trim() && !pendingAttachment}
-                  className="p-2.5 rounded-xl bg-[var(--hc-accent)] text-white disabled:opacity-45 cursor-pointer"
+                  disabled={sending || uploadingMedia || !draft.trim()}
+                  aria-label="Send message"
+                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                 >
-                  <Send className="w-4 h-4" />
+                  <Send className="h-4 w-4" />
                 </button>
-
-                <input ref={imgRef} type="file" accept="image/*" onChange={handleImagePick} className="hidden" />
-                <input ref={fileRef} type="file" onChange={handleFilePick} className="hidden" />
               </form>
             </>
           )}
         </div>
       </div>
 
-      {/* Live Voice / Video Call Modal for Friends */}
-      {activeCall && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl bg-[#111522] text-white border border-white/15 p-6 text-center space-y-5 shadow-2xl">
-            <span className="inline-block text-[11px] font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400">
-              {activeCall.kind === 'video' ? 'Video Call' : 'Voice Call'} • Connected
-            </span>
-
-            <div className="flex flex-col items-center gap-3 py-4">
-              <Avatar profile={activeCall.peer} size="xl" />
-              <div>
-                <h3 className="text-lg font-bold">@{activeCall.peer.username}</h3>
-                <p className="text-xs text-white/65">
-                  {activeCall.kind === 'video' && !activeCall.camOff
-                    ? 'Camera active • HydCircle Friends Call'
-                    : 'Encrypted audio channel'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center gap-4">
+      {/* In-Page Block Confirmation Modal */}
+      {confirmBlockPartner && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Block @${confirmBlockPartner.username}`}
+          onClick={() => setConfirmBlockPartner(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl space-y-4"
+          >
+            <h3 className="text-base font-extrabold text-[var(--text)]">
+              Block @{confirmBlockPartner.username}?
+            </h3>
+            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+              @{confirmBlockPartner.username} will no longer be able to message
+              you or view your activity.
+            </p>
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  setActiveCall((c) => (c ? { ...c, muted: !c.muted } : null))
-                }
-                className={`p-3.5 rounded-full cursor-pointer ${
-                  activeCall.muted ? 'bg-amber-500 text-black' : 'bg-white/15'
+                onClick={() => setConfirmBlockPartner(null)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleBlockFromDm()}
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white cursor-pointer"
+              >
+                Block @{confirmBlockPartner.username}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-Page Friend Voice / Video Call Modal */}
+      {activeCall && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${activeCall.mode} call with @${activeCall.partner.username}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+        >
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/15 bg-neutral-950 p-6 text-center text-white shadow-2xl space-y-5">
+            <div className="flex items-center justify-between">
+              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-emerald-300">
+                {activeCall.mode === 'video' ? 'Video Call' : 'Voice Call'} ·{' '}
+                {formatDuration(callSeconds)}
+              </span>
+              <button
+                type="button"
+                aria-label="Close call window"
+                onClick={endActiveCall}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {activeCall.mode === 'video' && !cameraMuted ? (
+              <div className="relative mx-auto aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-neutral-900">
+                <video
+                  ref={callVideoRef}
+                  muted
+                  playsInline
+                  autoPlay
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute bottom-2 left-2 rounded-lg bg-black/65 px-2 py-0.5 text-[11px] font-semibold">
+                  You (@{currentUsername})
+                </span>
+              </div>
+            ) : (
+              <div className="mx-auto flex justify-center">
+                <UserAvatar
+                  avatarUrl={activeCall.partner.avatar_url}
+                  avatarIcon={activeCall.partner.avatar_icon}
+                  username={activeCall.partner.username}
+                  size="2xl"
+                />
+              </div>
+            )}
+
+            <div>
+              <h2 className="text-lg font-extrabold">
+                @{activeCall.partner.username}
+              </h2>
+              <p className="mt-1 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
+                Ringing @{activeCall.partner.username} — peer-to-peer WebRTC
+                signaling relay can be connected next for live remote audio &amp;
+                video streams.
+              </p>
+              {callMediaNotice && (
+                <p className="mt-1.5 text-[11px] text-white/65">
+                  {callMediaNotice}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={toggleCallMic}
+                aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+                className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl transition cursor-pointer ${
+                  micMuted ? 'bg-amber-500 text-black' : 'bg-white/15 text-white'
                 }`}
               >
-                {activeCall.muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                {micMuted ? (
+                  <MicOff className="h-5 w-5" />
+                ) : (
+                  <Mic className="h-5 w-5" />
+                )}
               </button>
 
-              {activeCall.kind === 'video' && (
+              {activeCall.mode === 'video' && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setActiveCall((c) => (c ? { ...c, camOff: !c.camOff } : null))
+                  onClick={toggleCallCamera}
+                  aria-label={
+                    cameraMuted ? 'Turn camera on' : 'Turn camera off'
                   }
-                  className={`p-3.5 rounded-full cursor-pointer ${
-                    activeCall.camOff ? 'bg-amber-500 text-black' : 'bg-white/15'
+                  className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl transition cursor-pointer ${
+                    cameraMuted
+                      ? 'bg-amber-500 text-black'
+                      : 'bg-white/15 text-white'
                   }`}
                 >
-                  {activeCall.camOff ? (
-                    <VideoOff className="w-5 h-5" />
+                  {cameraMuted ? (
+                    <VideoOff className="h-5 w-5" />
                   ) : (
-                    <Video className="w-5 h-5" />
+                    <Video className="h-5 w-5" />
                   )}
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() => setActiveCall(null)}
-                className="p-3.5 rounded-full bg-rose-600 hover:bg-rose-700 cursor-pointer"
+                onClick={endActiveCall}
+                aria-label="End call"
+                className="inline-flex h-12 items-center gap-2 rounded-2xl bg-rose-600 px-5 text-xs font-extrabold text-white hover:bg-rose-500 cursor-pointer"
               >
-                <PhoneOff className="w-5 h-5" />
+                <PhoneOff className="h-4 w-4" />
+                <span>End Call</span>
               </button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

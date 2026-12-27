@@ -1,239 +1,283 @@
--- ============================================================
--- HydCircle — Production Supabase Schema, Storage & Hardened RLS
--- Run this in your Supabase Dashboard -> SQL Editor -> New Query
--- Safe to re-run (idempotent)
--- ============================================================
+-- ============================================================================
+-- HydCircle v2 — Production Supabase Schema, Privacy View, RBAC & Hardened RLS
+-- Safe to re-run (100% idempotent — never drops existing v2 data).
+-- Zero map-pin or area/location columns.
+-- ============================================================================
 
--- 1. PROFILES (public @username, private real name & DOB, privacy & DM settings)
-create table if not exists profiles (
+create extension if not exists pgcrypto;
+
+-- Automatic `updated_at` trigger helper
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+-- ============================================================================
+-- 1. TABLES
+-- ============================================================================
+
+-- PROFILES (Private PII stays in `profiles`; public fields exposed via `public_profiles`)
+create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
-  full_name text not null,
-  username text unique not null,
+  username text unique not null check (username ~ '^[a-z0-9_]{3,24}$'),
+  full_name text not null default '',
+  email text,
   dob date,
-  gender text default 'Prefer not to say',
-  avatar_emoji text default '🦊',
+  gender text not null default 'Prefer not to say',
+  phone text,
+  instagram_id text,
+  auth_provider text not null default 'email'
+    check (auth_provider in ('email', 'phone', 'google', 'facebook', 'instagram')),
   avatar_url text,
-  bio text default '',
-  status_today text default '',
-  presence text default 'online',          -- 'online', 'away', 'offline'
-  account_privacy text default 'public',   -- 'public' or 'private'
-  dm_policy text default 'requests',       -- 'requests' or 'everyone'
-  interests text[] default '{}',
-  socials jsonb default '{}'::jsonb,
-  role text not null default 'member' check (role in ('founder', 'co_founder', 'admin', 'member')),
+  avatar_icon text not null default '🦊',
+  bio text not null default '',
+  interests text[] not null default '{}',
+  socials jsonb not null default '{}'::jsonb,
+  is_private boolean not null default false,
+  dm_policy text not null default 'request'
+    check (dm_policy in ('request', 'everyone')),
+  presence text not null default 'online'
+    check (presence in ('online', 'away', 'offline')),
+  status_text text not null default '',
+  role text not null default 'member'
+    check (role in ('founder', 'co_founder', 'admin', 'member')),
   is_suspended boolean not null default false,
-  suspended_reason text default '',
+  suspended_reason text not null default '',
   suspended_at timestamptz,
-  phone text,                              -- private (excluded from public_profiles)
-  auth_provider text not null default 'email' check (auth_provider in ('email', 'phone', 'google', 'facebook', 'instagram')),
-  instagram_id text unique,
   profile_completed boolean not null default false,
-  created_at timestamptz default now()
+  last_seen_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
-alter table profiles add column if not exists role text not null default 'member';
-alter table profiles add column if not exists is_suspended boolean not null default false;
-alter table profiles add column if not exists suspended_reason text default '';
-alter table profiles add column if not exists suspended_at timestamptz;
-alter table profiles add column if not exists phone text;
-alter table profiles add column if not exists auth_provider text not null default 'email';
-alter table profiles add column if not exists instagram_id text;
-alter table profiles add column if not exists profile_completed boolean not null default false;
 create unique index if not exists profiles_instagram_id_unique_idx
-  on profiles (instagram_id)
+  on public.profiles (instagram_id)
   where instagram_id is not null;
-do $$
-begin
-  alter table profiles
-    add constraint profiles_role_check
-    check (role in ('founder', 'co_founder', 'admin', 'member'));
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter table profiles
-    add constraint profiles_auth_provider_check
-    check (auth_provider in ('email', 'phone', 'google', 'facebook', 'instagram'));
-exception when duplicate_object then null;
-end $$;
-update profiles
-set profile_completed = true
-where profile_completed = false
-  and length(trim(coalesce(username, ''))) >= 3
-  and length(trim(coalesce(full_name, ''))) > 0;
 
--- 2. CHANNELS
-create table if not exists channels (
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+-- CHANNELS
+create table if not exists public.channels (
   id uuid primary key default gen_random_uuid(),
-  slug text unique not null,
-  interest text not null,
-  description text default '',
-  created_by uuid references profiles(id) on delete set null,
-  created_at timestamptz default now()
+  slug text unique not null check (slug ~ '^[a-z0-9-]{2,36}$'),
+  name text not null,
+  description text not null default '',
+  topic text not null default 'food',
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
 );
 
--- 3. FRIENDSHIPS (Friends & Friend Requests)
-create table if not exists friendships (
+-- POSTS
+create table if not exists public.posts (
   id uuid primary key default gen_random_uuid(),
-  requester_id uuid references profiles(id) on delete cascade not null,
-  addressee_id uuid references profiles(id) on delete cascade not null,
-  status text default 'pending',           -- 'pending' or 'accepted'
-  created_at timestamptz default now(),
-  unique (requester_id, addressee_id)
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  visibility text not null default 'public'
+    check (visibility in ('public', 'private')),
+  post_type text not null default 'text'
+    check (post_type in (
+      'text', 'image', 'video', 'voice', 'gif',
+      'poll', 'meetup', 'referral', 'lfg', 'food', 'file'
+    )),
+  content text not null default '',
+  media_url text,
+  media_type text,
+  payload jsonb not null default '{}'::jsonb,
+  hashtags text[] not null default '{}',
+  mentions text[] not null default '{}',
+  is_pinned boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
--- 4. POSTS (Public & Private Feeds, Pinned, Rich Attachments & Structured Cards)
-create table if not exists posts (
-  id uuid primary key default gen_random_uuid(),
-  author_id uuid references profiles(id) on delete cascade not null,
-  content text default '',
-  interest text default 'food',
-  visibility text default 'public',        -- 'public' or 'private'
-  channel_id uuid references channels(id) on delete set null,
-  pinned boolean default false,
-  edited boolean default false,
-  attachments jsonb default '[]'::jsonb,
-  created_at timestamptz default now()
+create index if not exists posts_created_at_idx on public.posts (created_at desc);
+create index if not exists posts_author_id_idx on public.posts (author_id);
+create index if not exists posts_hashtags_gin_idx on public.posts using gin (hashtags);
+
+drop trigger if exists trg_posts_updated_at on public.posts;
+create trigger trg_posts_updated_at
+  before update on public.posts
+  for each row execute function public.set_updated_at();
+
+-- POST LIKES
+create table if not exists public.post_likes (
+  post_id uuid not null references public.posts(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id)
 );
 
--- 5. COMMENTS (Text + GIF replies, editable & deletable)
-create table if not exists comments (
-  id uuid primary key default gen_random_uuid(),
-  post_id uuid references posts(id) on delete cascade not null,
-  author_id uuid references profiles(id) on delete cascade not null,
-  content text default '',
-  gif jsonb,
-  edited boolean default false,
-  created_at timestamptz default now()
+-- POLL VOTES
+create table if not exists public.poll_votes (
+  post_id uuid not null references public.posts(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  option_index integer not null check (option_index >= 0 and option_index <= 10),
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id)
 );
 
--- 6. DIRECT MESSAGES & DM REQUESTS
-create table if not exists messages (
-  id uuid primary key default gen_random_uuid(),
-  sender_id uuid references profiles(id) on delete cascade not null,
-  receiver_id uuid references profiles(id) on delete cascade not null,
-  content text default '',
-  attachment jsonb,
-  is_request boolean default false,
-  status text default 'accepted',          -- 'accepted', 'pending', 'declined'
-  created_at timestamptz default now()
+-- MEETUP RSVPS
+create table if not exists public.meetup_rsvps (
+  post_id uuid not null references public.posts(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'going'
+    check (status in ('going', 'interested')),
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id)
 );
 
--- 7. SAFETY: BLOCKS & REPORTS
-create table if not exists blocks (
-  blocker_id uuid references profiles(id) on delete cascade not null,
-  blocked_id uuid references profiles(id) on delete cascade not null,
-  created_at timestamptz default now(),
-  primary key (blocker_id, blocked_id)
+-- COMMENTS
+create table if not exists public.comments (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts(id) on delete cascade,
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  content text not null default '',
+  gif_url text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
-create table if not exists reports (
+create index if not exists comments_post_id_idx on public.comments (post_id, created_at asc);
+
+drop trigger if exists trg_comments_updated_at on public.comments;
+create trigger trg_comments_updated_at
+  before update on public.comments
+  for each row execute function public.set_updated_at();
+
+-- PUBLIC STORIES (24h Photo & 30s Video Stories)
+create table if not exists public.stories (
   id uuid primary key default gen_random_uuid(),
-  reporter_id uuid references profiles(id) on delete cascade not null,
-  post_id uuid references posts(id) on delete cascade not null,
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  caption text not null default '',
+  media_url text not null,
+  media_type text not null check (media_type in ('image', 'video')),
+  duration_sec integer not null default 15 check (duration_sec > 0 and duration_sec <= 30),
+  expires_at timestamptz not null default (now() + interval '24 hours'),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists stories_expires_at_idx on public.stories (expires_at desc);
+
+-- FRIENDSHIPS
+create table if not exists public.friendships (
+  id uuid primary key default gen_random_uuid(),
+  requester_id uuid not null references public.profiles(id) on delete cascade,
+  addressee_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'pending'
+    check (status in ('pending', 'accepted', 'declined')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (requester_id <> addressee_id)
+);
+
+create unique index if not exists friendships_unique_pair_idx
+  on public.friendships (
+    least(requester_id, addressee_id),
+    greatest(requester_id, addressee_id)
+  );
+
+drop trigger if exists trg_friendships_updated_at on public.friendships;
+create trigger trg_friendships_updated_at
+  before update on public.friendships
+  for each row execute function public.set_updated_at();
+
+-- BLOCKS
+create table if not exists public.blocks (
+  blocker_id uuid not null references public.profiles(id) on delete cascade,
+  blocked_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker_id, blocked_id),
+  check (blocker_id <> blocked_id)
+);
+
+-- DIRECT MESSAGES & DM REQUESTS
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_id uuid not null references public.profiles(id) on delete cascade,
+  recipient_id uuid not null references public.profiles(id) on delete cascade,
+  content text not null default '',
+  media_url text,
+  media_type text,
+  is_request boolean not null default false,
+  read_at timestamptz,
+  created_at timestamptz not null default now(),
+  check (sender_id <> recipient_id)
+);
+
+create index if not exists messages_participants_idx
+  on public.messages (sender_id, recipient_id, created_at asc);
+
+-- REPORTS
+create table if not exists public.reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null references public.profiles(id) on delete cascade,
+  target_type text not null check (target_type in ('post', 'comment', 'story', 'user')),
+  target_id text not null,
   reason text not null,
-  status text not null default 'open' check (status in ('open', 'resolved', 'dismissed')),
-  reviewed_by uuid references profiles(id) on delete set null,
+  status text not null default 'open'
+    check (status in ('open', 'resolved', 'dismissed')),
+  reviewed_by uuid references public.profiles(id) on delete set null,
   reviewed_at timestamptz,
-  resolution_note text default '',
-  created_at timestamptz default now()
+  resolution_note text not null default '',
+  created_at timestamptz not null default now()
 );
 
-alter table reports add column if not exists status text not null default 'open';
-alter table reports add column if not exists reviewed_by uuid references profiles(id) on delete set null;
-alter table reports add column if not exists reviewed_at timestamptz;
-alter table reports add column if not exists resolution_note text default '';
-do $$
-begin
-  alter table reports
-    add constraint reports_status_check
-    check (status in ('open', 'resolved', 'dismissed'));
-exception when duplicate_object then null;
-end $$;
-
--- 7B. ADMIN AUDIT LOGS (Immutable trail of moderation & role management actions)
-create table if not exists admin_audit_logs (
+-- ADMIN AUDIT LOGS
+create table if not exists public.admin_audit_logs (
   id uuid primary key default gen_random_uuid(),
-  actor_id uuid references profiles(id) on delete set null not null,
-  actor_role text not null,
+  actor_id uuid not null references public.profiles(id) on delete cascade,
   action text not null,
   target_type text not null,
   target_id text not null,
-  details jsonb default '{}'::jsonb,
-  created_at timestamptz default now()
+  details jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
 );
 
--- 8. MOMENTS / PUBLIC STORIES (24h Photo & 30s Video Stories) & SAVED POSTS
-create table if not exists moments (
-  id uuid primary key default gen_random_uuid(),
-  author_id uuid references profiles(id) on delete cascade not null,
-  caption text default '',
-  emoji text default '✨',
-  bg_gradient text default 'from-violet-600 to-fuchsia-600',
-  image_url text,
-  media_url text,
-  media_type text default '',              -- 'image', 'video', or ''
-  created_at timestamptz default now()
-);
+create index if not exists admin_audit_logs_created_at_idx
+  on public.admin_audit_logs (created_at desc);
 
-alter table moments add column if not exists media_url text;
-alter table moments add column if not exists media_type text default '';
+-- ============================================================================
+-- 2. STRICT PRIVACY VIEW (`public_profiles`)
+-- Strictly excludes: full_name, email, dob, phone, instagram_id, suspended_reason
+-- ============================================================================
+create or replace view public.public_profiles as
+select
+  id,
+  username,
+  avatar_url,
+  avatar_icon,
+  bio,
+  interests,
+  socials,
+  is_private,
+  dm_policy,
+  presence,
+  status_text,
+  role,
+  is_suspended,
+  profile_completed,
+  last_seen_at,
+  created_at
+from public.profiles;
 
-create table if not exists saved_posts (
-  user_id uuid references profiles(id) on delete cascade not null,
-  post_id uuid references posts(id) on delete cascade not null,
-  created_at timestamptz default now(),
-  primary key (user_id, post_id)
-);
+grant select on public.public_profiles to anon, authenticated;
 
--- ============================================================
--- HELPER FUNCTIONS (SECURITY DEFINER for clean, fast RLS)
--- ============================================================
-create or replace function is_friend(uid_a uuid, uid_b uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from friendships f
-    where f.status = 'accepted'
-      and ((f.requester_id = uid_a and f.addressee_id = uid_b)
-        or (f.addressee_id = uid_a and f.requester_id = uid_b))
-  );
-$$;
-
-create or replace function is_blocked_between(uid_a uuid, uid_b uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from blocks b
-    where (b.blocker_id = uid_a and b.blocked_id = uid_b)
-       or (b.blocker_id = uid_b and b.blocked_id = uid_a)
-  );
-$$;
-
-create or replace function get_user_role(uid uuid)
-returns text
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select coalesce((select p.role from profiles p where p.id = uid), 'member');
-$$;
-
-create or replace function role_rank(role_name text)
+-- ============================================================================
+-- 3. SECURITY-DEFINER RBAC & RELATIONSHIP HELPERS
+-- ============================================================================
+create or replace function public.role_rank(r text)
 returns integer
 language sql
 immutable
 as $$
-  select case role_name
+  select case r
     when 'founder' then 4
     when 'co_founder' then 3
     when 'admin' then 2
@@ -241,7 +285,17 @@ as $$
   end;
 $$;
 
-create or replace function is_staff(uid uuid)
+create or replace function public.get_user_role(uid uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce((select p.role from public.profiles p where p.id = uid), 'member');
+$$;
+
+create or replace function public.is_staff(uid uuid)
 returns boolean
 language sql
 stable
@@ -249,14 +303,53 @@ security definer
 set search_path = public
 as $$
   select exists (
-    select 1 from profiles p
+    select 1 from public.profiles p
     where p.id = uid
       and p.role in ('founder', 'co_founder', 'admin')
       and not coalesce(p.is_suspended, false)
   );
 $$;
 
-create or replace function is_profile_moderation_unchanged(
+create or replace function public.are_friends(a uuid, b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.friendships f
+    where f.status = 'accepted'
+      and ((f.requester_id = a and f.addressee_id = b)
+        or (f.requester_id = b and f.addressee_id = a))
+  );
+$$;
+
+create or replace function public.is_blocked(a uuid, b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.blocks bl
+    where (bl.blocker_id = a and bl.blocked_id = b)
+       or (bl.blocker_id = b and bl.blocked_id = a)
+  );
+$$;
+
+create or replace function public.is_not_suspended(uid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce((select not p.is_suspended from public.profiles p where p.id = uid), true);
+$$;
+
+create or replace function public.is_profile_moderation_unchanged(
   uid uuid,
   next_role text,
   next_suspended boolean,
@@ -270,7 +363,7 @@ security definer
 set search_path = public
 as $$
   select exists (
-    select 1 from profiles p
+    select 1 from public.profiles p
     where p.id = uid
       and p.role = next_role
       and p.is_suspended = next_suspended
@@ -279,18 +372,22 @@ as $$
   );
 $$;
 
--- Guarded Role Management RPC: Founder manages Co-Founder/Admin/Member; Co-Founder manages Admin/Member
-create or replace function admin_set_user_role(target_user_id uuid, new_role text)
-returns profiles
+-- Guarded Role Management RPC
+create or replace function public.admin_set_user_role(
+  target_user_id uuid,
+  new_role text,
+  note text default ''
+)
+returns public.profiles
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
   actor_uid uuid := auth.uid();
-  actor_rec profiles%rowtype;
-  target_rec profiles%rowtype;
-  updated_rec profiles%rowtype;
+  actor_rec public.profiles%rowtype;
+  target_rec public.profiles%rowtype;
+  updated_rec public.profiles%rowtype;
   founder_total integer;
 begin
   if actor_uid is null then
@@ -301,30 +398,30 @@ begin
     raise exception 'Invalid role: %', new_role;
   end if;
 
-  select * into actor_rec from profiles where id = actor_uid;
-  if not found or coalesce(actor_rec.is_suspended, false) then
+  select * into actor_rec from public.profiles where id = actor_uid;
+  if not found or actor_rec.is_suspended then
     raise exception 'Active staff account required';
   end if;
 
-  select * into target_rec from profiles where id = target_user_id;
+  select * into target_rec from public.profiles where id = target_user_id;
   if not found then
     raise exception 'Target user profile not found';
   end if;
 
   if actor_rec.role = 'founder' then
     if new_role = 'founder' and target_rec.role <> 'founder' then
-      raise exception 'Founder role can only be assigned directly in Supabase SQL Editor';
+      raise exception 'Founder role can only be granted in Supabase SQL Editor';
     end if;
     if target_user_id = actor_uid and new_role <> 'founder' then
       select count(*) into founder_total
-      from profiles
-      where role = 'founder' and not coalesce(is_suspended, false);
+      from public.profiles
+      where role = 'founder' and not is_suspended;
       if founder_total <= 1 then
         raise exception 'Cannot demote the last remaining founder';
       end if;
     end if;
     if target_rec.role = 'founder' and target_user_id <> actor_uid then
-      raise exception 'Cannot modify another founder role from the portal';
+      raise exception 'Cannot modify another founder account from the portal';
     end if;
   elsif actor_rec.role = 'co_founder' then
     if target_user_id = actor_uid then
@@ -337,25 +434,26 @@ begin
       raise exception 'Co-founders can only assign admin or member roles';
     end if;
   else
-    raise exception 'Only founders and co-founders can manage admin roles';
+    raise exception 'Only founders and co-founders can manage staff roles';
   end if;
 
-  update profiles
+  update public.profiles
   set role = new_role
   where id = target_user_id
   returning * into updated_rec;
 
-  insert into admin_audit_logs (actor_id, actor_role, action, target_type, target_id, details)
+  insert into public.admin_audit_logs (actor_id, action, target_type, target_id, details)
   values (
     actor_uid,
-    actor_rec.role,
     'role_changed',
-    'profile',
+    'user',
     target_user_id::text,
     jsonb_build_object(
+      'actor_role', actor_rec.role,
       'target_username', target_rec.username,
       'previous_role', target_rec.role,
-      'new_role', new_role
+      'new_role', new_role,
+      'note', coalesce(trim(note), '')
     )
   );
 
@@ -363,24 +461,24 @@ begin
 end;
 $$;
 
-grant execute on function admin_set_user_role(uuid, text) to authenticated;
+grant execute on function public.admin_set_user_role(uuid, text, text) to authenticated;
 
--- Guarded User Suspension RPC: Strict rank hierarchy + automatic audit log entry
-create or replace function admin_set_suspension(
+-- Guarded Suspension Management RPC
+create or replace function public.admin_set_suspension(
   target_user_id uuid,
   suspend boolean,
   reason text default ''
 )
-returns profiles
+returns public.profiles
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
   actor_uid uuid := auth.uid();
-  actor_rec profiles%rowtype;
-  target_rec profiles%rowtype;
-  updated_rec profiles%rowtype;
+  actor_rec public.profiles%rowtype;
+  target_rec public.profiles%rowtype;
+  updated_rec public.profiles%rowtype;
   clean_reason text := coalesce(trim(reason), '');
 begin
   if actor_uid is null then
@@ -391,21 +489,21 @@ begin
     raise exception 'You cannot suspend your own account';
   end if;
 
-  select * into actor_rec from profiles where id = actor_uid;
-  if not found or coalesce(actor_rec.is_suspended, false) or actor_rec.role not in ('founder', 'co_founder', 'admin') then
+  select * into actor_rec from public.profiles where id = actor_uid;
+  if not found or actor_rec.is_suspended or actor_rec.role not in ('founder', 'co_founder', 'admin') then
     raise exception 'Active staff account required';
   end if;
 
-  select * into target_rec from profiles where id = target_user_id;
+  select * into target_rec from public.profiles where id = target_user_id;
   if not found then
     raise exception 'Target user profile not found';
   end if;
 
-  if role_rank(actor_rec.role) <= role_rank(target_rec.role) then
-    raise exception 'Insufficient role rank to moderate this user';
+  if public.role_rank(actor_rec.role) <= public.role_rank(target_rec.role) then
+    raise exception 'Insufficient role rank to moderate this account';
   end if;
 
-  update profiles
+  update public.profiles
   set
     is_suspended = suspend,
     suspended_reason = case when suspend then clean_reason else '' end,
@@ -413,14 +511,14 @@ begin
   where id = target_user_id
   returning * into updated_rec;
 
-  insert into admin_audit_logs (actor_id, actor_role, action, target_type, target_id, details)
+  insert into public.admin_audit_logs (actor_id, action, target_type, target_id, details)
   values (
     actor_uid,
-    actor_rec.role,
     case when suspend then 'user_suspended' else 'user_restored' end,
-    'profile',
+    'user',
     target_user_id::text,
     jsonb_build_object(
+      'actor_role', actor_rec.role,
       'target_username', target_rec.username,
       'target_role', target_rec.role,
       'reason', clean_reason
@@ -431,73 +529,47 @@ begin
 end;
 $$;
 
-grant execute on function admin_set_suspension(uuid, boolean, text) to authenticated;
+grant execute on function public.admin_set_suspension(uuid, boolean, text) to authenticated;
 
--- ============================================================
--- PRIVACY-MASKED PUBLIC PROFILES VIEW
--- Masks full_name and dob for every user except the profile owner;
--- keeps phone and instagram_id strictly excluded from public reads.
--- ============================================================
-create or replace view public_profiles as
-select
-  id,
-  case when id = auth.uid() then full_name else '' end as full_name,
-  username,
-  case when id = auth.uid() then dob else null end as dob,
-  gender,
-  avatar_emoji,
-  avatar_url,
-  bio,
-  status_today,
-  presence,
-  account_privacy,
-  dm_policy,
-  interests,
-  socials,
-  role,
-  is_suspended,
-  auth_provider,
-  profile_completed,
-  created_at
-from profiles;
+-- ============================================================================
+-- 4. ROW LEVEL SECURITY (RLS) ON EVERY TABLE
+-- ============================================================================
+alter table public.profiles enable row level security;
+alter table public.channels enable row level security;
+alter table public.posts enable row level security;
+alter table public.post_likes enable row level security;
+alter table public.poll_votes enable row level security;
+alter table public.meetup_rsvps enable row level security;
+alter table public.comments enable row level security;
+alter table public.stories enable row level security;
+alter table public.friendships enable row level security;
+alter table public.blocks enable row level security;
+alter table public.messages enable row level security;
+alter table public.reports enable row level security;
+alter table public.admin_audit_logs enable row level security;
 
-grant select on public_profiles to authenticated;
+-- PROFILES POLICIES (Owner reads/writes own; Staff reads all; Self-escalation blocked)
+drop policy if exists "profiles_select_owner_or_staff" on public.profiles;
+create policy "profiles_select_owner_or_staff"
+  on public.profiles for select
+  using (auth.uid() = id or public.is_staff(auth.uid()));
 
--- ============================================================
--- ENABLE ROW-LEVEL SECURITY
--- ============================================================
-alter table profiles enable row level security;
-alter table channels enable row level security;
-alter table friendships enable row level security;
-alter table posts enable row level security;
-alter table comments enable row level security;
-alter table messages enable row level security;
-alter table blocks enable row level security;
-alter table reports enable row level security;
-alter table admin_audit_logs enable row level security;
-alter table moments enable row level security;
-alter table saved_posts enable row level security;
-
--- PROFILES POLICIES (Prevents self-escalation of role & suspension columns)
-drop policy if exists "Profiles are viewable by signed-in users" on profiles;
-create policy "Profiles are viewable by signed-in users"
-  on profiles for select using (auth.role() = 'authenticated');
-
-drop policy if exists "Users insert own profile" on profiles;
-create policy "Users insert own profile"
-  on profiles for insert with check (
+drop policy if exists "profiles_insert_own" on public.profiles;
+create policy "profiles_insert_own"
+  on public.profiles for insert
+  with check (
     auth.uid() = id
     and role = 'member'
     and is_suspended = false
   );
 
-drop policy if exists "Users update own profile" on profiles;
-create policy "Users update own profile"
-  on profiles for update
+drop policy if exists "profiles_update_own_no_escalation" on public.profiles;
+create policy "profiles_update_own_no_escalation"
+  on public.profiles for update
   using (auth.uid() = id)
   with check (
     auth.uid() = id
-    and is_profile_moderation_unchanged(
+    and public.is_profile_moderation_unchanged(
       auth.uid(),
       role,
       is_suspended,
@@ -507,195 +579,322 @@ create policy "Users update own profile"
   );
 
 -- CHANNELS POLICIES
-drop policy if exists "Channels readable by all" on channels;
-create policy "Channels readable by all"
-  on channels for select using (true);
+drop policy if exists "channels_select_all" on public.channels;
+create policy "channels_select_all"
+  on public.channels for select using (true);
 
-drop policy if exists "Signed-in users create channels" on channels;
-create policy "Signed-in users create channels"
-  on channels for insert with check (auth.uid() = created_by);
-
-drop policy if exists "Staff update channels" on channels;
-create policy "Staff update channels"
-  on channels for update using (is_staff(auth.uid()));
-
-drop policy if exists "Staff delete channels" on channels;
-create policy "Staff delete channels"
-  on channels for delete using (is_staff(auth.uid()));
-
--- FRIENDSHIPS POLICIES
-drop policy if exists "View own friendships" on friendships;
-create policy "View own friendships"
-  on friendships for select using (auth.uid() = requester_id or auth.uid() = addressee_id);
-
-drop policy if exists "Send friend requests" on friendships;
-create policy "Send friend requests"
-  on friendships for insert with check (
-    auth.uid() = requester_id
-    and requester_id <> addressee_id
-    and not is_blocked_between(requester_id, addressee_id)
+drop policy if exists "channels_insert_authenticated" on public.channels;
+create policy "channels_insert_authenticated"
+  on public.channels for insert
+  with check (
+    (auth.uid() = created_by or public.is_staff(auth.uid()))
+    and public.is_not_suspended(auth.uid())
   );
 
-drop policy if exists "Accept or update friend requests" on friendships;
-create policy "Accept or update friend requests"
-  on friendships for update using (auth.uid() = addressee_id or auth.uid() = requester_id);
+drop policy if exists "channels_update_staff" on public.channels;
+create policy "channels_update_staff"
+  on public.channels for update
+  using (public.is_staff(auth.uid()) and public.is_not_suspended(auth.uid()))
+  with check (public.is_staff(auth.uid()) and public.is_not_suspended(auth.uid()));
 
-drop policy if exists "Delete own friendships" on friendships;
-create policy "Delete own friendships"
-  on friendships for delete using (auth.uid() = addressee_id or auth.uid() = requester_id);
+drop policy if exists "channels_delete_staff" on public.channels;
+create policy "channels_delete_staff"
+  on public.channels for delete using (public.is_staff(auth.uid()));
 
--- POSTS POLICIES (Respects visibility, Friends, Blocks, and Staff Moderation)
-drop policy if exists "View public posts or friends private posts" on posts;
-create policy "View public posts or friends private posts"
-  on posts for select using (
-    is_staff(auth.uid())
+-- POSTS POLICIES
+drop policy if exists "posts_select_visible" on public.posts;
+create policy "posts_select_visible"
+  on public.posts for select
+  using (
+    public.is_staff(auth.uid())
     or (
-      not is_blocked_between(auth.uid(), author_id)
+      (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
       and (
         visibility = 'public'
         or author_id = auth.uid()
-        or is_friend(auth.uid(), author_id)
+        or (auth.uid() is not null and public.are_friends(auth.uid(), author_id))
       )
     )
   );
 
-drop policy if exists "Users create own posts" on posts;
-create policy "Users create own posts"
-  on posts for insert with check (auth.uid() = author_id);
+drop policy if exists "posts_insert_own" on public.posts;
+create policy "posts_insert_own"
+  on public.posts for insert
+  with check (
+    auth.uid() = author_id
+    and public.is_not_suspended(auth.uid())
+  );
 
-drop policy if exists "Users edit own posts" on posts;
-create policy "Users edit own posts"
-  on posts for update using (auth.uid() = author_id);
+drop policy if exists "posts_update_own" on public.posts;
+create policy "posts_update_own"
+  on public.posts for update
+  using (
+    (auth.uid() = author_id and public.is_not_suspended(auth.uid()))
+    or public.is_staff(auth.uid())
+  )
+  with check (
+    (auth.uid() = author_id and public.is_not_suspended(auth.uid()))
+    or public.is_staff(auth.uid())
+  );
 
-drop policy if exists "Users delete own posts" on posts;
-create policy "Users delete own posts"
-  on posts for delete using (auth.uid() = author_id or is_staff(auth.uid()));
+drop policy if exists "posts_delete_own_or_staff" on public.posts;
+create policy "posts_delete_own_or_staff"
+  on public.posts for delete
+  using (auth.uid() = author_id or public.is_staff(auth.uid()));
 
--- COMMENTS POLICIES (Private-post comments stay Friends-only + respects Blocks & Staff Moderation)
-drop policy if exists "View comments on visible posts" on comments;
-create policy "View comments on visible posts"
-  on comments for select using (
-    is_staff(auth.uid())
+-- POST LIKES, POLL VOTES & MEETUP RSVPS POLICIES
+drop policy if exists "post_likes_select" on public.post_likes;
+create policy "post_likes_select"
+  on public.post_likes for select using (true);
+
+drop policy if exists "post_likes_manage_own" on public.post_likes;
+drop policy if exists "post_likes_insert_own" on public.post_likes;
+create policy "post_likes_insert_own"
+  on public.post_likes for insert
+  with check (auth.uid() = user_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "post_likes_update_own" on public.post_likes;
+create policy "post_likes_update_own"
+  on public.post_likes for update
+  using (auth.uid() = user_id and public.is_not_suspended(auth.uid()))
+  with check (auth.uid() = user_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "post_likes_delete_own" on public.post_likes;
+create policy "post_likes_delete_own"
+  on public.post_likes for delete
+  using (auth.uid() = user_id);
+
+drop policy if exists "poll_votes_select" on public.poll_votes;
+create policy "poll_votes_select"
+  on public.poll_votes for select using (true);
+
+drop policy if exists "poll_votes_manage_own" on public.poll_votes;
+drop policy if exists "poll_votes_insert_own" on public.poll_votes;
+create policy "poll_votes_insert_own"
+  on public.poll_votes for insert
+  with check (auth.uid() = user_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "poll_votes_update_own" on public.poll_votes;
+create policy "poll_votes_update_own"
+  on public.poll_votes for update
+  using (auth.uid() = user_id and public.is_not_suspended(auth.uid()))
+  with check (auth.uid() = user_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "poll_votes_delete_own" on public.poll_votes;
+create policy "poll_votes_delete_own"
+  on public.poll_votes for delete
+  using (auth.uid() = user_id);
+
+drop policy if exists "meetup_rsvps_select" on public.meetup_rsvps;
+create policy "meetup_rsvps_select"
+  on public.meetup_rsvps for select using (true);
+
+drop policy if exists "meetup_rsvps_manage_own" on public.meetup_rsvps;
+drop policy if exists "meetup_rsvps_insert_own" on public.meetup_rsvps;
+create policy "meetup_rsvps_insert_own"
+  on public.meetup_rsvps for insert
+  with check (auth.uid() = user_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "meetup_rsvps_update_own" on public.meetup_rsvps;
+create policy "meetup_rsvps_update_own"
+  on public.meetup_rsvps for update
+  using (auth.uid() = user_id and public.is_not_suspended(auth.uid()))
+  with check (auth.uid() = user_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "meetup_rsvps_delete_own" on public.meetup_rsvps;
+create policy "meetup_rsvps_delete_own"
+  on public.meetup_rsvps for delete
+  using (auth.uid() = user_id);
+
+-- COMMENTS POLICIES
+drop policy if exists "comments_select_visible" on public.comments;
+create policy "comments_select_visible"
+  on public.comments for select
+  using (
+    public.is_staff(auth.uid())
     or (
-      not is_blocked_between(auth.uid(), author_id)
+      (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
       and exists (
-        select 1 from posts p
+        select 1 from public.posts p
         where p.id = comments.post_id
-          and not is_blocked_between(auth.uid(), p.author_id)
+          and (auth.uid() is null or not public.is_blocked(auth.uid(), p.author_id))
           and (
             p.visibility = 'public'
             or p.author_id = auth.uid()
-            or is_friend(auth.uid(), p.author_id)
+            or (auth.uid() is not null and public.are_friends(auth.uid(), p.author_id))
           )
       )
     )
   );
 
-drop policy if exists "Users create own comments" on comments;
-create policy "Users create own comments"
-  on comments for insert with check (
+drop policy if exists "comments_insert_own" on public.comments;
+create policy "comments_insert_own"
+  on public.comments for insert
+  with check (
     auth.uid() = author_id
+    and public.is_not_suspended(auth.uid())
     and exists (
-      select 1 from posts p
+      select 1 from public.posts p
       where p.id = comments.post_id
-        and not is_blocked_between(auth.uid(), p.author_id)
+        and not public.is_blocked(auth.uid(), p.author_id)
         and (
           p.visibility = 'public'
           or p.author_id = auth.uid()
-          or is_friend(auth.uid(), p.author_id)
+          or public.are_friends(auth.uid(), p.author_id)
         )
     )
   );
 
-drop policy if exists "Users edit own comments" on comments;
-create policy "Users edit own comments"
-  on comments for update using (auth.uid() = author_id);
+drop policy if exists "comments_update_own" on public.comments;
+create policy "comments_update_own"
+  on public.comments for update
+  using (auth.uid() = author_id and public.is_not_suspended(auth.uid()))
+  with check (auth.uid() = author_id and public.is_not_suspended(auth.uid()));
 
-drop policy if exists "Users delete own comments" on comments;
-create policy "Users delete own comments"
-  on comments for delete using (auth.uid() = author_id or is_staff(auth.uid()));
+drop policy if exists "comments_delete_own_or_staff" on public.comments;
+create policy "comments_delete_own_or_staff"
+  on public.comments for delete
+  using (auth.uid() = author_id or public.is_staff(auth.uid()));
 
--- MESSAGES POLICIES (Enforces Blocks at DB level)
-drop policy if exists "View own DMs" on messages;
-create policy "View own DMs"
-  on messages for select using (
-    (auth.uid() = sender_id or auth.uid() = receiver_id)
-    and not is_blocked_between(sender_id, receiver_id)
-  );
-
-drop policy if exists "Send DMs" on messages;
-create policy "Send DMs"
-  on messages for insert with check (
-    auth.uid() = sender_id
-    and sender_id <> receiver_id
-    and not is_blocked_between(sender_id, receiver_id)
-  );
-
-drop policy if exists "Update own received DM requests" on messages;
-create policy "Update own received DM requests"
-  on messages for update using (auth.uid() = receiver_id);
-
--- BLOCKS, REPORTS, MOMENTS, SAVED POSTS
-drop policy if exists "Manage own blocks" on blocks;
-create policy "Manage own blocks"
-  on blocks for all using (auth.uid() = blocker_id);
-
-drop policy if exists "Create reports" on reports;
-create policy "Create reports"
-  on reports for insert with check (auth.uid() = reporter_id);
-
-drop policy if exists "View own reports" on reports;
-create policy "View own reports"
-  on reports for select using (auth.uid() = reporter_id or is_staff(auth.uid()));
-
-drop policy if exists "Staff update reports" on reports;
-create policy "Staff update reports"
-  on reports for update using (is_staff(auth.uid()));
-
--- ADMIN AUDIT LOGS POLICIES (Staff read & append-only logging)
-drop policy if exists "Staff view audit logs" on admin_audit_logs;
-create policy "Staff view audit logs"
-  on admin_audit_logs for select using (is_staff(auth.uid()));
-
-drop policy if exists "Staff create audit logs" on admin_audit_logs;
-create policy "Staff create audit logs"
-  on admin_audit_logs for insert with check (
-    is_staff(auth.uid())
-    and actor_id = auth.uid()
-    and actor_role = get_user_role(auth.uid())
-  );
-
-drop policy if exists "View moments" on moments;
-create policy "View moments"
-  on moments for select using (
-    is_staff(auth.uid())
+-- STORIES POLICIES
+drop policy if exists "stories_select_public" on public.stories;
+create policy "stories_select_public"
+  on public.stories for select
+  using (
+    public.is_staff(auth.uid())
     or (
-      auth.role() = 'authenticated'
-      and not is_blocked_between(auth.uid(), author_id)
+      expires_at > now()
+      and (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
     )
   );
 
-drop policy if exists "Create own moments" on moments;
-create policy "Create own moments"
-  on moments for insert with check (auth.uid() = author_id);
+drop policy if exists "stories_insert_own" on public.stories;
+create policy "stories_insert_own"
+  on public.stories for insert
+  with check (
+    auth.uid() = author_id
+    and public.is_not_suspended(auth.uid())
+  );
 
-drop policy if exists "Delete own moments" on moments;
-create policy "Delete own moments"
-  on moments for delete using (auth.uid() = author_id or is_staff(auth.uid()));
+drop policy if exists "stories_update_own" on public.stories;
+create policy "stories_update_own"
+  on public.stories for update
+  using (auth.uid() = author_id and public.is_not_suspended(auth.uid()))
+  with check (auth.uid() = author_id and public.is_not_suspended(auth.uid()));
 
-drop policy if exists "Manage own saved posts" on saved_posts;
-create policy "Manage own saved posts"
-  on saved_posts for all using (auth.uid() = user_id);
+drop policy if exists "stories_delete_own_or_staff" on public.stories;
+create policy "stories_delete_own_or_staff"
+  on public.stories for delete
+  using (auth.uid() = author_id or public.is_staff(auth.uid()));
 
--- ============================================================
--- SUPABASE STORAGE BUCKET FOR MEDIA (Images, Videos, Audio, Files)
--- ============================================================
+-- FRIENDSHIPS POLICIES
+drop policy if exists "friendships_select_own" on public.friendships;
+create policy "friendships_select_own"
+  on public.friendships for select
+  using (auth.uid() = requester_id or auth.uid() = addressee_id);
+
+drop policy if exists "friendships_insert_own" on public.friendships;
+create policy "friendships_insert_own"
+  on public.friendships for insert
+  with check (
+    auth.uid() = requester_id
+    and requester_id <> addressee_id
+    and public.is_not_suspended(auth.uid())
+    and not public.is_blocked(auth.uid(), addressee_id)
+  );
+
+drop policy if exists "friendships_update_participants" on public.friendships;
+create policy "friendships_update_participants"
+  on public.friendships for update
+  using (
+    (auth.uid() = requester_id or auth.uid() = addressee_id)
+    and public.is_not_suspended(auth.uid())
+  )
+  with check (
+    (auth.uid() = requester_id or auth.uid() = addressee_id)
+    and public.is_not_suspended(auth.uid())
+    and not public.is_blocked(requester_id, addressee_id)
+  );
+
+drop policy if exists "friendships_delete_participants" on public.friendships;
+create policy "friendships_delete_participants"
+  on public.friendships for delete
+  using (auth.uid() = requester_id or auth.uid() = addressee_id);
+
+-- BLOCKS POLICIES
+drop policy if exists "blocks_manage_own" on public.blocks;
+create policy "blocks_manage_own"
+  on public.blocks for all
+  using (auth.uid() = blocker_id)
+  with check (auth.uid() = blocker_id and blocker_id <> blocked_id);
+
+-- MESSAGES POLICIES (Strictly between sender & recipient, respecting blocks)
+drop policy if exists "messages_select_participants" on public.messages;
+create policy "messages_select_participants"
+  on public.messages for select
+  using (
+    (auth.uid() = sender_id or auth.uid() = recipient_id)
+    and not public.is_blocked(sender_id, recipient_id)
+  );
+
+drop policy if exists "messages_insert_sender" on public.messages;
+create policy "messages_insert_sender"
+  on public.messages for insert
+  with check (
+    auth.uid() = sender_id
+    and sender_id <> recipient_id
+    and public.is_not_suspended(auth.uid())
+    and not public.is_blocked(auth.uid(), recipient_id)
+  );
+
+drop policy if exists "messages_update_recipient" on public.messages;
+create policy "messages_update_recipient"
+  on public.messages for update
+  using (auth.uid() = recipient_id and public.is_not_suspended(auth.uid()))
+  with check (auth.uid() = recipient_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "messages_delete_participants" on public.messages;
+create policy "messages_delete_participants"
+  on public.messages for delete
+  using (auth.uid() = sender_id or auth.uid() = recipient_id);
+
+-- REPORTS POLICIES
+drop policy if exists "reports_insert_authenticated" on public.reports;
+create policy "reports_insert_authenticated"
+  on public.reports for insert
+  with check (auth.uid() = reporter_id and public.is_not_suspended(auth.uid()));
+
+drop policy if exists "reports_select_own_or_staff" on public.reports;
+create policy "reports_select_own_or_staff"
+  on public.reports for select
+  using (auth.uid() = reporter_id or public.is_staff(auth.uid()));
+
+drop policy if exists "reports_update_staff" on public.reports;
+create policy "reports_update_staff"
+  on public.reports for update
+  using (public.is_staff(auth.uid()) and public.is_not_suspended(auth.uid()))
+  with check (public.is_staff(auth.uid()) and public.is_not_suspended(auth.uid()));
+
+-- ADMIN AUDIT LOGS POLICIES (Staff only)
+drop policy if exists "audit_logs_select_staff" on public.admin_audit_logs;
+create policy "audit_logs_select_staff"
+  on public.admin_audit_logs for select
+  using (public.is_staff(auth.uid()));
+
+drop policy if exists "audit_logs_insert_staff" on public.admin_audit_logs;
+create policy "audit_logs_insert_staff"
+  on public.admin_audit_logs for insert
+  with check (public.is_staff(auth.uid()) and actor_id = auth.uid());
+
+-- ============================================================================
+-- 5. SUPABASE STORAGE BUCKET (`hydcircle-media`)
+-- ============================================================================
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'hydcircle-media',
   'hydcircle-media',
   true,
-  26214400, -- 25 MB per file (supports 30s HD stories & video posts)
+  26214400, -- 25 MB limit
   array[
     'image/jpeg',
     'image/png',
@@ -738,6 +937,7 @@ create policy "Authenticated users upload own hydcircle media"
   with check (
     bucket_id = 'hydcircle-media'
     and auth.role() = 'authenticated'
+    and public.is_not_suspended(auth.uid())
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
@@ -746,10 +946,12 @@ create policy "Users update own hydcircle media"
   on storage.objects for update
   using (
     bucket_id = 'hydcircle-media'
+    and public.is_not_suspended(auth.uid())
     and (storage.foldername(name))[1] = auth.uid()::text
   )
   with check (
     bucket_id = 'hydcircle-media'
+    and public.is_not_suspended(auth.uid())
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
@@ -761,59 +963,45 @@ create policy "Users delete own hydcircle media"
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
--- ============================================================
--- ENABLE SUPABASE REALTIME FOR LIVE FEEDS & DMS
--- ============================================================
+-- ============================================================================
+-- 6. SUPABASE REALTIME PUBLICATION
+-- ============================================================================
 do $$
+declare
+  tbl text;
 begin
-  alter publication supabase_realtime add table posts;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter publication supabase_realtime add table comments;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter publication supabase_realtime add table messages;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter publication supabase_realtime add table friendships;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter publication supabase_realtime add table moments;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter publication supabase_realtime add table reports;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter publication supabase_realtime add table admin_audit_logs;
-exception when duplicate_object then null;
+  foreach tbl in array array[
+    'posts',
+    'comments',
+    'stories',
+    'messages',
+    'friendships',
+    'profiles',
+    'reports',
+    'admin_audit_logs'
+  ]
+  loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', tbl);
+    exception when duplicate_object then
+      null;
+    end;
+  end loop;
 end $$;
 
--- ============================================================
--- SEED DEFAULT HYDERABAD CHANNELS
--- ============================================================
-insert into channels (slug, interest, description) values
-  ('biryani-hunt', 'food', 'Best dum biryani, haleem, mandi & late-night food trails across Hyderabad'),
-  ('hitech-jobs', 'tech', 'Referrals, open roles, interview prep & tech talk in Hyderabad'),
-  ('hyd-builders', 'ai', 'AI engineers, indie hackers, weekend shippers & demo nights'),
-  ('kbr-sunday-runs', 'meetups', 'Morning runs, cycling clubs & casual weekend meetups'),
-  ('chai-and-cafes', 'cafes', 'Irani chai stops, specialty coffee & work-friendly cafes'),
-  ('hyd-gamers', 'gaming', 'Valorant, BGMI, FIFA, CS2 squads & LAN nights')
+-- ============================================================================
+-- 7. SEED DEFAULT HYDERABAD CHANNELS
+-- ============================================================================
+insert into public.channels (slug, name, topic, description) values
+  ('biryani-hunt', 'Biryani Hunt', 'food', 'Best dum biryani, haleem, mandi & late-night food trails across Hyderabad'),
+  ('hitech-jobs', 'HITEC Jobs & Referrals', 'tech', 'Referrals, open tech roles, interview prep & career talk in Hyderabad'),
+  ('hyd-builders', 'Hyderabad Builders', 'ai', 'AI engineers, indie hackers, weekend shippers & demo nights'),
+  ('kbr-sunday-runs', 'Weekend Runs & Meetups', 'meetups', 'Morning runs, cycling clubs & casual community meetups'),
+  ('chai-and-cafes', 'Chai & Work Cafes', 'cafes', 'Irani chai stops, specialty roasters & work-friendly cafes'),
+  ('hyd-gamers', 'Hyderabad Gamers', 'gaming', 'Valorant, BGMI, EA FC, CS2 squads & weekend LAN nights')
 on conflict (slug) do nothing;
 
--- ============================================================
--- BOOTSTRAP FOUNDER ACCOUNT (Run once in Supabase SQL Editor)
--- Replace 'your_username' with your HydCircle @username to unlock /admin:
--- ============================================================
--- update profiles set role = 'founder' where username = 'your_username';
+-- ============================================================================
+-- 8. FOUNDER BOOTSTRAP (Run after @luffyxroy signs up / completes onboarding)
+-- ============================================================================
+-- update public.profiles set role = 'founder' where username = 'luffyxroy';

@@ -1,0 +1,191 @@
+import type { User } from '@supabase/supabase-js';
+import {
+  DEFAULT_MALE_AVATAR_CONFIG,
+  getAvatarStudioUrl,
+} from './avatar-studio';
+import { STARTER_GIFS } from './feed-utils';
+import type {
+  Friendship,
+  Message,
+  Post,
+  Profile,
+  PublicProfile,
+  Story,
+} from './types';
+
+export function isPreviewShellAllowed(
+  hostname: string,
+  search: string,
+  options?: {
+    nodeEnv?: string;
+    allowPreviewFlag?: string;
+  }
+): boolean {
+  const nodeEnv = options?.nodeEnv ?? process.env.NODE_ENV;
+  const allowFlag =
+    options?.allowPreviewFlag ?? process.env.NEXT_PUBLIC_ALLOW_PREVIEW_SHELL;
+
+  const allowedInEnv = nodeEnv !== 'production' || allowFlag === 'true';
+  if (!allowedInEnv) return false;
+
+  const isLocalHost = hostname === '127.0.0.1' || hostname === 'localhost';
+  if (!isLocalHost) return false;
+
+  return new URLSearchParams(search).get('preview_shell') === '1';
+}
+
+export const LOCAL_PREVIEW_USER = {
+  id: '00000000-0000-0000-0000-000000000001',
+  email: 'preview@hydcircle.local',
+} as User;
+
+export const LOCAL_PREVIEW_PROFILE: Profile = {
+  id: '00000000-0000-0000-0000-000000000001',
+  username: 'luffyxroy',
+  full_name: 'Roy',
+  email: 'preview@hydcircle.local',
+  dob: '2000-01-01',
+  gender: 'Prefer not to say',
+  phone: null,
+  instagram_id: null,
+  auth_provider: 'email',
+  avatar_url: getAvatarStudioUrl(DEFAULT_MALE_AVATAR_CONFIG),
+  avatar_icon: '💻',
+  bio: 'Building HydCircle for Hyderabad builders, foodies & gamers',
+  interests: ['ai', 'tech', 'food', 'gaming'],
+  socials: {},
+  is_private: false,
+  dm_policy: 'request',
+  presence: 'online',
+  status_text: 'Shipping HydCircle v2 🚀',
+  role: 'founder',
+  is_suspended: false,
+  suspended_reason: '',
+  suspended_at: null,
+  profile_completed: true,
+  last_seen_at: '2026-12-26T12:00:00.000Z',
+  created_at: '2026-12-26T12:00:00.000Z',
+  updated_at: '2026-12-26T12:00:00.000Z',
+};
+
+export const LOCAL_PREVIEW_PEERS: PublicProfile[] = [
+  {
+    id: '00000000-0000-0000-0000-000000000002',
+    username: 'ananya_ai',
+    avatar_url: '/avatars/anime/female-techie.jpg',
+    avatar_icon: '🤖',
+    bio: 'LLM engineer & specialty coffee explorer in Hyderabad',
+    interests: ['ai', 'tech', 'cafes'],
+    socials: { instagram: 'ananya_builds' },
+    is_private: false,
+    dm_policy: 'request',
+    presence: 'online',
+    status_text: 'Irani chai & demo jam @ 6 PM ☕',
+    role: 'admin',
+    is_suspended: false,
+    profile_completed: true,
+    last_seen_at: '2026-12-26T12:00:00.000Z',
+    created_at: '2026-12-26T10:00:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000003',
+    username: 'karthik_dev',
+    avatar_url: '/avatars/anime/male-gamer.jpg',
+    avatar_icon: '🎮',
+    bio: 'Backend systems, late-night dum biryani & Valorant',
+    interests: ['food', 'gaming', 'tech'],
+    socials: { reddit: 'karthik_hyd' },
+    is_private: false,
+    dm_policy: 'everyone',
+    presence: 'away',
+    status_text: 'Valorant 5-stack tonight 🎮',
+    role: 'member',
+    is_suspended: false,
+    profile_completed: true,
+    last_seen_at: '2026-12-26T11:30:00.000Z',
+    created_at: '2026-12-26T09:30:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_POSTS: Post[] = [
+  {
+    id: 'local-seed-post-own',
+    author_id: '00000000-0000-0000-0000-000000000001',
+    visibility: 'public',
+    post_type: 'text',
+    content: 'Welcome to HydCircle v2! Tag #biryani-hunt or #hyd-builders inline 🚀',
+    media_url: null,
+    media_type: null,
+    payload: {},
+    hashtags: ['biryani-hunt', 'hyd-builders'],
+    mentions: [],
+    is_pinned: false,
+    created_at: '2026-12-26T11:55:00.000Z',
+    updated_at: '2026-12-26T11:55:00.000Z',
+  },
+  {
+    id: 'local-seed-post-1',
+    author_id: '00000000-0000-0000-0000-000000000002',
+    visibility: 'public',
+    post_type: 'text',
+    content:
+      'Hosting a weekend AI agents & coffee jam! Drop your side project in #hyd-builders or ping @luffyxroy 🚀',
+    media_url: null,
+    media_type: null,
+    payload: {},
+    hashtags: ['hyd-builders'],
+    mentions: ['luffyxroy'],
+    is_pinned: false,
+    created_at: '2026-12-26T11:45:00.000Z',
+    updated_at: '2026-12-26T11:45:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_STORIES: Story[] = [
+  {
+    id: 'local-seed-story-1',
+    author_id: '00000000-0000-0000-0000-000000000002',
+    caption: 'Fresh chai break before shipping v2 ☕',
+    media_url: STARTER_GIFS[2].url,
+    media_type: 'image',
+    duration_sec: 8,
+    expires_at: '2027-01-05T12:00:00.000Z',
+    created_at: '2026-12-26T11:50:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_FRIENDSHIPS: Friendship[] = [
+  {
+    id: 'local-seed-fr-1',
+    requester_id: '00000000-0000-0000-0000-000000000001',
+    addressee_id: '00000000-0000-0000-0000-000000000003',
+    status: 'accepted',
+    created_at: '2026-12-26T09:45:00.000Z',
+    updated_at: '2026-12-26T09:50:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_MESSAGES: Message[] = [
+  {
+    id: 'local-seed-msg-friend',
+    sender_id: '00000000-0000-0000-0000-000000000003',
+    recipient_id: '00000000-0000-0000-0000-000000000001',
+    content: 'Yo! Up for late-night biryani & Valorant ranked at 10 PM?',
+    media_url: null,
+    media_type: null,
+    is_request: false,
+    read_at: '2026-12-26T11:40:00.000Z',
+    created_at: '2026-12-26T11:35:00.000Z',
+  },
+  {
+    id: 'local-seed-msg-request',
+    sender_id: '00000000-0000-0000-0000-000000000002',
+    recipient_id: '00000000-0000-0000-0000-000000000001',
+    content: 'Hey @luffyxroy! Loved HydCircle — can I join the AI builders meetup?',
+    media_url: null,
+    media_type: null,
+    is_request: true,
+    read_at: null,
+    created_at: '2026-12-26T11:52:00.000Z',
+  },
+];

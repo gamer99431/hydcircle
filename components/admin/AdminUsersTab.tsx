@@ -2,312 +2,369 @@
 
 import { useMemo, useState } from 'react';
 import {
+  RotateCcw,
   Search,
-  UserX,
-  UserCheck,
-  Lock,
-  Globe,
+  ShieldAlert,
   X,
-  AlertTriangle,
 } from 'lucide-react';
-import type { Profile, UserRole } from '@/lib/types';
-import {
-  canSuspendUser,
-  getRoleMeta,
-  normalizeRole,
-  ROLE_RANK,
-} from '@/lib/rbac';
-import { Avatar } from '@/components/Avatar';
+import UserAvatar from '@/components/UserAvatar';
+import { PRESENCE_OPTIONS } from '@/lib/constants';
+import { canSuspendUser, getRoleMeta, ROLE_RANK } from '@/lib/rbac';
+import { supabase } from '@/lib/supabase';
+import type { AdminAuditLog, Profile, UserRole } from '@/lib/types';
 
 interface AdminUsersTabProps {
-  currentStaff: Profile;
-  profiles: Profile[];
-  busyId: string | null;
-  onSetSuspension: (
-    target: Profile,
-    suspend: boolean,
-    reason: string
-  ) => Promise<void>;
+  actorId: string;
+  actorRole: UserRole;
+  users: Profile[];
+  isLocalPreview?: boolean;
+  onUserUpdated: (updated: Profile) => void;
+  onAuditLogged: (entry: AdminAuditLog) => void;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-type StatusFilter = 'all' | 'active' | 'suspended' | 'online';
-
-export function AdminUsersTab({
-  currentStaff,
-  profiles,
-  busyId,
-  onSetSuspension,
+export default function AdminUsersTab({
+  actorId,
+  actorRole,
+  users,
+  isLocalPreview = false,
+  onUserUpdated,
+  onAuditLogged,
+  onNotify,
 }: AdminUsersTabProps) {
   const [query, setQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<UserRole | 'all'>('all');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'active' | 'suspended'
+  >('all');
 
-  // In-page Suspend Reason modal state (no browser prompt())
-  const [suspendingTarget, setSuspendingTarget] = useState<Profile | null>(null);
+  const [suspendTarget, setSuspendTarget] = useState<Profile | null>(null);
   const [suspendReason, setSuspendReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const filteredUsers = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return [...profiles]
-      .filter((p) => {
-        const role = normalizeRole(p.role);
-        if (roleFilter !== 'all' && role !== roleFilter) return false;
-        if (statusFilter === 'active' && p.is_suspended) return false;
-        if (statusFilter === 'suspended' && !p.is_suspended) return false;
-        if (
-          statusFilter === 'online' &&
-          (p.presence !== 'online' || p.is_suspended)
-        ) {
-          return false;
-        }
+    const q = query.trim().toLowerCase().replace(/^@/, '');
+    return users
+      .filter((u) => {
+        if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+        if (statusFilter === 'active' && u.is_suspended) return false;
+        if (statusFilter === 'suspended' && !u.is_suspended) return false;
         if (!q) return true;
         return (
-          p.username.toLowerCase().includes(q) ||
-          (p.bio ?? '').toLowerCase().includes(q) ||
-          (p.status_today ?? '').toLowerCase().includes(q)
+          u.username.toLowerCase().includes(q) ||
+          u.bio.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => {
-        const rankDiff =
-          ROLE_RANK[normalizeRole(b.role)] - ROLE_RANK[normalizeRole(a.role)];
-        if (rankDiff !== 0) return rankDiff;
-        return b.created_at.localeCompare(a.created_at);
-      });
-  }, [profiles, query, roleFilter, statusFilter]);
+      .sort((a, b) => ROLE_RANK[b.role] - ROLE_RANK[a.role]);
+  }, [query, roleFilter, statusFilter, users]);
 
-  async function handleConfirmSuspend(e: React.FormEvent) {
+  async function handleSuspendSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!suspendingTarget) return;
-    await onSetSuspension(suspendingTarget, true, suspendReason.trim());
-    setSuspendingTarget(null);
+    if (!suspendTarget) return;
+
+    const cleanReason =
+      suspendReason.trim() || 'Community guidelines violation';
+    setSubmitting(true);
+
+    if (isLocalPreview) {
+      const updated: Profile = {
+        ...suspendTarget,
+        is_suspended: true,
+        suspended_reason: cleanReason,
+        suspended_at: new Date().toISOString(),
+      };
+      onUserUpdated(updated);
+      onAuditLogged({
+        id: `local-audit-${crypto.randomUUID()}`,
+        actor_id: actorId,
+        action: 'user_suspended',
+        target_type: 'user',
+        target_id: suspendTarget.id,
+        details: {
+          actor_role: actorRole,
+          target_username: suspendTarget.username,
+          reason: cleanReason,
+        },
+        created_at: new Date().toISOString(),
+      });
+      setSubmitting(false);
+      setSuspendTarget(null);
+      setSuspendReason('');
+      onNotify(`Suspended @${suspendTarget.username}.`, 'info');
+      return;
+    }
+
+    const { data, error } = await supabase.rpc('admin_set_suspension', {
+      target_user_id: suspendTarget.id,
+      suspend: true,
+      reason: cleanReason,
+    });
+    setSubmitting(false);
+
+    if (error || !data) {
+      onNotify(error?.message || 'Could not suspend user.', 'error');
+      return;
+    }
+
+    onUserUpdated(data as Profile);
+    setSuspendTarget(null);
     setSuspendReason('');
+    onNotify(`Suspended @${suspendTarget.username}.`, 'info');
+  }
+
+  async function handleRestore(target: Profile) {
+    setSubmitting(true);
+    if (isLocalPreview) {
+      const updated: Profile = {
+        ...target,
+        is_suspended: false,
+        suspended_reason: '',
+        suspended_at: null,
+      };
+      onUserUpdated(updated);
+      onAuditLogged({
+        id: `local-audit-${crypto.randomUUID()}`,
+        actor_id: actorId,
+        action: 'user_restored',
+        target_type: 'user',
+        target_id: target.id,
+        details: {
+          actor_role: actorRole,
+          target_username: target.username,
+        },
+        created_at: new Date().toISOString(),
+      });
+      setSubmitting(false);
+      onNotify(`Restored @${target.username}.`, 'success');
+      return;
+    }
+
+    const { data, error } = await supabase.rpc('admin_set_suspension', {
+      target_user_id: target.id,
+      suspend: false,
+      reason: 'Restored by moderator',
+    });
+    setSubmitting(false);
+
+    if (error || !data) {
+      onNotify(error?.message || 'Could not restore account.', 'error');
+      return;
+    }
+
+    onUserUpdated(data as Profile);
+    onNotify(`Restored @${target.username}.`, 'success');
   }
 
   return (
-    <section className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-4 sm:p-5 space-y-4">
+    <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold">
-            User Directory ({filteredUsers.length} / {profiles.length})
+          <h2 className="text-base sm:text-lg font-extrabold">
+            Community Users ({users.length})
           </h2>
-          <p className="text-xs text-[var(--hc-muted)]">
-            Search members, inspect role &amp; privacy settings, and suspend or restore accounts.
+          <p className="text-xs text-[var(--text-muted)]">
+            Search members by @username or bio and manage account suspensions by
+            role rank.
           </p>
         </div>
+
+        <div className="flex flex-wrap gap-2">
+          <select
+            aria-label="Filter by role"
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
+            className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          >
+            <option value="all">All Roles</option>
+            <option value="founder">Founder</option>
+            <option value="co_founder">Co-Founder</option>
+            <option value="admin">Admin</option>
+            <option value="member">Member</option>
+          </select>
+
+          <select
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(
+                e.target.value as 'all' | 'active' | 'suspended'
+              )
+            }
+            className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="suspended">Suspended</option>
+          </select>
+        </div>
       </div>
 
-      {/* Search & Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-        <div className="sm:col-span-6 relative">
-          <Search className="w-4 h-4 text-[var(--hc-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by @username or bio..."
-            className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] pl-9 pr-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)]"
-          />
-        </div>
-
-        <select
-          aria-label="Filter users by role"
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value as UserRole | 'all')}
-          className="sm:col-span-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs font-semibold outline-none focus:border-[var(--hc-accent)]"
-        >
-          <option value="all">All Roles</option>
-          <option value="founder">Founder</option>
-          <option value="co_founder">Co-Founder</option>
-          <option value="admin">Admin</option>
-          <option value="member">Member</option>
-        </select>
-
-        <select
-          aria-label="Filter users by status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-          className="sm:col-span-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs font-semibold outline-none focus:border-[var(--hc-accent)]"
-        >
-          <option value="all">All Statuses</option>
-          <option value="active">Active</option>
-          <option value="online">Online Now</option>
-          <option value="suspended">Suspended</option>
-        </select>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]" />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search @username or bio…"
+          className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-10 pr-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+        />
       </div>
 
-      {/* User Rows */}
-      {filteredUsers.length === 0 ? (
-        <div className="p-8 text-center rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] text-xs text-[var(--hc-muted)]">
-          No users match your current search and filters.
-        </div>
-      ) : (
-        <div className="divide-y divide-[var(--hc-border)]">
-          {filteredUsers.map((user) => {
-            const roleMeta = getRoleMeta(user.role);
-            const isSelf = user.id === currentStaff.id;
-            const canModerate = canSuspendUser(
-              currentStaff.role,
-              user.role,
-              isSelf
-            );
-            const isBusy = busyId === user.id;
+      <div className="space-y-2.5">
+        {filteredUsers.map((u) => {
+          const meta = getRoleMeta(u.role);
+          const presenceOpt =
+            PRESENCE_OPTIONS.find((p) => p.id === u.presence) ??
+            PRESENCE_OPTIONS[2];
+          const allowedToModerate = canSuspendUser(
+            actorRole,
+            u.role,
+            u.id === actorId
+          );
 
-            return (
-              <div
-                key={user.id}
-                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <Avatar profile={user} size="sm" showPresence />
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-bold">@{user.username}</span>
-                      {isSelf && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--hc-accent-soft)] text-[var(--hc-accent)]">
-                          You
-                        </span>
-                      )}
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${roleMeta.badgeClass}`}
-                      >
-                        {roleMeta.emoji} {roleMeta.label}
-                      </span>
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--hc-surface-2)] border border-[var(--hc-border)] text-[var(--hc-muted)]">
-                        {user.account_privacy === 'private' ? (
-                          <>
-                            <Lock className="w-2.5 h-2.5" /> Private
-                          </>
-                        ) : (
-                          <>
-                            <Globe className="w-2.5 h-2.5" /> Public
-                          </>
-                        )}
-                      </span>
-                      <span className="text-[10px] capitalize text-[var(--hc-muted)]">
-                        · {user.presence || 'offline'}
-                      </span>
-                      {user.is_suspended && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/35">
-                          Suspended
-                        </span>
-                      )}
-                    </div>
+          return (
+            <div
+              key={u.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="relative shrink-0">
+                  <UserAvatar
+                    avatarUrl={u.avatar_url}
+                    avatarIcon={u.avatar_icon}
+                    username={u.username}
+                    size="md"
+                  />
+                  <span
+                    className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--surface)] ${presenceOpt.dotClass}`}
+                  />
+                </span>
 
-                    {user.bio && (
-                      <p className="text-xs text-[var(--hc-muted)] line-clamp-1">
-                        {user.bio}
-                      </p>
-                    )}
-
-                    {user.is_suspended && user.suspended_reason && (
-                      <p className="text-[11px] text-rose-500">
-                        Reason: {user.suspended_reason}
-                      </p>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-extrabold text-[var(--text)]">
+                      @{u.username}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
+                    >
+                      <span>{meta.emoji}</span>
+                      <span>{meta.label}</span>
+                    </span>
+                    <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                      {u.is_private ? 'Private' : 'Public'}
+                    </span>
+                    {u.is_suspended && (
+                      <span className="rounded-full border border-rose-500/35 bg-rose-500/14 px-2 py-0.5 text-[10px] font-bold text-[var(--danger)]">
+                        Suspended
+                      </span>
                     )}
                   </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 sm:self-center">
-                  {canModerate ? (
-                    user.is_suspended ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void onSetSuspension(user, false, '')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        Restore
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => {
-                          setSuspendingTarget(user);
-                          setSuspendReason('');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-500 text-xs font-semibold hover:bg-rose-500 hover:text-white transition disabled:opacity-50 cursor-pointer"
-                      >
-                        <UserX className="w-3.5 h-3.5" />
-                        Suspend
-                      </button>
-                    )
-                  ) : (
-                    <span className="text-[11px] text-[var(--hc-muted)]">
-                      {isSelf ? 'Current session' : 'Protected rank'}
-                    </span>
-                  )}
+                  <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                    {u.is_suspended && u.suspended_reason
+                      ? `Reason: ${u.suspended_reason}`
+                      : u.bio || 'HydCircle member'}
+                  </p>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
 
-      {/* In-Page Suspend Reason Modal */}
-      {suspendingTarget && (
+              <div>
+                {allowedToModerate ? (
+                  u.is_suspended ? (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleRestore(u)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/14 px-3 text-xs font-bold text-[var(--success)] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Restore</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSuspendTarget(u);
+                        setSuspendReason('');
+                      }}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-bold text-[var(--danger)] cursor-pointer"
+                    >
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      <span>Suspend</span>
+                    </button>
+                  )
+                ) : (
+                  <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    {u.id === actorId ? 'You' : 'Protected rank'}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+        {filteredUsers.length === 0 && (
+          <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+            No matching users found.
+          </p>
+        )}
+      </div>
+
+      {/* In-Page Suspend Modal */}
+      {suspendTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setSuspendingTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSuspendTarget(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
         >
           <form
-            onSubmit={handleConfirmSuspend}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-5 space-y-4 shadow-xl"
+            onSubmit={(e) => void handleSuspendSubmit(e)}
+            className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl space-y-4"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-rose-500" />
-                <h3 className="text-base font-bold">
-                  Suspend @{suspendingTarget.username}
-                </h3>
-              </div>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-[var(--text)]">
+                Suspend @{suspendTarget.username}?
+              </h3>
               <button
                 type="button"
-                onClick={() => setSuspendingTarget(null)}
-                className="p-1.5 rounded-lg hover:bg-[var(--hc-surface-2)] cursor-pointer"
                 aria-label="Close modal"
+                onClick={() => setSuspendTarget(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <p className="text-xs text-[var(--hc-muted)] leading-relaxed">
-              Suspending this account immediately blocks posting, Public Stories, commenting, and sending DMs, and records an entry in the Admin Audit Log.
-            </p>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="suspend-reason-input"
-                className="block text-xs font-semibold"
-              >
-                Suspension Reason
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Suspension Reason (shown to account owner &amp; audit log)
               </label>
               <textarea
-                id="suspend-reason-input"
                 rows={3}
+                required
                 value={suspendReason}
                 onChange={(e) => setSuspendReason(e.target.value)}
-                required
-                placeholder="e.g., Repeated spam links in #hitech-jobs"
-                className="w-full rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3 py-2 text-xs outline-none focus:border-[var(--hc-accent)] resize-none"
+                placeholder="Explain why this account is being suspended…"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setSuspendingTarget(null)}
-                className="px-3.5 py-2 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] text-xs font-semibold cursor-pointer"
+                onClick={() => setSuspendTarget(null)}
+                className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={busyId === suspendingTarget.id || !suspendReason.trim()}
-                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+                disabled={submitting}
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
               >
-                Confirm Suspension
+                {submitting ? 'Suspending…' : 'Confirm Suspend'}
               </button>
             </div>
           </form>

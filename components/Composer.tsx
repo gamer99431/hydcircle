@@ -1,502 +1,699 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Image as ImageIcon,
-  Video,
-  Mic,
-  Square,
-  Smile,
-  Paperclip,
-  FolderOpen,
+  AtSign,
+  BarChart3,
   Briefcase,
-  Gamepad2,
-  Utensils,
   Calendar,
-  BarChart2,
-  X,
+  FileUp,
+  Gamepad2,
+  Hash,
+  Image as ImageIcon,
+  Loader2,
+  Mic,
+  Plus,
   Send,
+  Smile,
   Sparkles,
-  Lock,
-  Globe,
+  Square,
+  Star,
+  Utensils,
+  X,
 } from 'lucide-react';
-import type { Channel, PostAttachment, PostVisibility, Profile } from '@/lib/types';
+import UserAvatar from '@/components/UserAvatar';
 import {
-  CURATED_GIFS,
-  QUICK_EMOJIS,
   extractHashtags,
-  inferInterestFromText,
-} from '@/lib/constants';
+  extractMentions,
+  QUICK_EMOJIS,
+  STARTER_GIFS,
+} from '@/lib/feed-utils';
 import {
-  uploadMediaFile,
   formatBytes,
   isSafePersistedMediaUrl,
+  normalizeContentType,
+  uploadHydCircleMedia,
 } from '@/lib/media';
-import { Avatar } from './Avatar';
+import { supabase } from '@/lib/supabase';
+import type {
+  Channel,
+  Post,
+  PostPayload,
+  PostType,
+  PostVisibility,
+} from '@/lib/types';
 
 interface ComposerProps {
-  currentUser: Profile;
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  avatarIcon: string;
   visibility: PostVisibility;
-  channels: Channel[];
-  activeChannel?: Channel | null;
-  placeholder?: string;
-  onPublish: (payload: {
-    content: string;
-    interest: string;
-    visibility: PostVisibility;
-    channel_id: string | null;
-    attachments: PostAttachment[];
-  }) => Promise<void>;
-  onNotify?: (message: string) => void;
+  channels: Pick<Channel, 'slug' | 'name'>[];
+  activeChannelFilter?: string | null;
+  externalPrefill?: { id: string; text: string } | null;
+  isLocalPreview?: boolean;
+  onPostCreated: (post: Post) => void;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-type CardPanel =
-  | null
+type ComposerMode =
+  | 'text'
+  | 'media'
+  | 'voice'
   | 'gif'
-  | 'emoji'
-  | 'job'
-  | 'gaming'
-  | 'food'
+  | 'poll'
   | 'meetup'
-  | 'poll';
+  | 'referral'
+  | 'lfg'
+  | 'food'
+  | 'file';
 
-export function Composer({
-  currentUser,
+export default function Composer({
+  userId,
+  username,
+  avatarUrl,
+  avatarIcon,
   visibility,
   channels,
-  activeChannel = null,
-  placeholder,
-  onPublish,
+  activeChannelFilter,
+  externalPrefill = null,
+  isLocalPreview = false,
+  onPostCreated,
   onNotify,
 }: ComposerProps) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastPrefillIdRef = useRef<string | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderStreamRef = useRef<MediaStream | null>(null);
+  const voicePreviewObjectUrlRef = useRef<string | null>(null);
+
   const [content, setContent] = useState('');
-  const [attachments, setAttachments] = useState<PostAttachment[]>([]);
-  const [activePanel, setActivePanel] = useState<CardPanel>(null);
-  const [posting, setPosting] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [mode, setMode] = useState<ComposerMode>('text');
+  const [showEmojis, setShowEmojis] = useState(false);
 
-  // Voice recording
-  const [recording, setRecording] = useState(false);
-  const [recordSecs, setRecordSecs] = useState(0);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // File inputs
-  const imgRef = useRef<HTMLInputElement>(null);
-  const vidRef = useRef<HTMLInputElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const folderRef = useRef<HTMLInputElement>(null);
-
-  // Structured card form states
-  const [jobRole, setJobRole] = useState('');
-  const [jobCompany, setJobCompany] = useState('');
-  const [jobMode, setJobMode] = useState('Hybrid • HITEC City');
-  const [jobExp, setJobExp] = useState('2-5 yrs');
-
-  const [lfgGame, setLfgGame] = useState('Valorant');
-  const [lfgRank, setLfgRank] = useState('Gold-Plat • Mumbai Server');
-  const [lfgSlots, setLfgSlots] = useState(5);
-
-  const [foodSpot, setFoodSpot] = useState('');
-  const [foodDish, setFoodDish] = useState('');
-  const [foodRating, setFoodRating] = useState(5);
-  const [foodPrice, setFoodPrice] = useState('₹₹');
-
-  const [meetupTitle, setMeetupTitle] = useState('');
-  const [meetupWhen, setMeetupWhen] = useState('This Saturday • 6:00 PM');
-  const [meetupVenue, setMeetupVenue] = useState('');
-
-  const [pollQuestion, setPollQuestion] = useState('');
-  const [pollOptions, setPollOptions] = useState(['', '', '']);
-
-  const detectedTags = extractHashtags(content);
-  const matchedChannel =
-    activeChannel ??
-    channels.find((c) => detectedTags.includes(c.slug.toLowerCase())) ??
-    null;
-
-  function reportUploadFailure(err: unknown) {
-    const message =
-      err instanceof Error ? err.message : 'Media upload failed. Please try again.';
-    setUploadError(message);
-    onNotify?.(message);
-  }
-
-  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploadError(null);
-    setUploading(true);
-    try {
-      const url = await uploadMediaFile({
-        file,
-        filename: file.name,
-        folder: 'posts',
-        userId: currentUser.id,
-        compressImageMaxDim: 1280,
-      });
-      if (!isSafePersistedMediaUrl(url)) {
-        throw new Error('Upload produced an invalid media URL.');
-      }
-      setAttachments((prev) => [...prev, { type: 'image', name: file.name, url }]);
-    } catch (err) {
-      reportUploadFailure(err);
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function handleVideoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploadError(null);
-    setUploading(true);
-    try {
-      const url = await uploadMediaFile({
-        file,
-        filename: file.name,
-        folder: 'posts',
-        userId: currentUser.id,
-      });
-      if (!isSafePersistedMediaUrl(url)) {
-        throw new Error('Upload produced an invalid video URL.');
-      }
-      setAttachments((prev) => [...prev, { type: 'video', name: file.name, url }]);
-    } catch (err) {
-      reportUploadFailure(err);
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploadError(null);
-    setUploading(true);
-    try {
-      const url = await uploadMediaFile({
-        file,
-        filename: file.name,
-        folder: 'posts',
-        userId: currentUser.id,
-      });
-      if (!isSafePersistedMediaUrl(url)) {
-        throw new Error('Upload produced an invalid file URL.');
-      }
-      setAttachments((prev) => [
-        ...prev,
-        { type: 'file', name: file.name, sizeLabel: formatBytes(file.size), url },
-      ]);
-    } catch (err) {
-      reportUploadFailure(err);
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  function handleFolderUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const fileList = Array.from(e.target.files ?? []);
-    if (!fileList.length) return;
-    const firstPath = (fileList[0] as File & { webkitRelativePath?: string }).webkitRelativePath;
-    const folderName = firstPath?.split('/')[0] || `Shared Folder (${fileList.length})`;
-    setAttachments((prev) => [
-      ...prev,
-      {
-        type: 'folder',
-        name: folderName,
-        files: fileList.slice(0, 12).map((f) => ({
-          name: f.name,
-          sizeLabel: formatBytes(f.size),
-        })),
-      },
-    ]);
-    e.target.value = '';
-  }
-
-  async function toggleVoiceNote() {
-    if (recording) {
-      mediaRecorderRef.current?.stop();
-      setRecording(false);
-      if (timerRef.current) clearInterval(timerRef.current);
+  useEffect(() => {
+    if (!externalPrefill || externalPrefill.id === lastPrefillIdRef.current) {
       return;
     }
-    setUploadError(null);
+    lastPrefillIdRef.current = externalPrefill.id;
+    const timer = window.setTimeout(() => {
+      setMode('text');
+      setContent(externalPrefill.text);
+      const el = textareaRef.current;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+        const len = externalPrefill.text.length;
+        el.setSelectionRange(len, len);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [externalPrefill]);
+
+  // Uploaded media / file / GIF state
+  const [uploading, setUploading] = useState(false);
+  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaType, setMediaType] = useState<string | null>(null);
+  const [gifLabel, setGifLabel] = useState('');
+  const [customGifUrl, setCustomGifUrl] = useState('');
+  const [fileMeta, setFileMeta] = useState<{
+    name: string;
+    sizeBytes: number;
+  } | null>(null);
+
+  // Voice note recording state
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
+
+  // Poll fields
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+
+  // Meetup fields
+  const [meetupTitle, setMeetupTitle] = useState('');
+  const [meetupWhen, setMeetupWhen] = useState('');
+  const [meetupVenue, setMeetupVenue] = useState('');
+
+  // Referral fields
+  const [roleTitle, setRoleTitle] = useState('');
+  const [company, setCompany] = useState('');
+  const [workMode, setWorkMode] = useState('Hybrid');
+  const [experience, setExperience] = useState('2+ yrs');
+
+  // Gaming LFG fields
+  const [game, setGame] = useState('');
+  const [rankMode, setRankMode] = useState('Competitive');
+  const [maxSlots, setMaxSlots] = useState(5);
+
+  // Food Spot fields
+  const [spotName, setSpotName] = useState('');
+  const [dishName, setDishName] = useState('');
+  const [foodRating, setFoodRating] = useState(5);
+  const [priceTier, setPriceTier] = useState('₹₹');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const hashtags = extractHashtags(content);
+  const mentions = extractMentions(content);
+
+  // Detect if user is currently typing `#partial` at end of content for inline tag chips
+  const trailingHashMatch = content.match(/(?:^|\s)#([a-zA-Z0-9_-]{0,24})$/);
+  const partialTag = trailingHashMatch
+    ? trailingHashMatch[1].toLowerCase()
+    : null;
+  const matchingChannels =
+    partialTag !== null
+      ? channels
+          .filter((ch) => ch.slug.toLowerCase().includes(partialTag))
+          .slice(0, 5)
+      : [];
+
+  useEffect(() => {
+    if (!recordingVoice) return;
+    const timer = window.setInterval(() => {
+      setVoiceSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [recordingVoice]);
+
+  useEffect(() => {
+    return () => {
+      if (
+        recorderRef.current &&
+        recorderRef.current.state !== 'inactive'
+      ) {
+        recorderRef.current.stop();
+      }
+      recorderStreamRef.current?.getTracks().forEach((t) => t.stop());
+      if (voicePreviewObjectUrlRef.current) {
+        URL.revokeObjectURL(voicePreviewObjectUrlRef.current);
+      }
+    };
+  }, []);
+
+  function resetAttachments() {
+    setMode('text');
+    setMediaUrl(null);
+    setMediaType(null);
+    setGifLabel('');
+    setCustomGifUrl('');
+    setFileMeta(null);
+    setVoiceSeconds(0);
+    if (voicePreviewObjectUrlRef.current) {
+      URL.revokeObjectURL(voicePreviewObjectUrlRef.current);
+      voicePreviewObjectUrlRef.current = null;
+    }
+    setVoicePreviewUrl(null);
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setMeetupTitle('');
+    setMeetupWhen('');
+    setMeetupVenue('');
+    setRoleTitle('');
+    setCompany('');
+    setGame('');
+    setSpotName('');
+    setDishName('');
+    setError('');
+  }
+
+  function insertInlineChannel(slug: string) {
+    if (trailingHashMatch) {
+      setContent((prev) =>
+        prev.replace(/#([a-zA-Z0-9_-]{0,24})$/, `#${slug} `)
+      );
+    } else {
+      const spacer = content && !content.endsWith(' ') ? ' ' : '';
+      setContent((prev) => `${prev}${spacer}#${slug} `);
+    }
+  }
+
+  async function handleMediaSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setError('');
+    setUploading(true);
+    try {
+      const isVid = file.type.startsWith('video/');
+      const uploaded = await uploadHydCircleMedia({
+        file,
+        filename: file.name,
+        folder: 'posts',
+        userId,
+        compressMaxDim: isVid ? undefined : 1400,
+      });
+      setMode('media');
+      setMediaUrl(uploaded.url);
+      setMediaType(uploaded.contentType);
+      onNotify(
+        `${isVid ? 'Video' : 'Photo'} uploaded and attached!`,
+        'success'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not upload media file.';
+      setError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setError('');
+    setUploading(true);
+    try {
+      const uploaded = await uploadHydCircleMedia({
+        file,
+        filename: file.name,
+        folder: 'posts',
+        userId,
+      });
+      setMode('file');
+      setMediaUrl(uploaded.url);
+      setMediaType(uploaded.contentType);
+      setFileMeta({ name: file.name, sizeBytes: file.size });
+      onNotify(`Attached ${file.name}`, 'success');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not upload document.';
+      setError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function startVoiceRecording() {
+    setError('');
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setError('Microphone recording is not supported in this browser.');
+      return;
+    }
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      chunksRef.current = [];
-      let elapsed = 0;
-      setRecordSecs(0);
+      recorderStreamRef.current = stream;
+      const mimeCandidate = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const recorder = mimeCandidate
+        ? new MediaRecorder(stream, { mimeType: mimeCandidate })
+        : new MediaRecorder(stream);
 
+      const chunks: BlobPart[] = [];
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+        if (ev.data.size > 0) chunks.push(ev.data);
       };
+
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const audioMime = (recorder.mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
-        const blob = new Blob(chunksRef.current, { type: audioMime });
+        recorderStreamRef.current = null;
+        setRecordingVoice(false);
+
+        const cleanMime = normalizeContentType(
+          recorder.mimeType || 'audio/webm',
+          'voice.webm'
+        );
+        const ext = cleanMime.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(chunks, { type: cleanMime });
+        if (blob.size <= 0) {
+          setError('Voice recording was empty. Please try again.');
+          return;
+        }
+
+        if (voicePreviewObjectUrlRef.current) {
+          URL.revokeObjectURL(voicePreviewObjectUrlRef.current);
+        }
+        const localUrl = URL.createObjectURL(blob);
+        voicePreviewObjectUrlRef.current = localUrl;
+        setVoicePreviewUrl(localUrl);
+
         setUploading(true);
         try {
-          const url = await uploadMediaFile({
+          const uploaded = await uploadHydCircleMedia({
             file: blob,
-            filename: `voice-${Date.now()}.webm`,
+            filename: `voice-note.${ext}`,
             folder: 'posts',
-            userId: currentUser.id,
-            contentType: audioMime,
+            userId,
+            contentType: cleanMime,
           });
-          if (!isSafePersistedMediaUrl(url)) {
-            throw new Error('Upload produced an invalid audio URL.');
-          }
-          setAttachments((prev) => [
-            ...prev,
-            {
-              type: 'audio',
-              name: `Voice note (${elapsed}s)`,
-              url,
-              durationSec: elapsed,
-            },
-          ]);
+          setMediaUrl(uploaded.url);
+          setMediaType(uploaded.contentType);
+          onNotify('Voice note ready to post!', 'success');
         } catch (err) {
-          reportUploadFailure(err);
+          const msg =
+            err instanceof Error ? err.message : 'Voice note upload failed.';
+          setError(msg);
+          onNotify(msg, 'error');
         } finally {
           setUploading(false);
         }
       };
 
-      mediaRecorderRef.current = recorder;
+      setMode('voice');
+      setVoiceSeconds(0);
+      setMediaUrl(null);
+      recorderRef.current = recorder;
       recorder.start();
-      setRecording(true);
-      timerRef.current = setInterval(() => {
-        elapsed += 1;
-        setRecordSecs(elapsed);
-      }, 1000);
+      setRecordingVoice(true);
     } catch {
-      reportUploadFailure(
-        new Error('Microphone permission is required to record voice notes.')
+      setError(
+        'Microphone permission denied. Allow microphone access to record a voice note.'
       );
     }
   }
 
-  function addStructuredCard(card: PostAttachment) {
-    setAttachments((prev) => [...prev, card]);
-    setActivePanel(null);
+  function stopVoiceRecording() {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handlePublish(e: React.FormEvent) {
     e.preventDefault();
-    if (uploading || (!content.trim() && attachments.length === 0)) return;
+    setError('');
 
-    const safeAttachments = attachments.filter((a) => {
-      if (a.type === 'image' || a.type === 'video' || a.type === 'audio') {
-        return isSafePersistedMediaUrl(a.url);
+    if (uploading || recordingVoice) {
+      setError('Please wait for your attachment to finish uploading.');
+      return;
+    }
+
+    let postType: PostType = 'text';
+    const payload: PostPayload = {};
+    let finalMediaUrl: string | null = mediaUrl;
+    let finalMediaType: string | null = mediaType;
+
+    if (mode === 'media') {
+      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl)) {
+        setError('Please select an image or video to upload.');
+        return;
       }
-      if (a.type === 'file' && a.url) {
-        return isSafePersistedMediaUrl(a.url);
+      postType = finalMediaType?.startsWith('video/') ? 'video' : 'image';
+    } else if (mode === 'voice') {
+      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl)) {
+        setError('Record and finish uploading your voice note before posting.');
+        return;
       }
-      return true;
-    });
+      postType = 'voice';
+      payload.duration_sec = Math.max(1, voiceSeconds);
+    } else if (mode === 'gif') {
+      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl)) {
+        setError('Pick a reaction GIF or paste a valid https:// GIF URL.');
+        return;
+      }
+      postType = 'gif';
+      payload.gif_label = gifLabel || 'GIF';
+    } else if (mode === 'file') {
+      if (
+        !finalMediaUrl ||
+        !isSafePersistedMediaUrl(finalMediaUrl) ||
+        !fileMeta
+      ) {
+        setError('Choose a file to attach first.');
+        return;
+      }
+      postType = 'file';
+      payload.file_name = fileMeta.name;
+      payload.file_size_bytes = fileMeta.sizeBytes;
+    } else if (mode === 'poll') {
+      const cleanOpts = pollOptions.map((o) => o.trim()).filter(Boolean);
+      if (!pollQuestion.trim() || cleanOpts.length < 2) {
+        setError('Enter a poll question and at least 2 options.');
+        return;
+      }
+      postType = 'poll';
+      payload.question = pollQuestion.trim();
+      payload.options = cleanOpts;
+      finalMediaUrl = null;
+      finalMediaType = null;
+    } else if (mode === 'meetup') {
+      if (!meetupTitle.trim() || !meetupWhen.trim() || !meetupVenue.trim()) {
+        setError('Fill in meetup title, date/time, and venue.');
+        return;
+      }
+      postType = 'meetup';
+      payload.title = meetupTitle.trim();
+      payload.when = meetupWhen.trim();
+      payload.venue = meetupVenue.trim();
+      finalMediaUrl = null;
+      finalMediaType = null;
+    } else if (mode === 'referral') {
+      if (!roleTitle.trim() || !company.trim()) {
+        setError('Enter both role title and company for the job referral.');
+        return;
+      }
+      postType = 'referral';
+      payload.role_title = roleTitle.trim();
+      payload.company = company.trim();
+      payload.work_mode = workMode;
+      payload.experience = experience.trim();
+      finalMediaUrl = null;
+      finalMediaType = null;
+    } else if (mode === 'lfg') {
+      if (!game.trim()) {
+        setError('Enter the game name for your squad post.');
+        return;
+      }
+      postType = 'lfg';
+      payload.game = game.trim();
+      payload.rank_mode = rankMode.trim() || 'Casual';
+      payload.max_slots = Math.min(10, Math.max(2, maxSlots));
+      payload.squad_user_ids = [userId];
+      finalMediaUrl = null;
+      finalMediaType = null;
+    } else if (mode === 'food') {
+      if (!spotName.trim() || !dishName.trim()) {
+        setError('Enter the food spot name and must-try dish.');
+        return;
+      }
+      postType = 'food';
+      payload.spot_name = spotName.trim();
+      payload.dish_name = dishName.trim();
+      payload.rating = foodRating;
+      payload.price_tier = priceTier;
+      finalMediaUrl = null;
+      finalMediaType = null;
+    } else {
+      finalMediaUrl = null;
+      finalMediaType = null;
+    }
 
-    setPosting(true);
-    let interest = matchedChannel?.interest || inferInterestFromText(content, currentUser.interests?.[0] || 'food');
-    if (safeAttachments.some((a) => a.type === 'job_referral')) interest = 'tech';
-    if (safeAttachments.some((a) => a.type === 'gaming_lfg')) interest = 'gaming';
-    if (safeAttachments.some((a) => a.type === 'food_rating')) interest = 'food';
-    if (safeAttachments.some((a) => a.type === 'meetup_rsvp')) interest = 'meetups';
+    if (postType === 'text' && !content.trim()) {
+      setError('Write something or attach rich media before posting.');
+      return;
+    }
 
-    await onPublish({
-      content: content.trim(),
-      interest,
-      visibility,
-      channel_id: matchedChannel?.id ?? null,
-      attachments: safeAttachments,
-    });
+    const nowIso = new Date().toISOString();
+
+    if (isLocalPreview) {
+      const localPost: Post = {
+        id: `local-${crypto.randomUUID()}`,
+        author_id: userId,
+        visibility,
+        post_type: postType,
+        content: content.trim(),
+        media_url: finalMediaUrl,
+        media_type: finalMediaType,
+        payload,
+        hashtags,
+        mentions,
+        is_pinned: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      setContent('');
+      resetAttachments();
+      onPostCreated(localPost);
+      onNotify(
+        visibility === 'private'
+          ? 'Posted to Friends!'
+          : 'Published to Public Feed!',
+        'success'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    const { data, error: insertErr } = await supabase
+      .from('posts')
+      .insert({
+        author_id: userId,
+        visibility,
+        post_type: postType,
+        content: content.trim(),
+        media_url: finalMediaUrl,
+        media_type: finalMediaType,
+        payload,
+        hashtags,
+        mentions,
+      })
+      .select('*')
+      .single();
+
+    setSubmitting(false);
+
+    if (insertErr || !data) {
+      const msg = insertErr?.message || 'Could not publish your post.';
+      setError(msg);
+      onNotify(msg, 'error');
+      return;
+    }
 
     setContent('');
-    setAttachments([]);
-    setUploadError(null);
-    setActivePanel(null);
-    setPosting(false);
+    resetAttachments();
+    onPostCreated(data as Post);
+    onNotify(
+      visibility === 'private'
+        ? 'Posted to Friends!'
+        : 'Published to Public Feed!',
+      'success'
+    );
   }
 
   return (
     <form
-      onSubmit={handleSubmit}
-      className="bg-[var(--hc-surface)] border border-[var(--hc-border)] rounded-2xl p-4 space-y-3 shadow-xs"
+      onSubmit={(e) => void handlePublish(e)}
+      className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-3.5"
     >
-      <div className="flex items-start gap-3">
-        <Avatar profile={currentUser} size="sm" showPresence />
-        <div className="flex-1 min-w-0 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[var(--hc-text)]">
-              @{currentUser.username}
-            </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--hc-accent-soft)] text-[var(--hc-accent)]">
-              {visibility === 'private' ? (
-                <>
-                  <Lock className="w-3 h-3" /> Friends Only
-                </>
-              ) : activeChannel ? (
-                <>#{activeChannel.slug}</>
-              ) : (
-                <>
-                  <Globe className="w-3 h-3" /> Public Feed
-                </>
-              )}
-            </span>
-          </div>
-
-          <textarea
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            rows={3}
-            placeholder={
-              placeholder ||
-              (visibility === 'private'
-                ? 'Share an update strictly with your Friends...'
-                : 'Share with Hyderabad... tag #biryani-hunt, #hitech-jobs, or #hyd-builders inline!')
-            }
-            className="w-full resize-none rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--hc-accent)] placeholder:text-[var(--hc-muted)]"
+      {/* Top Composer Identity + Feed Scope Badge (No dropdowns) */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <UserAvatar
+            avatarUrl={avatarUrl}
+            avatarIcon={avatarIcon}
+            username={username}
+            size="sm"
           />
-
-          {/* Upload status & error feedback */}
-          {uploading && (
-            <div className="text-xs px-3 py-2 rounded-xl bg-[var(--hc-accent-soft)] border border-[var(--hc-accent-border)] text-[var(--hc-accent)] font-medium">
-              Uploading media to HydCircle Storage...
-            </div>
-          )}
-          {uploadError && (
-            <div className="flex items-center justify-between gap-2 text-xs px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-500">
-              <span>{uploadError}</span>
-              <button
-                type="button"
-                onClick={() => setUploadError(null)}
-                className="p-0.5 hover:opacity-80 cursor-pointer shrink-0"
-                aria-label="Dismiss upload error"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Auto-detected #channel & topic indicator (no dropdowns!) */}
-          {(matchedChannel || detectedTags.length > 0) && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 text-[var(--hc-muted)]">
-                <Sparkles className="w-3 h-3 text-[var(--hc-accent)]" /> Auto-tagged:
-              </span>
-              {matchedChannel && (
-                <span className="px-2 py-0.5 rounded-full bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] font-medium">
-                  #{matchedChannel.slug}
-                </span>
-              )}
-              {detectedTags
-                .filter((t) => t !== matchedChannel?.slug)
-                .map((tag) => (
-                  <span
-                    key={tag}
-                    className="px-2 py-0.5 rounded-full bg-[var(--hc-surface-2)] border border-[var(--hc-border)] text-[var(--hc-muted)]"
-                  >
-                    #{tag}
-                  </span>
-                ))}
-            </div>
-          )}
+          <span className="truncate text-sm font-bold text-[var(--text)]">
+            @{username}
+          </span>
         </div>
+
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+            visibility === 'private'
+              ? 'bg-emerald-500/14 text-[var(--success)] border border-emerald-500/30'
+              : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+          }`}
+        >
+          <span>
+            {visibility === 'private' ? 'Friends Only' : 'Public Feed'}
+          </span>
+        </span>
       </div>
 
-      {/* Attachment previews */}
-      {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-2 pl-12">
-          {attachments.map((att, idx) => (
-            <div
-              key={idx}
-              className="relative group rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-2)] px-3 py-2 text-xs flex items-center gap-2 max-w-full"
+      {/* Active channel quick-tag helper (1-tap pill, never a dropdown) */}
+      {visibility === 'public' &&
+        activeChannelFilter &&
+        !hashtags.includes(activeChannelFilter) && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 px-3 py-2 text-xs">
+            <span className="text-[var(--text-muted)]">
+              Viewing{' '}
+              <strong className="text-[var(--accent-text)]">
+                #{activeChannelFilter}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => insertInlineChannel(activeChannelFilter)}
+              className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
             >
-              {att.type === 'image' && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={att.url}
-                  alt={att.name}
-                  className="w-16 h-16 rounded-lg object-cover"
-                />
-              )}
-              {att.type === 'video' && <span>🎬 {att.name}</span>}
-              {att.type === 'audio' && (
-                <div className="flex items-center gap-2">
-                  <span>🎙️ {att.name}</span>
-                  <audio controls src={att.url} className="h-7 w-40" />
-                </div>
-              )}
-              {att.type === 'gif' && (
-                <span>
-                  {att.gif.emoji} GIF: {att.gif.title}
-                </span>
-              )}
-              {att.type === 'file' && (
-                <span>
-                  📎 {att.name} ({att.sizeLabel})
-                </span>
-              )}
-              {att.type === 'folder' && (
-                <span>
-                  📁 {att.name} ({att.files.length} files)
-                </span>
-              )}
-              {att.type === 'job_referral' && (
-                <span>
-                  💼 Referral: {att.role} @ {att.company}
-                </span>
-              )}
-              {att.type === 'gaming_lfg' && (
-                <span>
-                  🎮 LFG: {att.game} ({att.maxSlots} slots)
-                </span>
-              )}
-              {att.type === 'food_rating' && (
-                <span>
-                  🍛 {att.spot} — {att.dish} ({att.rating}/5)
-                </span>
-              )}
-              {att.type === 'meetup_rsvp' && (
-                <span>
-                  🤝 Meetup: {att.title} ({att.when})
-                </span>
-              )}
-              {att.type === 'poll' && (
-                <span>
-                  📊 Poll: {att.question} ({att.options.length} choices)
-                </span>
-              )}
+              + Add #{activeChannelFilter}
+            </button>
+          </div>
+        )}
 
+      {/* Main Inline Textarea */}
+      <div>
+        <textarea
+          ref={textareaRef}
+          data-testid="composer-textarea"
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          rows={3}
+          placeholder={
+            visibility === 'private'
+              ? 'Share an update, photo, poll, or weekend plan with your Friends… (use @username to mention)'
+              : "What's happening in Hyderabad? Type #biryani-hunt or @username inline…"
+          }
+          className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+        />
+
+        {/* Inline `#` channel quick-complete chips */}
+        {matchingChannels.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+              Channels:
+            </span>
+            {matchingChannels.map((ch) => (
               <button
+                key={ch.slug}
                 type="button"
-                onClick={() =>
-                  setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                }
-                className="p-0.5 rounded-full bg-[var(--hc-surface)] border border-[var(--hc-border)] hover:text-rose-500 cursor-pointer"
+                onClick={() => insertInlineChannel(ch.slug)}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
               >
-                <X className="w-3 h-3" />
+                <Hash className="h-3 w-3" />
+                <span>{ch.slug}</span>
               </button>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
 
-      {/* Expandable Tool Panels */}
-      {activePanel === 'emoji' && (
-        <div className="ml-12 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] flex flex-wrap gap-1.5">
+        {/* Auto-extracted `#channel` & `@username` preview pills */}
+        {(hashtags.length > 0 || mentions.length > 0) && (
+          <div
+            data-testid="composer-inline-tags"
+            className="mt-2 flex flex-wrap items-center gap-1.5"
+          >
+            {hashtags.map((tag) => (
+              <span
+                key={`tag-${tag}`}
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-text)]"
+              >
+                <Hash className="h-3 w-3" />
+                <span>{tag}</span>
+              </span>
+            ))}
+            {mentions.map((handle) => (
+              <span
+                key={`mention-${handle}`}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-xs font-semibold text-[var(--text)]"
+              >
+                <AtSign className="h-3 w-3 text-[var(--accent-text)]" />
+                <span>{handle}</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Quick Emoji Picker */}
+      {showEmojis && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
           {QUICK_EMOJIS.map((em) => (
             <button
               key={em}
               type="button"
-              onClick={() => setContent((c) => c + em)}
-              className="w-8 h-8 rounded-lg hover:bg-[var(--hc-surface)] text-base cursor-pointer"
+              onClick={() => setContent((prev) => `${prev}${em}`)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-lg hover:bg-[var(--surface)] cursor-pointer"
             >
               {em}
             </button>
@@ -504,439 +701,624 @@ export function Composer({
         </div>
       )}
 
-      {activePanel === 'gif' && (
-        <div className="ml-12 p-3 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {CURATED_GIFS.map((gif) => (
-            <button
-              key={gif.id}
-              type="button"
-              onClick={() => addStructuredCard({ type: 'gif', gif })}
-              className={`rounded-xl p-2.5 bg-gradient-to-br ${gif.bg} text-white text-left hover:scale-[1.02] transition cursor-pointer`}
-            >
-              <div className="text-xl">{gif.emoji}</div>
-              <div className="text-xs font-bold leading-tight mt-1">{gif.title}</div>
-              <div className="text-[10px] text-white/80">{gif.subtitle}</div>
-            </button>
-          ))}
+      {/* Structured / Rich Attachment Panels */}
+      {mode === 'media' && mediaUrl && (
+        <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
+          <button
+            type="button"
+            aria-label="Remove attachment"
+            onClick={resetAttachments}
+            className="absolute right-3 top-3 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          {mediaType?.startsWith('video/') ? (
+            <video
+              src={mediaUrl}
+              controls
+              playsInline
+              className="max-h-64 w-full rounded-lg bg-black object-contain"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={mediaUrl}
+              alt="Upload preview"
+              className="max-h-64 w-full rounded-lg object-contain"
+            />
+          )}
         </div>
       )}
 
-      {activePanel === 'job' && (
-        <div className="ml-12 p-3.5 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold">💼 Job Referral Card</span>
-            <button type="button" onClick={() => setActivePanel(null)} className="cursor-pointer">
-              <X className="w-3.5 h-3.5" />
+      {mode === 'voice' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text)]">
+              <Mic className="h-4 w-4 text-[var(--accent-text)]" />
+              <span>
+                {recordingVoice
+                  ? `Recording voice note… ${voiceSeconds}s`
+                  : uploading
+                    ? 'Uploading voice note…'
+                    : 'Voice Note'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (recordingVoice) stopVoiceRecording();
+                resetAttachments();
+              }}
+              className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            >
+              Cancel
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              value={jobRole}
-              onChange={(e) => setJobRole(e.target.value)}
-              placeholder="Role (e.g. Senior React Dev)"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
+
+          {recordingVoice ? (
+            <button
+              type="button"
+              onClick={stopVoiceRecording}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-rose-600 px-4 text-xs font-bold text-white cursor-pointer"
+            >
+              <Square className="h-3.5 w-3.5" />
+              <span>Stop &amp; Attach ({voiceSeconds}s)</span>
+            </button>
+          ) : voicePreviewUrl || mediaUrl ? (
+            <audio
+              controls
+              src={mediaUrl || voicePreviewUrl || undefined}
+              className="h-10 w-full"
             />
+          ) : null}
+        </div>
+      )}
+
+      {mode === 'gif' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              Pick a Reaction GIF or Paste URL
+            </span>
+            <button
+              type="button"
+              onClick={resetAttachments}
+              className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {STARTER_GIFS.map((g) => {
+              const active = mediaUrl === g.url;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => {
+                    setMediaUrl(g.url);
+                    setMediaType('image/svg+xml');
+                    setGifLabel(g.label);
+                  }}
+                  className={`overflow-hidden rounded-xl border p-1 transition cursor-pointer ${
+                    active
+                      ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40'
+                      : 'border-[var(--border)] hover:border-[var(--accent)]/60'
+                  }`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={g.url}
+                    alt={g.label}
+                    className="h-20 w-full rounded-lg object-cover"
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-2">
             <input
-              value={jobCompany}
-              onChange={(e) => setJobCompany(e.target.value)}
-              placeholder="Company (e.g. Microsoft Hyd)"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
+              type="url"
+              value={customGifUrl}
+              onChange={(e) => setCustomGifUrl(e.target.value)}
+              placeholder="Or paste https://...gif URL"
+              className="min-h-[40px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
-            <input
-              value={jobMode}
-              onChange={(e) => setJobMode(e.target.value)}
-              placeholder="Work Mode / Area"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            />
-            <input
-              value={jobExp}
-              onChange={(e) => setJobExp(e.target.value)}
-              placeholder="Experience (e.g. 2-5 yrs)"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            />
+            <button
+              type="button"
+              onClick={() => {
+                const clean = customGifUrl.trim();
+                if (clean.startsWith('https://')) {
+                  setMediaUrl(clean);
+                  setMediaType('image/gif');
+                  setGifLabel('Custom GIF');
+                } else {
+                  setError('GIF URL must start with https://');
+                }
+              }}
+              className="min-h-[40px] rounded-xl bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
+            >
+              Use URL
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mode === 'file' && fileMeta && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5 text-xs">
+          <div className="min-w-0">
+            <p className="truncate font-bold text-[var(--text)]">
+              {fileMeta.name}
+            </p>
+            <p className="text-[var(--text-muted)]">
+              {formatBytes(fileMeta.sizeBytes)}
+            </p>
           </div>
           <button
             type="button"
-            disabled={!jobRole.trim() || !jobCompany.trim()}
-            onClick={() => {
-              addStructuredCard({
-                type: 'job_referral',
-                role: jobRole.trim(),
-                company: jobCompany.trim(),
-                mode: jobMode.trim() || 'Hyderabad',
-                experience: jobExp.trim(),
-              });
-              setJobRole('');
-              setJobCompany('');
-            }}
-            className="px-3 py-1.5 rounded-lg bg-[var(--hc-accent)] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            onClick={resetAttachments}
+            className="font-semibold text-[var(--danger)] cursor-pointer"
           >
-            Attach Referral Card
+            Remove
           </button>
         </div>
       )}
 
-      {activePanel === 'gaming' && (
-        <div className="ml-12 p-3.5 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] space-y-2.5">
+      {mode === 'poll' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold">🎮 Gaming LFG Squad Card</span>
-            <button type="button" onClick={() => setActivePanel(null)} className="cursor-pointer">
-              <X className="w-3.5 h-3.5" />
+            <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              Create Poll
+            </span>
+            <button
+              type="button"
+              onClick={resetAttachments}
+              className="text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+            >
+              Remove
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <input
+            type="text"
+            value={pollQuestion}
+            onChange={(e) => setPollQuestion(e.target.value)}
+            placeholder="Ask Hyderabad a question…"
+            className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          />
+          {pollOptions.map((opt, idx) => (
+            <div key={idx} className="flex gap-2">
+              <input
+                type="text"
+                value={opt}
+                onChange={(e) =>
+                  setPollOptions((prev) =>
+                    prev.map((item, i) => (i === idx ? e.target.value : item))
+                  )
+                }
+                placeholder={`Option ${idx + 1}`}
+                className="min-h-[40px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+              />
+              {pollOptions.length > 2 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPollOptions((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+          {pollOptions.length < 4 && (
+            <button
+              type="button"
+              onClick={() => setPollOptions((prev) => [...prev, ''])}
+              className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add option</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {mode === 'meetup' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              Meetup RSVP Card
+            </span>
+            <button
+              type="button"
+              onClick={resetAttachments}
+              className="text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+            >
+              Remove
+            </button>
+          </div>
+          <input
+            type="text"
+            value={meetupTitle}
+            onChange={(e) => setMeetupTitle(e.target.value)}
+            placeholder="Meetup title (e.g., Sunday AI & Coffee Jam)"
+            className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          />
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <input
-              value={lfgGame}
-              onChange={(e) => setLfgGame(e.target.value)}
-              placeholder="Game"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
+              type="text"
+              value={meetupWhen}
+              onChange={(e) => setMeetupWhen(e.target.value)}
+              placeholder="When (e.g., Sat 5:00 PM)"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
             <input
-              value={lfgRank}
-              onChange={(e) => setLfgRank(e.target.value)}
-              placeholder="Rank / Mode"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
+              type="text"
+              value={meetupVenue}
+              onChange={(e) => setMeetupVenue(e.target.value)}
+              placeholder="Venue / cafe name"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+        </div>
+      )}
+
+      {mode === 'referral' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              Job Referral Card
+            </span>
+            <button
+              type="button"
+              onClick={resetAttachments}
+              className="text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+            >
+              Remove
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              type="text"
+              value={roleTitle}
+              onChange={(e) => setRoleTitle(e.target.value)}
+              placeholder="Role (e.g., Senior Frontend Engineer)"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <input
+              type="text"
+              value={company}
+              onChange={(e) => setCompany(e.target.value)}
+              placeholder="Company"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <select
+              value={workMode}
+              onChange={(e) => setWorkMode(e.target.value)}
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            >
+              <option value="Hybrid">Hybrid</option>
+              <option value="Onsite">Onsite</option>
+              <option value="Remote">Remote</option>
+            </select>
+            <input
+              type="text"
+              value={experience}
+              onChange={(e) => setExperience(e.target.value)}
+              placeholder="Experience (e.g., 2–5 yrs)"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+        </div>
+      )}
+
+      {mode === 'lfg' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              Gaming Squad (LFG)
+            </span>
+            <button
+              type="button"
+              onClick={resetAttachments}
+              className="text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+            >
+              Remove
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              type="text"
+              value={game}
+              onChange={(e) => setGame(e.target.value)}
+              placeholder="Game (Valorant, BGMI…)"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <input
+              type="text"
+              value={rankMode}
+              onChange={(e) => setRankMode(e.target.value)}
+              placeholder="Mode / Rank"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
             <input
               type="number"
               min={2}
               max={10}
-              value={lfgSlots}
-              onChange={(e) => setLfgSlots(Number(e.target.value) || 4)}
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
+              value={maxSlots}
+              onChange={(e) => setMaxSlots(Number(e.target.value) || 5)}
+              placeholder="Squad size"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
           </div>
-          <button
-            type="button"
-            disabled={!lfgGame.trim()}
-            onClick={() =>
-              addStructuredCard({
-                type: 'gaming_lfg',
-                game: lfgGame.trim(),
-                rankMode: lfgRank.trim() || 'Casual',
-                maxSlots: Math.max(2, Math.min(10, lfgSlots)),
-                members: [currentUser.id],
-              })
-            }
-            className="px-3 py-1.5 rounded-lg bg-[var(--hc-accent)] text-white text-xs font-semibold cursor-pointer"
-          >
-            Attach LFG Squad
-          </button>
         </div>
       )}
 
-      {activePanel === 'food' && (
-        <div className="ml-12 p-3.5 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] space-y-2.5">
+      {mode === 'food' && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold">🍛 Food Spot Rating Card</span>
-            <button type="button" onClick={() => setActivePanel(null)} className="cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              value={foodSpot}
-              onChange={(e) => setFoodSpot(e.target.value)}
-              placeholder="Spot (e.g. Shah Ghouse)"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            />
-            <input
-              value={foodDish}
-              onChange={(e) => setFoodDish(e.target.value)}
-              placeholder="Must-try dish (e.g. Mutton Dum Biryani)"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            />
-            <select
-              value={foodRating}
-              onChange={(e) => setFoodRating(Number(e.target.value))}
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            >
-              <option value={5}>⭐⭐⭐⭐⭐ (5/5)</option>
-              <option value={4}>⭐⭐⭐⭐ (4/5)</option>
-              <option value={3}>⭐⭐⭐ (3/5)</option>
-              <option value={2}>⭐⭐ (2/5)</option>
-              <option value={1}>⭐ (1/5)</option>
-            </select>
-            <select
-              value={foodPrice}
-              onChange={(e) => setFoodPrice(e.target.value)}
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            >
-              <option value="₹">₹ Budget</option>
-              <option value="₹₹">₹₹ Moderate</option>
-              <option value="₹₹₹">₹₹₹ Premium</option>
-            </select>
-          </div>
-          <button
-            type="button"
-            disabled={!foodSpot.trim() || !foodDish.trim()}
-            onClick={() => {
-              addStructuredCard({
-                type: 'food_rating',
-                spot: foodSpot.trim(),
-                dish: foodDish.trim(),
-                rating: foodRating,
-                priceRange: foodPrice,
-              });
-              setFoodSpot('');
-              setFoodDish('');
-            }}
-            className="px-3 py-1.5 rounded-lg bg-[var(--hc-accent)] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-          >
-            Attach Food Card
-          </button>
-        </div>
-      )}
-
-      {activePanel === 'meetup' && (
-        <div className="ml-12 p-3.5 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold">🤝 Meetup RSVP Card</span>
-            <button type="button" onClick={() => setActivePanel(null)} className="cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input
-              value={meetupTitle}
-              onChange={(e) => setMeetupTitle(e.target.value)}
-              placeholder="Title (e.g. AI Builders Chai)"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            />
-            <input
-              value={meetupWhen}
-              onChange={(e) => setMeetupWhen(e.target.value)}
-              placeholder="When"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            />
-            <input
-              value={meetupVenue}
-              onChange={(e) => setMeetupVenue(e.target.value)}
-              placeholder="Spot / Cafe"
-              className="rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-            />
-          </div>
-          <button
-            type="button"
-            disabled={!meetupTitle.trim()}
-            onClick={() => {
-              addStructuredCard({
-                type: 'meetup_rsvp',
-                title: meetupTitle.trim(),
-                when: meetupWhen.trim() || 'TBA',
-                venue: meetupVenue.trim() || 'Hyderabad',
-                attendees: [currentUser.id],
-              });
-              setMeetupTitle('');
-              setMeetupVenue('');
-            }}
-            className="px-3 py-1.5 rounded-lg bg-[var(--hc-accent)] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-          >
-            Attach Meetup RSVP
-          </button>
-        </div>
-      )}
-
-      {activePanel === 'poll' && (
-        <div className="ml-12 p-3.5 rounded-xl bg-[var(--hc-surface-2)] border border-[var(--hc-border)] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold">📊 Community Poll</span>
-            <button type="button" onClick={() => setActivePanel(null)} className="cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <input
-            value={pollQuestion}
-            onChange={(e) => setPollQuestion(e.target.value)}
-            placeholder="Ask Hyderabad something..."
-            className="w-full rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-          />
-          <div className="space-y-1.5">
-            {pollOptions.map((opt, idx) => (
-              <input
-                key={idx}
-                value={opt}
-                onChange={(e) =>
-                  setPollOptions((prev) =>
-                    prev.map((o, i) => (i === idx ? e.target.value : o))
-                  )
-                }
-                placeholder={`Option ${idx + 1}`}
-                className="w-full rounded-lg bg-[var(--hc-surface)] border border-[var(--hc-border)] px-2.5 py-1.5 text-xs outline-none"
-              />
-            ))}
-          </div>
-          <div className="flex items-center gap-2">
-            {pollOptions.length < 4 && (
-              <button
-                type="button"
-                onClick={() => setPollOptions((p) => [...p, ''])}
-                className="text-xs text-[var(--hc-accent)] font-medium hover:underline cursor-pointer"
-              >
-                + Add option
-              </button>
-            )}
+            <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
+              Food Spot Rating
+            </span>
             <button
               type="button"
-              disabled={
-                !pollQuestion.trim() ||
-                pollOptions.filter((o) => o.trim()).length < 2
-              }
-              onClick={() => {
-                addStructuredCard({
-                  type: 'poll',
-                  question: pollQuestion.trim(),
-                  options: pollOptions
-                    .filter((o) => o.trim())
-                    .map((text, i) => ({
-                      id: `opt-${i}-${Date.now()}`,
-                      text: text.trim(),
-                      votes: [],
-                    })),
-                });
-                setPollQuestion('');
-                setPollOptions(['', '', '']);
-              }}
-              className="ml-auto px-3 py-1.5 rounded-lg bg-[var(--hc-accent)] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              onClick={resetAttachments}
+              className="text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
             >
-              Attach Poll
+              Remove
             </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              type="text"
+              value={spotName}
+              onChange={(e) => setSpotName(e.target.value)}
+              placeholder="Restaurant / cafe name"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <input
+              type="text"
+              value={dishName}
+              onChange={(e) => setDishName(e.target.value)}
+              placeholder="Must-try dish"
+              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  aria-label={`Rate ${star} stars`}
+                  onClick={() => setFoodRating(star)}
+                  className="p-1 cursor-pointer"
+                >
+                  <Star
+                    className={`h-5 w-5 ${
+                      star <= foodRating
+                        ? 'fill-amber-400 text-amber-400'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              {['₹', '₹₹', '₹₹₹'].map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => setPriceTier(tier)}
+                  className={`min-h-[34px] rounded-lg border px-2.5 text-xs font-bold cursor-pointer ${
+                    priceTier === tier
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
+      {/* Validation Error Banner */}
+      {error && (
+        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-[var(--danger)]">
+          {error}
+        </div>
+      )}
+
+      {/* Hidden File Inputs */}
+      <input
+        ref={mediaInputRef}
+        type="file"
+        accept="image/*,video/*"
+        onChange={(e) => void handleMediaSelect(e)}
+        className="hidden"
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        onChange={(e) => void handleFileSelect(e)}
+        className="hidden"
+      />
+
       {/* Action Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--hc-border)] pl-0 sm:pl-12">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <div className="flex flex-wrap items-center gap-1">
-          <ToolbarBtn
-            icon={<ImageIcon className="w-4 h-4" />}
-            label="Photo"
-            onClick={() => imgRef.current?.click()}
-          />
-          <ToolbarBtn
-            icon={<Video className="w-4 h-4" />}
-            label="Video"
-            onClick={() => vidRef.current?.click()}
-          />
-          <ToolbarBtn
-            icon={
-              recording ? (
-                <Square className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
-              ) : (
-                <Mic className="w-4 h-4" />
-              )
+          <button
+            type="button"
+            title="Photo or Video"
+            aria-label="Attach photo or video"
+            disabled={uploading}
+            onClick={() => mediaInputRef.current?.click()}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+          >
+            <ImageIcon className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden sm:inline">Media</span>
+          </button>
+
+          <button
+            type="button"
+            title="Voice Note"
+            aria-label="Record voice note"
+            disabled={uploading || recordingVoice}
+            onClick={() => void startVoiceRecording()}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+          >
+            <Mic className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden sm:inline">Voice</span>
+          </button>
+
+          <button
+            type="button"
+            title="GIF"
+            aria-label="Attach GIF"
+            onClick={() => setMode((prev) => (prev === 'gif' ? 'text' : 'gif'))}
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-bold cursor-pointer ${
+              mode === 'gif'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span>GIF</span>
+          </button>
+
+          <button
+            type="button"
+            title="Emoji"
+            aria-label="Toggle emoji picker"
+            onClick={() => setShowEmojis((prev) => !prev)}
+            className={`inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border px-2 text-xs font-semibold cursor-pointer ${
+              showEmojis
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Smile className="h-4 w-4 text-[var(--accent-text)]" />
+          </button>
+
+          <button
+            type="button"
+            title="Poll"
+            aria-label="Create poll"
+            onClick={() =>
+              setMode((prev) => (prev === 'poll' ? 'text' : 'poll'))
             }
-            label={recording ? `Stop (${recordSecs}s)` : 'Voice'}
-            active={recording}
-            onClick={toggleVoiceNote}
-          />
-          <ToolbarBtn
-            icon={<span className="text-[11px] font-bold">GIF</span>}
-            label="GIF"
-            active={activePanel === 'gif'}
-            onClick={() => setActivePanel(activePanel === 'gif' ? null : 'gif')}
-          />
-          <ToolbarBtn
-            icon={<Smile className="w-4 h-4" />}
-            label="Emoji"
-            active={activePanel === 'emoji'}
-            onClick={() => setActivePanel(activePanel === 'emoji' ? null : 'emoji')}
-          />
-          <ToolbarBtn
-            icon={<Paperclip className="w-4 h-4" />}
-            label="File"
-            onClick={() => fileRef.current?.click()}
-          />
-          <ToolbarBtn
-            icon={<FolderOpen className="w-4 h-4" />}
-            label="Folder"
-            onClick={() => folderRef.current?.click()}
-          />
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer ${
+              mode === 'poll'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden sm:inline">Poll</span>
+          </button>
 
-          <span className="w-px h-4 bg-[var(--hc-border)] mx-1 hidden sm:inline-block" />
+          <button
+            type="button"
+            title="Meetup RSVP"
+            aria-label="Create meetup RSVP"
+            onClick={() =>
+              setMode((prev) => (prev === 'meetup' ? 'text' : 'meetup'))
+            }
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer ${
+              mode === 'meetup'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Calendar className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden sm:inline">Meetup</span>
+          </button>
 
-          <ToolbarBtn
-            icon={<Briefcase className="w-4 h-4" />}
-            label="Referral"
-            active={activePanel === 'job'}
-            onClick={() => setActivePanel(activePanel === 'job' ? null : 'job')}
-          />
-          <ToolbarBtn
-            icon={<Gamepad2 className="w-4 h-4" />}
-            label="LFG"
-            active={activePanel === 'gaming'}
-            onClick={() => setActivePanel(activePanel === 'gaming' ? null : 'gaming')}
-          />
-          <ToolbarBtn
-            icon={<Utensils className="w-4 h-4" />}
-            label="Food"
-            active={activePanel === 'food'}
-            onClick={() => setActivePanel(activePanel === 'food' ? null : 'food')}
-          />
-          <ToolbarBtn
-            icon={<Calendar className="w-4 h-4" />}
-            label="Meetup"
-            active={activePanel === 'meetup'}
-            onClick={() => setActivePanel(activePanel === 'meetup' ? null : 'meetup')}
-          />
-          <ToolbarBtn
-            icon={<BarChart2 className="w-4 h-4" />}
-            label="Poll"
-            active={activePanel === 'poll'}
-            onClick={() => setActivePanel(activePanel === 'poll' ? null : 'poll')}
-          />
+          <button
+            type="button"
+            title="Job Referral"
+            aria-label="Create job referral"
+            onClick={() =>
+              setMode((prev) => (prev === 'referral' ? 'text' : 'referral'))
+            }
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer ${
+              mode === 'referral'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden lg:inline">Referral</span>
+          </button>
+
+          <button
+            type="button"
+            title="Gaming Squad (LFG)"
+            aria-label="Create gaming squad post"
+            onClick={() => setMode((prev) => (prev === 'lfg' ? 'text' : 'lfg'))}
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer ${
+              mode === 'lfg'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Gamepad2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden lg:inline">Squad</span>
+          </button>
+
+          <button
+            type="button"
+            title="Food Spot"
+            aria-label="Create food spot rating"
+            onClick={() =>
+              setMode((prev) => (prev === 'food' ? 'text' : 'food'))
+            }
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer ${
+              mode === 'food'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Utensils className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden lg:inline">Food</span>
+          </button>
+
+          <button
+            type="button"
+            title="Attach File"
+            aria-label="Attach document or file"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+          >
+            <FileUp className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="hidden lg:inline">File</span>
+          </button>
         </div>
 
         <button
           type="submit"
-          disabled={posting || uploading || (!content.trim() && attachments.length === 0)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--hc-accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-45 transition cursor-pointer ml-auto"
+          disabled={submitting || uploading || recordingVoice}
+          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs sm:text-sm font-bold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
         >
-          <Send className="w-3.5 h-3.5" />
-          {uploading ? 'Uploading...' : posting ? 'Posting...' : 'Post'}
+          {submitting || uploading ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>{uploading ? 'Uploading…' : 'Posting…'}</span>
+            </>
+          ) : (
+            <>
+              <Send className="h-3.5 w-3.5" />
+              <span>{visibility === 'private' ? 'Post to Friends' : 'Post'}</span>
+            </>
+          )}
         </button>
-
-        {/* Hidden file inputs */}
-        <input ref={imgRef} type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
-        <input ref={vidRef} type="file" accept="video/*" onChange={handleVideoUpload} className="hidden" />
-        <input ref={fileRef} type="file" onChange={handleFileUpload} className="hidden" />
-        <input
-          ref={folderRef}
-          type="file"
-          multiple
-          webkitdirectory=""
-          onChange={handleFolderUpload}
-          className="hidden"
-        />
       </div>
     </form>
-  );
-}
-
-function ToolbarBtn({
-  icon,
-  label,
-  active,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  active?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={label}
-      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-        active
-          ? 'bg-[var(--hc-accent-soft)] text-[var(--hc-accent)] border border-[var(--hc-accent-border)]'
-          : 'text-[var(--hc-muted)] hover:text-[var(--hc-text)] hover:bg-[var(--hc-surface-2)]'
-      }`}
-    >
-      {icon}
-      <span className="hidden xl:inline">{label}</span>
-    </button>
   );
 }

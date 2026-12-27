@@ -10,7 +10,6 @@ export const ROLE_RANK: Record<UserRole, number> = {
 export interface RoleMeta {
   id: UserRole;
   label: string;
-  shortLabel: string;
   emoji: string;
   badgeClass: string;
   description: string;
@@ -20,41 +19,37 @@ export const ROLE_META: Record<UserRole, RoleMeta> = {
   founder: {
     id: 'founder',
     label: 'Founder',
-    shortLabel: 'Founder',
     emoji: '👑',
     badgeClass:
-      'bg-amber-500/15 text-amber-600 border border-amber-500/35 [html[data-mode=dark]_&]:text-amber-300',
+      'bg-amber-500/14 border border-amber-500/35 text-[var(--warning)]',
     description:
-      'Full platform control. Can promote/revoke Co-Founders & Admins, moderate all content, and audit all actions.',
+      'Full platform owner. Manages Co-Founders & Admins, moderates all content, and audits all staff actions.',
   },
   co_founder: {
     id: 'co_founder',
     label: 'Co-Founder',
-    shortLabel: 'Co-Founder',
     emoji: '⭐',
     badgeClass:
-      'bg-violet-500/15 text-violet-600 border border-violet-500/35 [html[data-mode=dark]_&]:text-violet-300',
+      'bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent-text)]',
     description:
-      'Executive control. Can add/remove Admins, moderate content, suspend Admins or Members, and view audit logs.',
+      'Executive lead. Adds and revokes Admins, moderates content, suspends Admins/Members, and views audit logs.',
   },
   admin: {
     id: 'admin',
     label: 'Admin',
-    shortLabel: 'Admin',
     emoji: '🛡️',
     badgeClass:
-      'bg-emerald-500/15 text-emerald-700 border border-emerald-500/35 [html[data-mode=dark]_&]:text-emerald-300',
+      'bg-emerald-500/14 border border-emerald-500/35 text-[var(--success)]',
     description:
-      'Platform moderator. Can review reports, remove violating posts/stories/comments, manage channels, and suspend Members.',
+      'Community moderator. Reviews reports, removes violating content, manages channels, and suspends Members.',
   },
   member: {
     id: 'member',
     label: 'Member',
-    shortLabel: 'Member',
     emoji: '👤',
     badgeClass:
-      'bg-[var(--hc-surface-2)] text-[var(--hc-muted)] border border-[var(--hc-border)]',
-    description: 'Standard HydCircle community member.',
+      'bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-muted)]',
+    description: 'HydCircle community member.',
   },
 };
 
@@ -71,28 +66,15 @@ export function normalizeRole(role?: string | null): UserRole {
 }
 
 export function isStaffRole(role?: string | null): boolean {
-  const normalized = normalizeRole(role);
-  return (
-    normalized === 'founder' ||
-    normalized === 'co_founder' ||
-    normalized === 'admin'
-  );
+  const r = normalizeRole(role);
+  return r === 'founder' || r === 'co_founder' || r === 'admin';
 }
 
 export function canManageAdminTeam(role?: string | null): boolean {
-  const normalized = normalizeRole(role);
-  return normalized === 'founder' || normalized === 'co_founder';
+  const r = normalizeRole(role);
+  return r === 'founder' || r === 'co_founder';
 }
 
-/**
- * Checks whether `actorRole` is allowed to change a user's role from `targetCurrentRole` to `nextRole`.
- * Mirrors the exact PostgreSQL `admin_set_user_role` RPC hierarchy:
- * - `founder`: can promote/demote `co_founder`, `admin`, and `member` (cannot modify another founder;
- *   cannot demote self if `founderCount <= 1`; cannot assign `founder` from UI).
- * - `co_founder`: can promote/demote `admin` and `member` only (cannot touch `founder` or `co_founder`
- *   accounts, and cannot assign `founder` or `co_founder`).
- * - `admin` and `member`: cannot manage any roles.
- */
 export function canManageRole(
   actorRole: UserRole | string | null | undefined,
   targetCurrentRole: UserRole | string | null | undefined,
@@ -108,11 +90,11 @@ export function canManageRole(
 
   if (actor === 'founder') {
     if (nextRole === 'founder') return false;
-    if (isSelf) {
-      return founderCount > 1;
-    }
+    if (isSelf) return founderCount > 1;
     if (current === 'founder') return false;
-    return nextRole === 'co_founder' || nextRole === 'admin' || nextRole === 'member';
+    return (
+      nextRole === 'co_founder' || nextRole === 'admin' || nextRole === 'member'
+    );
   }
 
   if (actor === 'co_founder') {
@@ -130,15 +112,11 @@ export function getAssignableRoles(
   options?: { isSelf?: boolean; founderCount?: number }
 ): UserRole[] {
   const candidates: UserRole[] = ['co_founder', 'admin', 'member'];
-  return candidates.filter((nextRole) =>
-    canManageRole(actorRole, targetCurrentRole, nextRole, options)
+  return candidates.filter((next) =>
+    canManageRole(actorRole, targetCurrentRole, next, options)
   );
 }
 
-/**
- * Checks whether `actorRole` can suspend or restore `targetRole`.
- * Mirrors PostgreSQL `admin_set_suspension`: strictly requires active staff and higher rank than target.
- */
 export function canSuspendUser(
   actorRole: UserRole | string | null | undefined,
   targetRole: UserRole | string | null | undefined,

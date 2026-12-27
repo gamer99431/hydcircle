@@ -1,14 +1,32 @@
-export type PresenceStatus = 'online' | 'away' | 'offline';
-export type AccountPrivacy = 'public' | 'private';
-export type DmPolicy = 'requests' | 'everyone';
-export type PostVisibility = 'public' | 'private';
-export type ThemePaletteId = 'violet' | 'coral' | 'gold' | 'mint';
-export type ColorMode = 'light' | 'dark';
-export type UserRole = 'founder' | 'co_founder' | 'admin' | 'member';
-export type ReportStatus = 'open' | 'resolved' | 'dismissed';
-export type AuthProvider = 'email' | 'phone' | 'google' | 'facebook' | 'instagram';
+export type PaletteId = 'violet' | 'coral' | 'gold' | 'mint';
+export type ThemeMode = 'light' | 'dark';
 
-export interface ProfileSocials {
+export type UserRole = 'founder' | 'co_founder' | 'admin' | 'member';
+export type AuthProvider =
+  | 'email'
+  | 'phone'
+  | 'google'
+  | 'facebook'
+  | 'instagram';
+
+export type PresenceStatus = 'online' | 'away' | 'offline';
+export type DmPolicy = 'request' | 'everyone';
+export type PostVisibility = 'public' | 'private';
+
+export type PostType =
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'voice'
+  | 'gif'
+  | 'poll'
+  | 'meetup'
+  | 'referral'
+  | 'lfg'
+  | 'food'
+  | 'file';
+
+export interface SocialLinks {
   instagram?: string;
   linkedin?: string;
   reddit?: string;
@@ -16,109 +34,102 @@ export interface ProfileSocials {
   looking_for?: string[];
 }
 
-export interface Profile {
+export interface PublicProfile {
   id: string;
-  full_name: string;
   username: string;
-  dob?: string | null;
-  gender?: string | null;
-  avatar_emoji: string;
-  avatar_url?: string | null;
+  avatar_url: string | null;
+  avatar_icon: string;
   bio: string;
-  status_today: string;
-  presence: PresenceStatus;
-  account_privacy: AccountPrivacy;
-  dm_policy: DmPolicy;
   interests: string[];
-  socials: ProfileSocials;
-  role?: UserRole;
-  is_suspended?: boolean;
-  suspended_reason?: string | null;
-  suspended_at?: string | null;
-  phone?: string | null;
-  auth_provider?: AuthProvider;
-  instagram_id?: string | null;
-  profile_completed?: boolean;
+  socials: SocialLinks;
+  is_private: boolean;
+  dm_policy: DmPolicy;
+  presence: PresenceStatus;
+  status_text: string;
+  role: UserRole;
+  is_suspended: boolean;
+  profile_completed: boolean;
+  last_seen_at: string;
   created_at: string;
 }
 
-export interface Channel {
-  id: string;
-  slug: string;
-  interest: string;
-  description: string;
-  created_by: string | null;
-  created_at: string;
+export interface Profile extends PublicProfile {
+  full_name: string;
+  email: string | null;
+  dob: string | null;
+  gender: string;
+  phone: string | null;
+  instagram_id: string | null;
+  auth_provider: AuthProvider;
+  suspended_reason: string;
+  suspended_at: string | null;
+  updated_at: string;
 }
 
-export interface Friendship {
-  id: string;
-  requester_id: string;
-  addressee_id: string;
-  status: 'pending' | 'accepted';
-  created_at: string;
+export interface PostPayload {
+  // Poll
+  question?: string;
+  options?: string[];
+  // Meetup
+  title?: string;
+  when?: string;
+  venue?: string;
+  // Job Referral
+  role_title?: string;
+  company?: string;
+  work_mode?: string;
+  experience?: string;
+  // Gaming LFG
+  game?: string;
+  rank_mode?: string;
+  max_slots?: number;
+  squad_user_ids?: string[];
+  // Food Spot Rating
+  spot_name?: string;
+  dish_name?: string;
+  rating?: number;
+  price_tier?: string;
+  // File / Folder / GIF / Voice metadata
+  file_name?: string;
+  file_size_bytes?: number;
+  duration_sec?: number;
+  gif_label?: string;
+  folder_files?: { name: string; size_label: string }[];
 }
-
-export interface GifItem {
-  id: string;
-  title: string;
-  emoji: string;
-  bg: string;
-  subtitle?: string;
-  url?: string;
-}
-
-export type PostAttachment =
-  | { type: 'image'; name: string; url: string }
-  | { type: 'video'; name: string; url: string }
-  | { type: 'audio'; name: string; url: string; durationSec?: number }
-  | { type: 'gif'; gif: GifItem }
-  | { type: 'file'; name: string; sizeLabel: string; url?: string }
-  | { type: 'folder'; name: string; files: { name: string; sizeLabel: string }[] }
-  | {
-      type: 'job_referral';
-      role: string;
-      company: string;
-      mode: string;
-      experience?: string;
-    }
-  | {
-      type: 'gaming_lfg';
-      game: string;
-      rankMode: string;
-      maxSlots: number;
-      members: string[]; // user ids
-    }
-  | {
-      type: 'food_rating';
-      spot: string;
-      dish: string;
-      rating: number;
-      priceRange: string;
-    }
-  | {
-      type: 'meetup_rsvp';
-      title: string;
-      when: string;
-      venue: string;
-      attendees: string[]; // user ids
-    }
-  | {
-      type: 'poll';
-      question: string;
-      options: { id: string; text: string; votes: string[] }[];
-    };
 
 export interface Post {
   id: string;
   author_id: string;
-  content: string;
-  interest: string;
   visibility: PostVisibility;
-  channel_id: string | null;
-  pinned: boolean;
-  edited: boolean;
-  attachments: PostAttachment[];
+  post_type: PostType;
+  content: string;
+  media_url: string | null;
+  media_type: string | null;
+  payload: PostPayload;
+  hashtags: string[];
+  mentions: string[];
+  is_pinned: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PostLike {
+  post_id: string;
+  user_id: string;
+  created_at: string;
+}
+
+export interface PollVote {
+  post_id: string;
+  user_id: string;
+  option_index: number;
+  created_at: string;
+}
+
+export interface MeetupRsvp {
+  post_id: string;
+  user_id: string;
+  status: 'going' | 'interested';
   created_at: string;
 }
 
@@ -127,77 +138,81 @@ export interface Comment {
   post_id: string;
   author_id: string;
   content: string;
-  gif: GifItem | null;
-  edited: boolean;
+  gif_url: string | null;
   created_at: string;
+  updated_at: string;
 }
 
-export interface MessageAttachment {
-  type: 'image' | 'video' | 'audio' | 'file';
-  name: string;
-  url: string;
-  sizeLabel?: string;
-  durationSec?: number;
-}
-
-export interface DirectMessage {
-  id: string;
-  sender_id: string;
-  receiver_id: string;
-  content: string;
-  attachment: MessageAttachment | null;
-  is_request: boolean;
-  status: 'accepted' | 'pending' | 'declined';
-  created_at: string;
-}
-
-export type MomentMediaType = 'image' | 'video' | '';
-
-export interface Moment {
+export interface Story {
   id: string;
   author_id: string;
   caption: string;
-  emoji: string;
-  bg_gradient: string;
-  image_url?: string | null;
-  media_url?: string | null;
-  media_type?: MomentMediaType;
+  media_url: string;
+  media_type: 'image' | 'video';
+  duration_sec: number;
+  expires_at: string;
   created_at: string;
 }
 
-export interface BlockRecord {
+export interface Channel {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  topic: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface Friendship {
+  id: string;
+  requester_id: string;
+  addressee_id: string;
+  status: 'pending' | 'accepted' | 'declined';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Block {
   blocker_id: string;
   blocked_id: string;
-  created_at?: string;
+  created_at: string;
 }
+
+export interface Message {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  content: string;
+  media_url: string | null;
+  media_type: string | null;
+  is_request: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export type ReportTargetType = 'post' | 'comment' | 'story' | 'user';
+export type ReportStatus = 'open' | 'resolved' | 'dismissed';
 
 export interface Report {
   id: string;
   reporter_id: string;
-  post_id: string;
+  target_type: ReportTargetType;
+  target_id: string;
   reason: string;
   status: ReportStatus;
-  reviewed_by?: string | null;
-  reviewed_at?: string | null;
-  resolution_note?: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  resolution_note: string;
   created_at: string;
 }
 
 export interface AdminAuditLog {
   id: string;
   actor_id: string;
-  actor_role: UserRole;
   action: string;
-  target_type: 'profile' | 'post' | 'comment' | 'moment' | 'channel' | 'report' | string;
+  target_type: string;
   target_id: string;
   details: Record<string, unknown>;
   created_at: string;
 }
-
-export type ActiveTab =
-  | 'public'
-  | 'private'
-  | 'channels'
-  | 'people'
-  | 'messages'
-  | 'profile';

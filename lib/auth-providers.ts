@@ -1,125 +1,181 @@
-import { isFirebasePhoneConfigured } from './firebase';
 import type { Profile } from './types';
+import { isFirebasePhoneConfigured } from './firebase';
 
 export interface CountryCodeOption {
   code: string;
-  label: string;
+  country: string;
   flag: string;
 }
 
-export const COUNTRY_CODES: readonly CountryCodeOption[] = [
-  { code: '+91', label: 'India (+91)', flag: '🇮🇳' },
-  { code: '+1', label: 'US / Canada (+1)', flag: '🇺🇸' },
-  { code: '+44', label: 'UK (+44)', flag: '🇬🇧' },
-  { code: '+971', label: 'UAE (+971)', flag: '🇦🇪' },
-  { code: '+61', label: 'Australia (+61)', flag: '🇦🇺' },
-  { code: '+65', label: 'Singapore (+65)', flag: '🇸🇬' },
-  { code: '+49', label: 'Germany (+49)', flag: '🇩🇪' },
-] as const;
+export const COUNTRY_CODES: CountryCodeOption[] = [
+  { code: '+91', country: 'India', flag: '🇮🇳' },
+  { code: '+1', country: 'US / Canada', flag: '🇺🇸' },
+  { code: '+44', country: 'UK', flag: '🇬🇧' },
+  { code: '+971', country: 'UAE', flag: '🇦🇪' },
+  { code: '+65', country: 'Singapore', flag: '🇸🇬' },
+  { code: '+61', country: 'Australia', flag: '🇦🇺' },
+];
 
-export interface AuthProviderAvailability {
-  phone: boolean;
-  google: boolean;
-  facebook: boolean;
-  instagram: boolean;
+export function sanitizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, '')
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
 }
 
-export function getAuthProviderAvailability(): AuthProviderAvailability {
-  const googleEnv = process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED;
-  const facebookEnv = process.env.NEXT_PUBLIC_FACEBOOK_AUTH_ENABLED;
-  const instagramEnv = process.env.NEXT_PUBLIC_INSTAGRAM_AUTH_ENABLED;
-
-  return {
-    phone: isFirebasePhoneConfigured(),
-    google: googleEnv !== 'false',
-    facebook: facebookEnv !== 'false',
-    instagram: instagramEnv === 'true',
-  };
-}
-
-export type PhoneNormalizationResult =
-  | { ok: true; e164: string }
-  | { ok: false; error: string };
-
-/**
- * Normalizes a country code (default `+91`) and user-entered mobile number into strict E.164 format.
- * Example: `normalizePhoneNumber('+91', '98765 43210')` -> `{ ok: true, e164: '+919876543210' }`.
- */
-export function normalizePhoneNumber(
-  countryCode = '+91',
-  rawPhone = ''
-): PhoneNormalizationResult {
-  const trimmedInput = rawPhone.trim();
-  if (!trimmedInput) {
-    return { ok: false, error: 'Please enter your mobile number.' };
-  }
-
-  // Reject letters or unexpected symbols
-  if (/[^0-9+\s\-().]/.test(trimmedInput)) {
+export function validateUsername(
+  raw: string
+): { ok: true; username: string } | { ok: false; error: string } {
+  const username = sanitizeUsername(raw);
+  if (username.length < 3) {
     return {
       ok: false,
-      error: 'Mobile number can only contain digits, spaces, or hyphens.',
+      error: 'Username must be at least 3 characters (letters, numbers, or _).',
     };
   }
+  if (!/^[a-z0-9_]{3,24}$/.test(username)) {
+    return {
+      ok: false,
+      error: 'Username can only use lowercase letters, numbers, and underscores.',
+    };
+  }
+  return { ok: true, username };
+}
 
-  // If user pasted a full E.164 number starting with '+'
-  if (trimmedInput.startsWith('+')) {
-    const digitsOnly = trimmedInput.slice(1).replace(/\D/g, '');
-    if (digitsOnly.length < 8 || digitsOnly.length > 15) {
+export function normalizePhoneNumber(
+  countryCode: string,
+  localInput: string
+): { ok: true; e164: string } | { ok: false; error: string } {
+  const trimmed = localInput.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Enter your mobile number to receive an OTP.' };
+  }
+
+  const cleanPrefix = countryCode.startsWith('+')
+    ? countryCode
+    : `+${countryCode.replace(/\D/g, '')}`;
+  const prefixDigits = cleanPrefix.slice(1);
+
+  let digits = trimmed.replace(/\D/g, '');
+
+  // If user pasted full international number like +919876543210 while +91 is selected
+  if (trimmed.startsWith('+')) {
+    const fullE164 = `+${digits}`;
+    if (!/^\+[1-9]\d{7,14}$/.test(fullE164)) {
       return {
         ok: false,
-        error: 'Enter a valid international phone number (8–15 digits).',
+        error: 'Enter a valid mobile number with country code.',
       };
     }
-    return { ok: true, e164: `+${digitsOnly}` };
+    if (fullE164.startsWith('+91') && fullE164.length !== 13) {
+      return {
+        ok: false,
+        error: 'Enter a valid 10-digit Indian mobile number.',
+      };
+    }
+    return { ok: true, e164: fullE164 };
   }
 
-  const cleanCodeDigits = (countryCode || '+91').replace(/\D/g, '') || '91';
-  let localDigits = trimmedInput.replace(/\D/g, '');
-
-  // Strip a single trunk leading zero (e.g., 09876543210 -> 9876543210)
-  if (localDigits.startsWith('0') && localDigits.length > 7) {
-    localDigits = localDigits.replace(/^0+/, '');
+  // Strip leading 0 trunk prefix for local numbers
+  if (digits.startsWith('0')) {
+    digits = digits.replace(/^0+/, '');
   }
 
-  if (cleanCodeDigits === '91' && localDigits.length !== 10) {
+  if (cleanPrefix === '+91') {
+    if (digits.length === 12 && digits.startsWith('91')) {
+      digits = digits.slice(2);
+    }
+    if (!/^[6-9]\d{9}$/.test(digits)) {
+      return {
+        ok: false,
+        error: 'Enter a valid 10-digit Indian mobile number.',
+      };
+    }
+    return { ok: true, e164: `+91${digits}` };
+  }
+
+  if (digits.length > 10 && digits.startsWith(prefixDigits)) {
+    digits = digits.slice(prefixDigits.length);
+  }
+
+  const e164 = `${cleanPrefix}${digits}`;
+  if (!/^\+[1-9]\d{7,14}$/.test(e164)) {
     return {
       ok: false,
-      error: 'Indian (+91) mobile numbers must be exactly 10 digits.',
+      error: 'Enter a valid mobile number.',
     };
   }
 
-  const combined = `${cleanCodeDigits}${localDigits}`;
-  if (localDigits.length < 6 || combined.length < 8 || combined.length > 15) {
-    return {
-      ok: false,
-      error: 'Enter a valid mobile number (8–15 digits including country code).',
-    };
-  }
-
-  return { ok: true, e164: `+${combined}` };
+  return { ok: true, e164 };
 }
 
-/**
- * Checks whether a user's HydCircle profile has completed all required onboarding fields:
- * public `@username` (>= 3 chars), private `full_name`, `dob`, `gender`, and at least 1 interest.
- */
 export function isProfileComplete(
   profile: Partial<Profile> | null | undefined
 ): boolean {
   if (!profile) return false;
+  if (!profile.profile_completed) return false;
+  if (!profile.username || profile.username.trim().length < 3) return false;
+  if (!Array.isArray(profile.interests) || profile.interests.length < 1) {
+    return false;
+  }
+  return true;
+}
 
-  const username = (profile.username ?? '').trim();
-  const fullName = (profile.full_name ?? '').trim();
-  const dob = (profile.dob ?? '').trim();
-  const gender = (profile.gender ?? '').trim();
-  const interests = Array.isArray(profile.interests) ? profile.interests : [];
+export function sanitizeInternalRedirect(
+  next: string | null | undefined,
+  fallback = '/'
+): string {
+  if (typeof next !== 'string') return fallback;
+  const trimmed = next.trim();
+  if (!trimmed) return fallback;
 
-  return (
-    username.length >= 3 &&
-    fullName.length > 0 &&
-    dob.length > 0 &&
-    gender.length > 0 &&
-    interests.length > 0
-  );
+  // Must begin with a single leading slash, never `//`, `/\`, control chars, or backslashes
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\u0000-\u001F\u007F]/.test(trimmed)
+  ) {
+    return fallback;
+  }
+
+  try {
+    const parsed = new URL(trimmed, 'https://hydcircle.local');
+    if (parsed.origin !== 'https://hydcircle.local') {
+      return fallback;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return fallback;
+  }
+}
+
+export interface AuthProviderAvailability {
+  google: boolean;
+  facebook: boolean;
+  instagram: boolean;
+  phone: boolean;
+  anySocialEnabled: boolean;
+  isDevelopment: boolean;
+}
+
+export function getAuthProviderAvailability(): AuthProviderAvailability {
+  const google = process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED === 'true';
+  const facebook = process.env.NEXT_PUBLIC_FACEBOOK_AUTH_ENABLED === 'true';
+  const instagram = process.env.NEXT_PUBLIC_INSTAGRAM_ENABLED === 'true';
+  const phone = isFirebasePhoneConfigured();
+  const isDevelopment = process.env.NODE_ENV === 'development';
+
+  return {
+    google,
+    facebook,
+    instagram,
+    phone,
+    anySocialEnabled: google || facebook || instagram,
+    isDevelopment,
+  };
 }

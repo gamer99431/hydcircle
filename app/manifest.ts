@@ -4,13 +4,12 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'HydCircle',
     short_name: 'HydCircle',
-    description:
-      'Connect with Hyderabad techies, AI builders, startups, foodies, gamers, and local circles.',
+    description: "Hyderabad's Live Community",
     start_url: '/',
     display: 'standalone',
-    background_color: '#0c0f17',
-    theme_color: '#7c3aed',
-    orientation: 'portrait',
+    background_color: '#0f131f',
+    theme_color: '#6d28d9',
+    orientation: 'portrait-primary',
     icons: [
       {
         src: '/icons/icon-192.png',

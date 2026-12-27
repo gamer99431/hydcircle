@@ -4,61 +4,67 @@ import { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
-  readonly platforms: string[];
   prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const DISMISS_KEY = 'hc_pwa_install_dismissed';
+const DISMISS_KEY = 'hydcircle_pwa_install_dismissed';
 
-export function PwaRegistrar() {
-  const [installPrompt, setInstallPrompt] =
+export default function PwaRegistrar() {
+  const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-        // ignore SW registration failure in unsupported/private contexts
-      });
-    }
-
-    function handleBeforeInstallPrompt(event: Event) {
-      event.preventDefault();
-      try {
-        if (sessionStorage.getItem(DISMISS_KEY) === '1') {
-          setDismissed(true);
-          return;
-        }
-      } catch {
-        // ignore storage errors
+    try {
+      if (sessionStorage.getItem(DISMISS_KEY) === '1') {
+        const t = window.setTimeout(() => setDismissed(true), 0);
+        return () => window.clearTimeout(t);
       }
-      setInstallPrompt(event as BeforeInstallPromptEvent);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const isSupportedOrigin =
+      window.location.protocol === 'https:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    if ('serviceWorker' in navigator && isSupportedOrigin) {
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .catch(() => {});
     }
 
-    function handleAppInstalled() {
-      setInstallPrompt(null);
+    function onBeforeInstallPrompt(e: Event) {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
     }
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
+    function onAppInstalled() {
+      setDeferredPrompt(null);
+    }
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    window.addEventListener('appinstalled', onAppInstalled);
 
     return () => {
-      window.removeEventListener(
-        'beforeinstallprompt',
-        handleBeforeInstallPrompt
-      );
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', onAppInstalled);
     };
   }, []);
 
-  async function handleInstallClick() {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    const { outcome } = await installPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setInstallPrompt(null);
-    }
+  if (!deferredPrompt || dismissed) return null;
+
+  async function handleInstall() {
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    await deferredPrompt.userChoice.catch(() => {});
+    setDeferredPrompt(null);
   }
 
   function handleDismiss() {
@@ -70,29 +76,26 @@ export function PwaRegistrar() {
     }
   }
 
-  if (!installPrompt || dismissed) return null;
-
   return (
-    <div
-      role="region"
-      aria-label="Install HydCircle App"
-      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-5 left-3 z-40 max-w-[calc(100vw-24px)] flex items-center gap-1.5 px-3 py-1 rounded-2xl bg-[var(--hc-surface)] border border-[var(--hc-accent-border)] shadow-xl"
-    >
+    <div className="fixed bottom-20 lg:bottom-5 left-4 z-40 flex items-center gap-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)]/95 px-3.5 py-2.5 shadow-xl backdrop-blur-md">
       <button
         type="button"
-        onClick={() => void handleInstallClick()}
-        className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--hc-accent)] hover:opacity-85 cursor-pointer"
+        onClick={() => void handleInstall()}
+        className="inline-flex min-h-[36px] items-center gap-2 text-xs font-extrabold text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
       >
-        <Download className="w-3.5 h-3.5 shrink-0" />
-        <span>Install HydCircle App</span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent)] text-white">
+          <Download className="h-3.5 w-3.5" />
+        </span>
+        <span>Install HydCircle</span>
       </button>
+
       <button
         type="button"
-        onClick={handleDismiss}
         aria-label="Dismiss install prompt"
-        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg text-[var(--hc-muted)] hover:bg-[var(--hc-surface-2)] cursor-pointer"
+        onClick={handleDismiss}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
       >
-        <X className="w-3.5 h-3.5" />
+        <X className="h-3.5 w-3.5" />
       </button>
     </div>
   );

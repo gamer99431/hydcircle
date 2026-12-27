@@ -1,24 +1,42 @@
 import type { Metadata, Viewport } from 'next';
-import { Geist, Geist_Mono } from 'next/font/google';
-import { PwaRegistrar } from '@/components/PwaRegistrar';
 import { ThemeHydrator } from '@/components/ThemeHydrator';
+import PwaRegistrar from '@/components/PwaRegistrar';
 import './globals.css';
 
-const geistSans = Geist({
-  variable: '--font-geist-sans',
-  subsets: ['latin'],
-});
+function resolveMetadataBase(): URL {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured);
+    } catch {
+      // fall back to production domain below
+    }
+  }
+  return new URL('https://hydcircle-nine.vercel.app');
+}
 
-const geistMono = Geist_Mono({
-  variable: '--font-geist-mono',
-  subsets: ['latin'],
-});
+const SITE_TITLE = "HydCircle — Hyderabad's Live Community";
+const SITE_DESCRIPTION =
+  "Hyderabad's Live Community — Food, Tech, AI Builders, Startups & Meetups. Connect by @username with 24h stories, topic channels, and custom anime avatars.";
 
 export const metadata: Metadata = {
-  title: 'HydCircle — Hyderabad Community Network',
-  description:
-    'Connect with Hyderabad techies, AI builders, startups, foodies, gamers, and local circles.',
+  metadataBase: resolveMetadataBase(),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
   applicationName: 'HydCircle',
+  openGraph: {
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: '/',
+    siteName: 'HydCircle',
+    locale: 'en_IN',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
@@ -29,33 +47,46 @@ export const metadata: Metadata = {
       { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
       { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
     ],
-    apple: '/icons/icon-192.png',
+    apple: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+    ],
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#7c3aed' },
-    { media: '(prefers-color-scheme: dark)', color: '#0c0f17' },
-  ],
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f4f5fa' },
+    { media: '(prefers-color-scheme: dark)', color: '#0f131f' },
+  ],
 };
 
-export default function RootLayout({ children }: LayoutProps<'/'>) {
+const PRE_HYDRATION_THEME_SCRIPT = `(function(){try{var p=localStorage.getItem('hydcircle_palette');var m=localStorage.getItem('hydcircle_mode');var vp={violet:1,coral:1,gold:1,mint:1};var palette=(p&&vp[p])?p:'violet';var mode=(m==='light'||m==='dark')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.palette=palette;document.documentElement.dataset.mode=mode;}catch(e){document.documentElement.dataset.palette='violet';document.documentElement.dataset.mode='light';}})();`;
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html
       lang="en"
       data-palette="violet"
-      data-theme="violet"
       data-mode="light"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className="h-full antialiased"
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col bg-[var(--hc-bg)] text-[var(--hc-text)] overflow-x-clip">
+      <head>
+        <script
+          dangerouslySetInnerHTML={{ __html: PRE_HYDRATION_THEME_SCRIPT }}
+        />
+      </head>
+      <body className="min-h-full flex flex-col bg-[var(--bg)] text-[var(--text)]">
         <ThemeHydrator />
-        {children}
         <PwaRegistrar />
+        {children}
       </body>
     </html>
   );

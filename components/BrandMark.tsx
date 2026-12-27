@@ -1,76 +1,139 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BRAND_GLYPHS } from '@/lib/constants';
 
-export const BRAND_GLYPHS = ['HC', '💻', '🍛', '🤝', '☕', '🎮'] as const;
+type BrandSize = 'sm' | 'md' | 'lg';
 
 interface BrandMarkProps {
+  onClick?: () => void;
+  size?: BrandSize;
   showWordmark?: boolean;
   className?: string;
 }
 
+const SIZE_CLASSES: Record<
+  BrandSize,
+  {
+    orbitBox: string;
+    innerBox: string;
+    textGlyph: string;
+    emojiGlyph: string;
+    wordmark: string;
+  }
+> = {
+  sm: {
+    orbitBox: 'w-9 h-9',
+    innerBox: 'w-6.5 h-6.5 rounded-lg',
+    textGlyph: 'text-[10px]',
+    emojiGlyph: 'text-[13px]',
+    wordmark: 'text-sm',
+  },
+  md: {
+    orbitBox: 'w-10 h-10',
+    innerBox: 'w-7 h-7 rounded-lg',
+    textGlyph: 'text-[11px]',
+    emojiGlyph: 'text-[14px]',
+    wordmark: 'text-base',
+  },
+  lg: {
+    orbitBox: 'w-12 h-12',
+    innerBox: 'w-8.5 h-8.5 rounded-xl',
+    textGlyph: 'text-xs',
+    emojiGlyph: 'text-base',
+    wordmark: 'text-xl',
+  },
+};
+
 /**
- * Animated HydCircle badge:
- * - Gently floating square HC badge inside a rotating dashed orbit ring + glowing amber dot.
- * - Cycles every 2.4s through ['HC', '💻', '🍛', '🤝', '☕', '🎮'] with a short pop animation.
- * - Shimmering HydCircle wordmark tuned to the active theme's accent variables.
+ * Fixed-dimension animated HydCircle emblem:
+ * - Orbiting dashed accent ring with glowing amber dot.
+ * - Smoothly cycles through ['HC', '💻', '🍛', '🤝', '☕', '🎮'] with zero layout shift.
  */
 export function BrandMark({
+  onClick,
+  size = 'md',
   showWordmark = true,
   className = '',
 }: BrandMarkProps) {
-  const [glyphIndex, setGlyphIndex] = useState(0);
+  const [glyphIdx, setGlyphIdx] = useState(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setGlyphIndex((prev) => (prev + 1) % BRAND_GLYPHS.length);
+      setGlyphIdx((prev) => (prev + 1) % BRAND_GLYPHS.length);
     }, 2400);
     return () => window.clearInterval(timer);
   }, []);
 
-  const currentGlyph = BRAND_GLYPHS[glyphIndex];
-  const isTextGlyph = currentGlyph === 'HC';
+  const glyph = BRAND_GLYPHS[glyphIdx];
+  const isHcText = glyph === 'HC';
+  const dims = SIZE_CLASSES[size];
 
-  return (
-    <span className={`inline-flex items-center gap-2 shrink-0 ${className}`}>
-      {/* Fixed-size floating orbit wrapper prevents layout shift */}
+  const content = (
+    <>
       <span
-        className="relative w-10 h-10 shrink-0 inline-flex items-center justify-center hc-brand-float"
+        className={`relative ${dims.orbitBox} shrink-0 inline-flex items-center justify-center animate-hc-float`}
         aria-hidden="true"
       >
-        {/* Rotating dashed orbit ring + glowing amber satellite dot */}
-        <span className="absolute inset-0 rounded-full border border-dashed border-[var(--hc-accent)]/60 hc-orbit-spin pointer-events-none">
+        {/* Rotating dashed orbit ring + amber satellite */}
+        <span
+          className="absolute inset-0 rounded-full border border-dashed animate-hc-orbit pointer-events-none"
+          style={{ borderColor: 'color-mix(in srgb, var(--accent) 60%, transparent)' }}
+        >
           <span
             className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-amber-400"
-            style={{ boxShadow: '0 0 8px rgba(251, 191, 36, 0.95)' }}
+            style={{ boxShadow: '0 0 8px rgba(251, 191, 36, 0.9)' }}
           />
         </span>
 
-        {/* Square HC / community glyph badge */}
+        {/* Fixed-size inner HC square */}
         <span
-          className="relative w-7 h-7 rounded-lg flex items-center justify-center text-white font-black shadow-xs select-none overflow-hidden"
+          className={`relative ${dims.innerBox} shrink-0 inline-flex items-center justify-center text-white font-black select-none shadow-xs overflow-hidden`}
           style={{
             background:
-              'linear-gradient(135deg, var(--hc-accent), color-mix(in srgb, var(--hc-accent) 72%, #f59e0b))',
+              'linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 74%, #f59e0b))',
           }}
         >
           <span
-            key={glyphIndex}
+            key={glyphIdx}
             data-testid="brand-glyph"
-            className={`hc-glyph-pop leading-none ${
-              isTextGlyph ? 'text-[11px] tracking-tighter' : 'text-[14px]'
+            className={`animate-hc-glyph-pop leading-none ${
+              isHcText ? `${dims.textGlyph} tracking-tighter` : dims.emojiGlyph
             }`}
           >
-            {currentGlyph}
+            {glyph}
           </span>
         </span>
       </span>
 
       {showWordmark && (
-        <span className="hc-wordmark-shimmer font-extrabold text-base tracking-tight leading-none select-none">
+        <span
+          className={`hc-wordmark-gradient font-extrabold ${dims.wordmark} tracking-tight leading-none select-none`}
+        >
           HydCircle
         </span>
       )}
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="HydCircle home and refresh feed"
+        className={`min-h-[40px] inline-flex items-center gap-2 shrink-0 rounded-xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${className}`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <span className={`inline-flex items-center gap-2 shrink-0 ${className}`}>
+      {content}
     </span>
   );
 }
+
+export default BrandMark;

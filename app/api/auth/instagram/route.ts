@@ -1,26 +1,28 @@
-import crypto from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
-import { INSTAGRAM_CSRF_COOKIE } from '@/lib/supabase-session-bridge';
+import { NextResponse, type NextRequest } from 'next/server';
+import { isSupabaseAdminConfigured } from '@/lib/supabase-admin';
+
+const IG_STATE_COOKIE = 'hc_ig_oauth_state';
 
 export async function GET(request: NextRequest) {
-  const origin =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') ||
-    request.nextUrl.origin;
+  const enabled = process.env.NEXT_PUBLIC_INSTAGRAM_ENABLED === 'true';
+  const clientId = process.env.INSTAGRAM_CLIENT_ID?.trim() ?? '';
+  const clientSecret = process.env.INSTAGRAM_CLIENT_SECRET?.trim() ?? '';
 
-  const clientId = process.env.INSTAGRAM_CLIENT_ID?.trim();
-  const clientSecret = process.env.INSTAGRAM_CLIENT_SECRET?.trim();
-
-  if (!clientId || !clientSecret) {
-    return NextResponse.redirect(
-      new URL('/signup?auth_error=instagram_not_configured', origin)
+  if (!enabled || !clientId || !clientSecret || !isSupabaseAdminConfigured()) {
+    const fallbackUrl = new URL('/signup', request.url);
+    fallbackUrl.searchParams.set(
+      'error',
+      'Instagram sign-in is not available right now. Please sign in with email.'
     );
+    const res = NextResponse.redirect(fallbackUrl);
+    res.headers.set('Cache-Control', 'no-store, max-age=0');
+    return res;
   }
 
+  const state = crypto.randomUUID();
   const redirectUri =
     process.env.INSTAGRAM_REDIRECT_URI?.trim() ||
-    `${origin}/api/auth/instagram/callback`;
-
-  const state = crypto.randomBytes(24).toString('hex');
+    new URL('/api/auth/instagram/callback', request.url).toString();
 
   const authorizeUrl = new URL('https://www.instagram.com/oauth/authorize');
   authorizeUrl.searchParams.set('client_id', clientId);
@@ -30,14 +32,13 @@ export async function GET(request: NextRequest) {
   authorizeUrl.searchParams.set('state', state);
 
   const response = NextResponse.redirect(authorizeUrl);
-  response.cookies.set({
-    name: INSTAGRAM_CSRF_COOKIE,
-    value: state,
+  response.headers.set('Cache-Control', 'no-store, max-age=0');
+  response.cookies.set(IG_STATE_COOKIE, state, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
-    path: '/',
     maxAge: 600,
+    path: '/',
   });
 
   return response;

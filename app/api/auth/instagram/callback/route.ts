@@ -1,144 +1,138 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { isSupabaseAdminConfigured } from '@/lib/supabase-admin';
-import {
-  bridgeExternalAuthToSupabase,
-  INSTAGRAM_CSRF_COOKIE,
-} from '@/lib/supabase-session-bridge';
+import { bridgeExternalAuthToSupabase } from '@/lib/supabase-session-bridge';
 
-function redirectWithClearedCookie(url: URL) {
+const IG_STATE_COOKIE = 'hc_ig_oauth_state';
+
+function redirectWithError(request: NextRequest, message: string) {
+  const url = new URL('/signup', request.url);
+  url.searchParams.set('error', message);
   const res = NextResponse.redirect(url);
-  res.cookies.set({
-    name: INSTAGRAM_CSRF_COOKIE,
-    value: '',
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: 0,
-  });
+  res.headers.set('Cache-Control', 'no-store, max-age=0');
+  res.cookies.delete(IG_STATE_COOKIE);
   return res;
 }
 
 export async function GET(request: NextRequest) {
-  const origin =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') ||
-    request.nextUrl.origin;
-
-  const { searchParams } = request.nextUrl;
+  const searchParams = request.nextUrl.searchParams;
   const oauthError = searchParams.get('error');
-  const code = searchParams.get('code')?.trim() || '';
-  const state = searchParams.get('state')?.trim() || '';
-  const expectedState = request.cookies.get(INSTAGRAM_CSRF_COOKIE)?.value || '';
-
   if (oauthError) {
-    return redirectWithClearedCookie(
-      new URL('/signup?auth_error=instagram_cancelled', origin)
+    return redirectWithError(
+      request,
+      'Instagram sign-in was cancelled or denied.'
     );
   }
 
-  // Strict CSRF state verification
-  if (!state || !expectedState || state !== expectedState) {
-    return redirectWithClearedCookie(
-      new URL('/signup?auth_error=instagram_csrf_invalid', origin)
+  const code = searchParams.get('code')?.trim() ?? '';
+  const state = searchParams.get('state')?.trim() ?? '';
+  const cookieState = request.cookies.get(IG_STATE_COOKIE)?.value ?? '';
+
+  if (!code || !state || !cookieState || state !== cookieState) {
+    return redirectWithError(
+      request,
+      'Instagram sign-in session expired. Please try again.'
     );
   }
 
-  const clientId = process.env.INSTAGRAM_CLIENT_ID?.trim();
-  const clientSecret = process.env.INSTAGRAM_CLIENT_SECRET?.trim();
+  const clientId = process.env.INSTAGRAM_CLIENT_ID?.trim() ?? '';
+  const clientSecret = process.env.INSTAGRAM_CLIENT_SECRET?.trim() ?? '';
   if (!clientId || !clientSecret || !isSupabaseAdminConfigured()) {
-    return redirectWithClearedCookie(
-      new URL('/signup?auth_error=instagram_not_configured', origin)
-    );
-  }
-
-  if (!code) {
-    return redirectWithClearedCookie(
-      new URL('/signup?auth_error=instagram_missing_code', origin)
+    return redirectWithError(
+      request,
+      'Instagram sign-in is temporarily unavailable.'
     );
   }
 
   const redirectUri =
     process.env.INSTAGRAM_REDIRECT_URI?.trim() ||
-    `${origin}/api/auth/instagram/callback`;
+    new URL('/api/auth/instagram/callback', request.url).toString();
 
   try {
-    // 1. Exchange authorization code for an Instagram access token
-    const tokenBody = new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      grant_type: 'authorization_code',
-      redirect_uri: redirectUri,
-      code,
-    });
+    const form = new URLSearchParams();
+    form.set('client_id', clientId);
+    form.set('client_secret', clientSecret);
+    form.set('grant_type', 'authorization_code');
+    form.set('redirect_uri', redirectUri);
+    form.set('code', code);
 
-    const tokenRes = await fetch('https://api.instagram.com/oauth/access_token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: tokenBody.toString(),
-    });
+    const tokenRes = await fetch(
+      'https://api.instagram.com/oauth/access_token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      }
+    );
 
     if (!tokenRes.ok) {
-      return redirectWithClearedCookie(
-        new URL('/signup?auth_error=instagram_token_exchange_failed', origin)
+      return redirectWithError(
+        request,
+        'Could not verify Instagram authorization code.'
       );
     }
 
-    const tokenJson = (await tokenRes.json()) as {
+    const tokenData = (await tokenRes.json()) as {
       access_token?: string;
       user_id?: string | number;
     };
 
-    const accessToken = tokenJson.access_token;
+    const accessToken = tokenData.access_token;
     if (!accessToken) {
-      return redirectWithClearedCookie(
-        new URL('/signup?auth_error=instagram_token_missing', origin)
+      return redirectWithError(
+        request,
+        'Instagram did not return an access token.'
       );
     }
 
-    // 2. Fetch Instagram user id and @username
     const profileUrl = new URL('https://graph.instagram.com/me');
-    profileUrl.searchParams.set('fields', 'id,username');
+    profileUrl.searchParams.set('fields', 'id,username,name');
     profileUrl.searchParams.set('access_token', accessToken);
 
-    const profileRes = await fetch(profileUrl);
+    const profileRes = await fetch(profileUrl.toString());
     if (!profileRes.ok) {
-      return redirectWithClearedCookie(
-        new URL('/signup?auth_error=instagram_profile_failed', origin)
+      return redirectWithError(
+        request,
+        'Could not fetch your Instagram account details.'
       );
     }
 
     const igUser = (await profileRes.json()) as {
       id?: string;
       username?: string;
+      name?: string;
     };
 
-    const igId = String(igUser.id ?? tokenJson.user_id ?? '').trim();
-    if (!igId) {
-      return redirectWithClearedCookie(
-        new URL('/signup?auth_error=instagram_profile_incomplete', origin)
+    const externalId = String(igUser.id ?? tokenData.user_id ?? '').trim();
+    if (!externalId) {
+      return redirectWithError(
+        request,
+        'Instagram account identifier was missing.'
       );
     }
 
-    // 3. Bridge into Supabase Auth and redirect to unified /auth/callback
     const bridged = await bridgeExternalAuthToSupabase({
       provider: 'instagram',
-      externalId: igId,
-      syntheticEmail: `ig.${igId}@instagram.hydcircle.app`,
+      externalId,
       instagramUsername: igUser.username,
+      fullName: igUser.name,
     });
 
-    const callbackUrl = new URL('/auth/callback', origin);
+    const callbackUrl = new URL('/auth/callback', request.url);
     callbackUrl.searchParams.set('token_hash', bridged.tokenHash);
     callbackUrl.searchParams.set('type', 'magiclink');
     callbackUrl.searchParams.set('provider', 'instagram');
     if (igUser.username) {
-      callbackUrl.searchParams.set('ig_user', igUser.username);
+      callbackUrl.searchParams.set('ig_username', igUser.username);
     }
 
-    return redirectWithClearedCookie(callbackUrl);
+    const res = NextResponse.redirect(callbackUrl);
+    res.headers.set('Cache-Control', 'no-store, max-age=0');
+    res.cookies.delete(IG_STATE_COOKIE);
+    return res;
   } catch {
-    return redirectWithClearedCookie(
-      new URL('/signup?auth_error=instagram_bridge_failed', origin)
+    return redirectWithError(
+      request,
+      'Something went wrong completing Instagram sign-in.'
     );
   }
 }
