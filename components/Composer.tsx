@@ -10,6 +10,7 @@ import {
   Gamepad2,
   Hash,
   Image as ImageIcon,
+  Infinity as InfinityIcon,
   Loader2,
   Mic,
   Plus,
@@ -38,6 +39,7 @@ import { supabase } from '@/lib/supabase';
 import type {
   Channel,
   Post,
+  PostAudience,
   PostPayload,
   PostType,
   PostVisibility,
@@ -48,7 +50,9 @@ interface ComposerProps {
   username: string;
   avatarUrl: string | null;
   avatarIcon: string;
-  visibility: PostVisibility;
+  visibility?: PostVisibility;
+  initialAudience?: PostAudience;
+  onAudienceChange?: (audience: PostAudience) => void;
   channels: Pick<Channel, 'slug' | 'name'>[];
   activeChannelFilter?: string | null;
   externalPrefill?: { id: string; text: string } | null;
@@ -74,7 +78,9 @@ export default function Composer({
   username,
   avatarUrl,
   avatarIcon,
-  visibility,
+  visibility = 'public',
+  initialAudience,
+  onAudienceChange,
   channels,
   activeChannelFilter,
   externalPrefill = null,
@@ -90,6 +96,9 @@ export default function Composer({
   const recorderStreamRef = useRef<MediaStream | null>(null);
   const voicePreviewObjectUrlRef = useRef<string | null>(null);
 
+  const [audience, setAudience] = useState<PostAudience>(
+    initialAudience ?? visibility
+  );
   const [content, setContent] = useState('');
   const [mode, setMode] = useState<ComposerMode>('text');
   const [showEmojis, setShowEmojis] = useState(false);
@@ -220,6 +229,11 @@ export default function Composer({
     setSpotName('');
     setDishName('');
     setError('');
+  }
+
+  function handleAudienceChange(next: PostAudience) {
+    setAudience(next);
+    onAudienceChange?.(next);
   }
 
   function insertInlineChannel(slug: string) {
@@ -504,10 +518,8 @@ export default function Composer({
     const nowIso = new Date().toISOString();
 
     if (isLocalPreview) {
-      const localPost: Post = {
-        id: `local-${crypto.randomUUID()}`,
+      const localPostBase = {
         author_id: userId,
-        visibility,
         post_type: postType,
         content: content.trim(),
         media_url: finalMediaUrl,
@@ -519,38 +531,67 @@ export default function Composer({
         created_at: nowIso,
         updated_at: nowIso,
       };
+      const localPosts: Post[] =
+        audience === 'both'
+          ? [
+              {
+                id: `local-${crypto.randomUUID()}`,
+                visibility: 'public',
+                ...localPostBase,
+              },
+              {
+                id: `local-${crypto.randomUUID()}`,
+                visibility: 'private',
+                ...localPostBase,
+              },
+            ]
+          : [
+              {
+                id: `local-${crypto.randomUUID()}`,
+                visibility: audience,
+                ...localPostBase,
+              },
+            ];
       setContent('');
       resetAttachments();
-      onPostCreated(localPost);
+      localPosts.forEach((post) => onPostCreated(post));
       onNotify(
-        visibility === 'private'
-          ? 'Posted to Friends!'
-          : 'Published to Public Feed!',
+        audience === 'both'
+          ? 'Posted to both Public & Friends feeds!'
+          : audience === 'private'
+            ? 'Posted to Friends!'
+            : 'Published to Public Feed!',
         'success'
       );
       return;
     }
 
     setSubmitting(true);
+    const postBase = {
+      author_id: userId,
+      post_type: postType,
+      content: content.trim(),
+      media_url: finalMediaUrl,
+      media_type: finalMediaType,
+      payload,
+      hashtags,
+      mentions,
+    };
+    const postRows =
+      audience === 'both'
+        ? [
+            { ...postBase, visibility: 'public' as const },
+            { ...postBase, visibility: 'private' as const },
+          ]
+        : [{ ...postBase, visibility: audience }];
     const { data, error: insertErr } = await supabase
       .from('posts')
-      .insert({
-        author_id: userId,
-        visibility,
-        post_type: postType,
-        content: content.trim(),
-        media_url: finalMediaUrl,
-        media_type: finalMediaType,
-        payload,
-        hashtags,
-        mentions,
-      })
-      .select('*')
-      .single();
+      .insert(postRows)
+      .select('*');
 
     setSubmitting(false);
 
-    if (insertErr || !data) {
+    if (insertErr || !data || data.length === 0) {
       const msg = insertErr?.message || 'Could not publish your post.';
       setError(msg);
       onNotify(msg, 'error');
@@ -559,11 +600,14 @@ export default function Composer({
 
     setContent('');
     resetAttachments();
-    onPostCreated(data as Post);
+    const createdPosts = data as Post[];
+    createdPosts.forEach((created) => onPostCreated(created));
     onNotify(
-      visibility === 'private'
-        ? 'Posted to Friends!'
-        : 'Published to Public Feed!',
+      audience === 'both'
+        ? 'Posted to both Public & Friends feeds!'
+        : audience === 'private'
+          ? 'Posted to Friends!'
+          : 'Published to Public Feed!',
       'success'
     );
   }
@@ -573,35 +617,76 @@ export default function Composer({
       onSubmit={(e) => void handlePublish(e)}
       className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-3.5"
     >
-      {/* Top Composer Identity + Feed Scope Badge (No dropdowns) */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <UserAvatar
-            avatarUrl={avatarUrl}
-            avatarIcon={avatarIcon}
-            username={username}
-            size="sm"
-          />
-          <span className="truncate text-sm font-bold text-[var(--text)]">
-            @{username}
-          </span>
+      {/* Top Composer Identity + 3-way Audience Switcher */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <UserAvatar
+              avatarUrl={avatarUrl}
+              avatarIcon={avatarIcon}
+              username={username}
+              size="sm"
+            />
+            <span className="truncate text-sm font-bold text-[var(--text)]">
+              @{username}
+            </span>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Post audience"
+            className="inline-flex shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => handleAudienceChange('public')}
+              aria-pressed={audience === 'public'}
+              className={`min-h-[30px] rounded-full px-2.5 sm:px-3 text-xs font-bold transition cursor-pointer ${
+                audience === 'public'
+                  ? 'bg-[var(--text)] text-[var(--bg)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              Public
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAudienceChange('both')}
+              aria-label="Both Public and Friends"
+              title="Post to both Public & Friends"
+              aria-pressed={audience === 'both'}
+              className={`inline-flex min-h-[30px] min-w-[32px] items-center justify-center rounded-full px-2 text-xs font-bold transition cursor-pointer ${
+                audience === 'both'
+                  ? 'bg-[var(--text)] text-[var(--bg)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <InfinityIcon className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAudienceChange('private')}
+              aria-pressed={audience === 'private'}
+              className={`min-h-[30px] rounded-full px-2.5 sm:px-3 text-xs font-bold transition cursor-pointer ${
+                audience === 'private'
+                  ? 'bg-[var(--text)] text-[var(--bg)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              Friends
+            </button>
+          </div>
         </div>
 
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-            visibility === 'private'
-              ? 'bg-emerald-500/14 text-[var(--success)] border border-emerald-500/30'
-              : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-          }`}
-        >
-          <span>
-            {visibility === 'private' ? 'Friends Only' : 'Public Feed'}
-          </span>
-        </span>
+        {audience === 'both' && (
+          <p className="text-right text-[11px] font-medium text-[var(--text-muted)]">
+            Posts to both Public & Friends feeds
+          </p>
+        )}
       </div>
 
       {/* Active channel quick-tag helper (1-tap pill, never a dropdown) */}
-      {visibility === 'public' &&
+      {audience !== 'private' &&
         activeChannelFilter &&
         !hashtags.includes(activeChannelFilter) && (
           <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 px-3 py-2 text-xs">
@@ -630,9 +715,11 @@ export default function Composer({
           onChange={(e) => setContent(e.target.value)}
           rows={3}
           placeholder={
-            visibility === 'private'
+            audience === 'private'
               ? 'Share an update, photo, poll, or weekend plan with your Friends… (use @username to mention)'
-              : "What's happening in Hyderabad? Type #biryani-hunt or @username inline…"
+              : audience === 'both'
+                ? 'Share with both Public & Friends… (use @username to mention)'
+                : "What's happening in Hyderabad? Type #biryani-hunt or @username inline…"
           }
           className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 text-base sm:text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
         />
@@ -1314,7 +1401,13 @@ export default function Composer({
           ) : (
             <>
               <Send className="h-3.5 w-3.5" />
-              <span>{visibility === 'private' ? 'Post to Friends' : 'Post'}</span>
+              <span>
+                {audience === 'private'
+                  ? 'Post to Friends'
+                  : audience === 'both'
+                    ? 'Post to Both'
+                    : 'Post'}
+              </span>
             </>
           )}
         </button>

@@ -12,6 +12,7 @@ export type AuthProvider =
 export type PresenceStatus = 'online' | 'away' | 'offline';
 export type DmPolicy = 'request' | 'everyone';
 export type PostVisibility = 'public' | 'private';
+export type PostAudience = PostVisibility | 'both';
 
 export type PostType =
   | 'text'

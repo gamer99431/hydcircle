@@ -15,6 +15,7 @@ import {
   Hash,
   Home,
   Image as ImageIcon,
+  Infinity as InfinityIcon,
   LogOut,
   MessageCircle,
   Mic,
@@ -60,6 +61,7 @@ import type {
   Message,
   PollVote,
   Post,
+  PostAudience,
   PostLike,
   PresenceStatus,
   Profile,
@@ -144,9 +146,12 @@ export default function HydCircleApp({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
-  const [createVisibility, setCreateVisibility] = useState<'public' | 'private'>(
-    'public'
-  );
+  const [createVisibility, setCreateVisibility] =
+    useState<PostAudience>('public');
+  const [storyCreatorRequest, setStoryCreatorRequest] = useState<{
+    id: string;
+    audience: PostAudience;
+  } | null>(null);
   const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
@@ -451,12 +456,12 @@ export default function HydCircleApp({
   ) {
     setCreateSheetOpen(false);
     if (action.id === 'story') {
-      setActiveTab(createVisibility);
+      setActiveTab('public');
+      setStoryCreatorRequest({
+        id: crypto.randomUUID(),
+        audience: createVisibility,
+      });
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      notify(
-        'Tap "Your Story" at the top to capture or upload a 24h story.',
-        'info'
-      );
       return;
     }
     if (action.prefill) {
@@ -922,6 +927,8 @@ export default function HydCircleApp({
             <MomentsBar
               stories={stories}
               visibility="public"
+              openCreatorRequest={storyCreatorRequest}
+              onOpenCreatorRequestHandled={() => setStoryCreatorRequest(null)}
               currentUserId={profile.id}
               currentUsername={profile.username}
               currentUserAvatarUrl={profile.avatar_url}
@@ -1563,39 +1570,66 @@ export default function HydCircleApp({
           >
             <div className="mx-auto h-1 w-10 rounded-full bg-[var(--border)] sm:hidden" />
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="mx-auto inline-flex rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  role="group"
+                  aria-label="Post audience"
+                  className="mx-auto inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCreateVisibility('public')}
+                    aria-pressed={createVisibility === 'public'}
+                    className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
+                      createVisibility === 'public'
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Public
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateVisibility('both')}
+                    aria-label="Both Public and Friends"
+                    title="Post to both Public & Friends"
+                    aria-pressed={createVisibility === 'both'}
+                    className={`inline-flex min-h-[34px] min-w-[38px] items-center justify-center rounded-full px-2.5 text-xs font-bold transition cursor-pointer ${
+                      createVisibility === 'both'
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <InfinityIcon className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateVisibility('private')}
+                    aria-pressed={createVisibility === 'private'}
+                    className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
+                      createVisibility === 'private'
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Friends
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setCreateVisibility('public')}
-                  className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
-                    createVisibility === 'public'
-                      ? 'bg-[var(--text)] text-[var(--bg)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
+                  onClick={() => setCreateSheetOpen(false)}
+                  aria-label="Close create sheet"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] cursor-pointer"
                 >
-                  Public
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCreateVisibility('private')}
-                  className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
-                    createVisibility === 'private'
-                      ? 'bg-[var(--text)] text-[var(--bg)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  Friends
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setCreateSheetOpen(false)}
-                aria-label="Close create sheet"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              {createVisibility === 'both' && (
+                <p className="text-center text-[11px] leading-tight text-[var(--text-muted)]">
+                  Posts to both Public & Friends feeds
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -1634,21 +1668,14 @@ export default function HydCircleApp({
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-extrabold text-[var(--text)]">
-                  Create {createVisibility === 'private' ? 'Friends' : 'Public'}{' '}
+                  Create{' '}
+                  {createVisibility === 'private'
+                    ? 'Friends'
+                    : createVisibility === 'both'
+                      ? 'Public + Friends'
+                      : 'Public'}{' '}
                   Post
                 </h2>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCreateVisibility((v) =>
-                      v === 'public' ? 'private' : 'public'
-                    )
-                  }
-                  className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-                >
-                  Switch to{' '}
-                  {createVisibility === 'private' ? 'Public' : 'Friends'}
-                </button>
               </div>
               <button
                 type="button"
@@ -1665,17 +1692,18 @@ export default function HydCircleApp({
               username={profile.username}
               avatarUrl={profile.avatar_url}
               avatarIcon={profile.avatar_icon}
-              visibility={createVisibility}
+              initialAudience={createVisibility}
+              onAudienceChange={setCreateVisibility}
               channels={channels}
               activeChannelFilter={
-                createVisibility === 'public' ? activeChannel : null
+                createVisibility === 'private' ? null : activeChannel
               }
               externalPrefill={composerPrefill}
               isLocalPreview={isLocalPreview}
               onPostCreated={(created) => {
                 setPosts((prev) => [created, ...prev]);
                 setComposerModalOpen(false);
-                setActiveTab(createVisibility);
+                setActiveTab(createVisibility === 'private' ? 'private' : 'public');
               }}
               onNotify={notify}
             />
