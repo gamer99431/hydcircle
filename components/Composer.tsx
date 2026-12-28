@@ -1304,7 +1304,7 @@ export default function Composer({
         <button
           type="submit"
           disabled={submitting || uploading || recordingVoice}
-          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs sm:text-sm font-bold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
         >
           {submitting || uploading ? (
             <>

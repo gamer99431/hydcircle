@@ -348,7 +348,7 @@ export default function ProfileView({
           onError={(msg) => msg && onNotify(msg, 'error')}
         />
 
-        {/* Appearance: 4 Theme Palettes + Light/Dark Toggle */}
+        {/* Appearance: Black & White default + optional accent palettes + Light/Dark Toggle */}
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[var(--text)]">
@@ -364,11 +364,18 @@ export default function ProfileView({
                 key={p.id}
                 type="button"
                 onClick={() => setHydCirclePalette(p.id)}
-                className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer ${
+                  p.id === 'mono' ? 'col-span-2' : ''
+                }`}
               >
                 <span
-                  className="h-4 w-4 shrink-0 rounded-full"
-                  style={{ backgroundColor: p.darkSwatch }}
+                  className="h-4 w-4 shrink-0 rounded-full border border-[var(--border)]"
+                  style={{
+                    background:
+                      p.id === 'mono'
+                        ? 'linear-gradient(135deg, #000000 50%, #ffffff 50%)'
+                        : p.darkSwatch,
+                  }}
                 />
                 <span className="truncate">{p.name}</span>
               </button>
@@ -398,7 +405,7 @@ export default function ProfileView({
                 onClick={() => setIsPrivate(false)}
                 className={`min-h-[36px] rounded-lg text-xs font-bold cursor-pointer ${
                   !isPrivate
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)]'
                 }`}
               >
@@ -409,7 +416,7 @@ export default function ProfileView({
                 onClick={() => setIsPrivate(true)}
                 className={`min-h-[36px] rounded-lg text-xs font-bold cursor-pointer ${
                   isPrivate
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)]'
                 }`}
               >
@@ -430,7 +437,7 @@ export default function ProfileView({
                   onClick={() => setDmPolicy(opt.id)}
                   className={`min-h-[36px] rounded-lg text-xs font-bold cursor-pointer ${
                     dmPolicy === opt.id
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                       : 'text-[var(--text-muted)]'
                   }`}
                 >
@@ -630,7 +637,7 @@ export default function ProfileView({
         <button
           type="submit"
           disabled={savingProfile}
-          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
         >
           {savingProfile ? (
             <>
@@ -665,7 +672,7 @@ export default function ProfileView({
                 onClick={() => setMyPostsFilter(f.id)}
                 className={`min-h-[32px] rounded-lg px-2.5 text-xs font-bold cursor-pointer ${
                   myPostsFilter === f.id
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -753,7 +760,7 @@ export default function ProfileView({
                             onClick={() => setEditVisibility('public')}
                             className={`min-h-[32px] rounded-lg px-2.5 font-bold cursor-pointer ${
                               editVisibility === 'public'
-                                ? 'bg-[var(--accent)] text-white'
+                                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                                 : 'text-[var(--text-muted)]'
                             }`}
                           >
@@ -764,7 +771,7 @@ export default function ProfileView({
                             onClick={() => setEditVisibility('private')}
                             className={`min-h-[32px] rounded-lg px-2.5 font-bold cursor-pointer ${
                               editVisibility === 'private'
-                                ? 'bg-[var(--accent)] text-white'
+                                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                                 : 'text-[var(--text-muted)]'
                             }`}
                           >
@@ -783,7 +790,7 @@ export default function ProfileView({
                           <button
                             type="button"
                             onClick={() => void handleSavePostEdit(p)}
-                            className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                            className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                           >
                             Save
                           </button>

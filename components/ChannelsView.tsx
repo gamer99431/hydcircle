@@ -170,7 +170,7 @@ export default function ChannelsView({
               setError('');
               setModalOpen(true);
             }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>Create Channel</span>
@@ -386,7 +386,7 @@ export default function ChannelsView({
               <button
                 type="submit"
                 disabled={creating}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-60 cursor-pointer"
               >
                 {creating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>Create #{effectiveSlug || 'channel'}</span>

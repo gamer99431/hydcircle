@@ -83,7 +83,7 @@ export default function PwaRegistrar() {
         onClick={() => void handleInstall()}
         className="inline-flex min-h-[36px] items-center gap-2 text-xs font-extrabold text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
       >
-        <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent)] text-white">
+        <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)]">
           <Download className="h-3.5 w-3.5" />
         </span>
         <span>Install HydCircle</span>

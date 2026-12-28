@@ -461,7 +461,7 @@ export default function PeopleView({
               <button
                 type="button"
                 onClick={() => void handleRespondRequest(rel, 'accepted')}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-white cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
               >
                 <Check className="h-3.5 w-3.5" />
                 <span>Accept</span>
@@ -483,7 +483,7 @@ export default function PeopleView({
                 onClick={() =>
                   void handleSendRequest(member.id, member.username)
                 }
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-white hover:opacity-95 cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95 cursor-pointer"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 <span>Add Friend</span>
@@ -597,7 +597,7 @@ export default function PeopleView({
             onClick={() => setSubTab('discover')}
             className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
               subTab === 'discover'
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}
           >
@@ -610,7 +610,7 @@ export default function PeopleView({
             onClick={() => setSubTab('friends')}
             className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
               subTab === 'friends'
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}
           >
@@ -623,7 +623,7 @@ export default function PeopleView({
             onClick={() => setSubTab('requests')}
             className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
               subTab === 'requests'
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}
           >
@@ -636,7 +636,7 @@ export default function PeopleView({
             onClick={() => setSubTab('blocked')}
             className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
               subTab === 'blocked'
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}
           >
@@ -771,7 +771,7 @@ export default function PeopleView({
                         onClick={() =>
                           void handleRespondRequest(req, 'accepted')
                         }
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-white cursor-pointer"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                       >
                         <Check className="h-3.5 w-3.5" />
                         <span>Accept</span>

@@ -306,7 +306,7 @@ export default function AdminTeamTab({
                       setRoleNote('');
                       setPendingRoleChange({ target: m, nextRole: targetRole });
                     }}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                   >
                     <UserPlus className="h-3.5 w-3.5" />
                     <span>Make {targetMeta.label}</span>
@@ -386,7 +386,7 @@ export default function AdminTeamTab({
               <button
                 type="submit"
                 disabled={submitting}
-                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-60 cursor-pointer"
               >
                 {submitting ? 'Updating…' : 'Confirm Role Update'}
               </button>

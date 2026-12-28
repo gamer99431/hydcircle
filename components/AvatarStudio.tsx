@@ -145,7 +145,7 @@ export default function AvatarStudio({
                 onClick={() => switchBaseModel('male')}
                 className={`min-h-[38px] rounded-lg text-xs font-bold transition cursor-pointer ${
                   config.baseModel === 'male'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -156,7 +156,7 @@ export default function AvatarStudio({
                 onClick={() => switchBaseModel('female')}
                 className={`min-h-[38px] rounded-lg text-xs font-bold transition cursor-pointer ${
                   config.baseModel === 'female'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -198,7 +198,7 @@ export default function AvatarStudio({
               onClick={() => setTab(item.id)}
               className={`min-h-[38px] rounded-lg px-1.5 text-xs font-bold transition cursor-pointer ${
                 tab === item.id
-                  ? 'bg-[var(--accent)] text-white'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)]'
               }`}
             >
@@ -525,7 +525,7 @@ export default function AvatarStudio({
             type="button"
             data-testid="save-custom-avatar"
             onClick={handleSave}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-5 text-xs sm:text-sm font-extrabold text-white hover:opacity-95 cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-5 text-xs sm:text-sm font-extrabold text-[var(--accent-contrast)] hover:opacity-95 cursor-pointer"
           >
             <Check className="h-4 w-4" />
             <span>Save Avatar</span>

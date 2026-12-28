@@ -22,9 +22,9 @@ function subscribeTheme(onStoreChange: () => void) {
 }
 
 function getPaletteSnapshot(): PaletteId {
-  if (typeof document === 'undefined') return 'violet';
+  if (typeof document === 'undefined') return 'mono';
   const attr = document.documentElement.dataset.palette;
-  return isValidPalette(attr) ? attr : 'violet';
+  return isValidPalette(attr) ? attr : 'mono';
 }
 
 function getModeSnapshot(): ThemeMode {
@@ -53,7 +53,7 @@ export function ThemeToggle({
   const palette = useSyncExternalStore(
     subscribeTheme,
     getPaletteSnapshot,
-    () => 'violet'
+    () => 'mono'
   );
   const mode = useSyncExternalStore(
     subscribeTheme,
@@ -89,7 +89,7 @@ export function ThemeToggle({
                 }`}
               >
                 <span
-                  className="w-4 h-4 rounded-full block"
+                  className="w-4 h-4 rounded-full block border border-[var(--border)]"
                   style={{ backgroundColor: swatch }}
                 />
               </button>

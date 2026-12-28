@@ -20,7 +20,7 @@ export default function OpenGraphImage() {
           justifyContent: 'space-between',
           padding: '64px 72px',
           background:
-            'linear-gradient(135deg, #0f131f 0%, #1a1f36 52%, #2b1d52 100%)',
+            'linear-gradient(135deg, #0c1014 0%, #14181d 55%, #25292e 100%)',
           color: '#f8fafc',
           fontFamily: 'sans-serif',
         }}
@@ -46,15 +46,15 @@ export default function OpenGraphImage() {
                 width: '76px',
                 height: '76px',
                 borderRadius: '22px',
-                background: 'linear-gradient(135deg, #7c3aed 0%, #ec4899 100%)',
+                background: 'linear-gradient(135deg, #ffffff 0%, #d4d4d8 100%)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontSize: '34px',
                 fontWeight: 900,
                 letterSpacing: '-1px',
-                color: '#ffffff',
-                boxShadow: '0 14px 32px rgba(124, 58, 237, 0.45)',
+                color: '#000000',
+                boxShadow: '0 14px 32px rgba(255, 255, 255, 0.14)',
               }}
             >
               HC
@@ -79,7 +79,7 @@ export default function OpenGraphImage() {
                 style={{
                   fontSize: '18px',
                   fontWeight: 600,
-                  color: '#c4b5fd',
+                  color: '#a8a8a8',
                 }}
               >
                 @username privacy-first community

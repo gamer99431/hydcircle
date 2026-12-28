@@ -1,4 +1,4 @@
-export type PaletteId = 'violet' | 'coral' | 'gold' | 'mint';
+export type PaletteId = 'mono' | 'violet' | 'coral' | 'gold' | 'mint';
 export type ThemeMode = 'light' | 'dark';
 
 export type UserRole = 'founder' | 'co_founder' | 'admin' | 'member';

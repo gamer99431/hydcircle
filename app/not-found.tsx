@@ -38,7 +38,7 @@ export default function NotFoundPage() {
           <div className="pt-2">
             <Link
               href="/"
-              className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 text-sm font-bold text-white hover:opacity-95"
+              className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 text-sm font-bold text-[var(--accent-contrast)] hover:opacity-95"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Back to HydCircle</span>

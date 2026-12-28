@@ -58,12 +58,12 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: 'cover',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f4f5fa' },
-    { media: '(prefers-color-scheme: dark)', color: '#0f131f' },
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#0c1014' },
   ],
 };
 
-const PRE_HYDRATION_THEME_SCRIPT = `(function(){try{var p=localStorage.getItem('hydcircle_palette');var m=localStorage.getItem('hydcircle_mode');var vp={violet:1,coral:1,gold:1,mint:1};var palette=(p&&vp[p])?p:'violet';var mode=(m==='light'||m==='dark')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.palette=palette;document.documentElement.dataset.mode=mode;}catch(e){document.documentElement.dataset.palette='violet';document.documentElement.dataset.mode='light';}})();`;
+const PRE_HYDRATION_THEME_SCRIPT = `(function(){try{var p=localStorage.getItem('hydcircle_palette_v2');var m=localStorage.getItem('hydcircle_mode');var vp={mono:1,violet:1,coral:1,gold:1,mint:1};var palette=(p&&vp[p])?p:'mono';var mode=(m==='light'||m==='dark')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.palette=palette;document.documentElement.dataset.mode=mode;}catch(e){document.documentElement.dataset.palette='mono';document.documentElement.dataset.mode='light';}})();`;
 
 export default function RootLayout({
   children,
@@ -73,7 +73,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      data-palette="violet"
+      data-palette="mono"
       data-mode="light"
       className="h-full antialiased"
       suppressHydrationWarning

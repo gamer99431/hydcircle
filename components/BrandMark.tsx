@@ -81,17 +81,21 @@ export function BrandMark({
           style={{ borderColor: 'color-mix(in srgb, var(--accent) 60%, transparent)' }}
         >
           <span
-            className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-amber-400"
-            style={{ boxShadow: '0 0 8px rgba(251, 191, 36, 0.9)' }}
+            className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full"
+            style={{
+              backgroundColor: 'var(--accent)',
+              boxShadow:
+                '0 0 8px color-mix(in srgb, var(--accent) 70%, transparent)',
+            }}
           />
         </span>
 
         {/* Fixed-size inner HC square */}
         <span
-          className={`relative ${dims.innerBox} shrink-0 inline-flex items-center justify-center text-white font-black select-none shadow-xs overflow-hidden`}
+          className={`relative ${dims.innerBox} shrink-0 inline-flex items-center justify-center text-[var(--accent-contrast)] font-black select-none shadow-xs overflow-hidden`}
           style={{
             background:
-              'linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 74%, #f59e0b))',
+              'linear-gradient(135deg, var(--accent), var(--brand-end))',
           }}
         >
           <span

@@ -662,7 +662,7 @@ export default function MomentsBar({
               ) : (
                 <span>{currentUserAvatarIcon || '🦊'}</span>
               )}
-              <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xs">
+              <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs">
                 <Camera className="h-3 w-3" />
               </span>
             </span>
@@ -696,7 +696,7 @@ export default function MomentsBar({
                   className="flex h-14 w-14 items-center justify-center rounded-2xl p-[2.5px] transition group-hover:scale-105"
                   style={{
                     background:
-                      'linear-gradient(135deg, var(--accent), #f59e0b)',
+                      'linear-gradient(135deg, var(--accent), var(--brand-end))',
                   }}
                 >
                   <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-[13px] bg-[var(--surface)] text-xl">
@@ -785,7 +785,7 @@ export default function MomentsBar({
                 }}
                 className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   createTab === 'upload'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -800,7 +800,7 @@ export default function MomentsBar({
                 }}
                 className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   createTab === 'camera'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -858,7 +858,7 @@ export default function MomentsBar({
                 <button
                   type="submit"
                   disabled={publishing}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-white disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-[var(--accent-contrast)] disabled:opacity-60 cursor-pointer"
                 >
                   {publishing ? (
                     <>
@@ -904,7 +904,7 @@ export default function MomentsBar({
                     <button
                       type="button"
                       onClick={() => setCreateTab('upload')}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white cursor-pointer"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                     >
                       <ImageIcon className="h-3.5 w-3.5" />
                       <span>Switch to Upload Media</span>
@@ -978,7 +978,7 @@ export default function MomentsBar({
                           type="button"
                           disabled={!cameraReady}
                           onClick={handleStartVideoRecording}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
                         >
                           <Video className="h-4 w-4" />
                           <span>Record 30s Video</span>

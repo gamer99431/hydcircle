@@ -219,7 +219,7 @@ export default function AdminChannelsTab({
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
-          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
         >
           <Plus className="h-4 w-4" />
           <span>Create Channel</span>
@@ -308,7 +308,7 @@ export default function AdminChannelsTab({
                     <button
                       type="button"
                       onClick={() => void handleSaveEdit(ch)}
-                      className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                      className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                     >
                       Save
                     </button>
@@ -393,7 +393,7 @@ export default function AdminChannelsTab({
               </button>
               <button
                 type="submit"
-                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white cursor-pointer"
+                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
               >
                 Create #{effectiveSlug || 'channel'}
               </button>

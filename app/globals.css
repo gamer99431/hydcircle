@@ -2,10 +2,14 @@
 
 /* ============================================================
    HydCircle v2 Design System & Theme Engine
-   4 Palettes: violet | coral | gold | mint
-   2 Modes: light (WCAG AA crisp) | dark (WCAG AA low-glare)
+   Neutral monochrome surfaces in every palette:
+     Light → crisp white surfaces + black text
+     Dark  → Instagram-style near-black surfaces + white text
+   Palettes only change the accent:
+     mono (default Black & White) | violet | coral | gold | mint
    ============================================================ */
 
+/* Light Mode — White & Black (default: Black & White accent) */
 :root,
 :root[data-mode="light"] {
   color-scheme: light;
@@ -14,132 +18,109 @@
   --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", "Courier New", monospace;
 
-  /* Default palette: Midnight Violet (Light) */
-  --bg: #f4f5fa;
+  --bg: #fafafa;
   --surface: #ffffff;
-  --surface-2: #eef0f8;
-  --border: #dfe3f0;
-  --text: #141826;
-  --text-muted: #525d73;
-  --accent: #6d28d9;
-  --accent-soft: rgba(109, 40, 217, 0.12);
-  --accent-text: #5b21b6;
+  --surface-2: #efefef;
+  --border: #dbdbdb;
+  --text: #000000;
+  --text-muted: #737373;
 
-  /* Semantic status colors (Light) */
+  --accent: #000000;
+  --accent-soft: rgba(0, 0, 0, 0.06);
+  --accent-text: #000000;
+  --accent-contrast: #ffffff;
+  --brand-end: #3a3a3a;
+
   --danger: #dc2626;
   --success: #047857;
   --warning: #b45309;
 }
 
-/* Light Palettes */
-:root[data-palette="violet"],
-:root[data-mode="light"][data-palette="violet"] {
-  --bg: #f4f5fa;
-  --surface: #ffffff;
-  --surface-2: #eef0f8;
-  --border: #dfe3f0;
-  --text: #141826;
-  --text-muted: #525d73;
-  --accent: #6d28d9;
-  --accent-soft: rgba(109, 40, 217, 0.12);
-  --accent-text: #5b21b6;
-}
-
-:root[data-palette="coral"],
-:root[data-mode="light"][data-palette="coral"] {
-  --bg: #f7f5f4;
-  --surface: #ffffff;
-  --surface-2: #f1ece9;
-  --border: #e4dcd7;
-  --text: #1c1917;
-  --text-muted: #57534e;
-  --accent: #c2410c;
-  --accent-soft: rgba(194, 65, 12, 0.12);
-  --accent-text: #9a3412;
-}
-
-:root[data-palette="gold"],
-:root[data-mode="light"][data-palette="gold"] {
-  --bg: #f7f5ef;
-  --surface: #ffffff;
-  --surface-2: #f0ece0;
-  --border: #e3dcc9;
-  --text: #1f1b13;
-  --text-muted: #5c5343;
-  --accent: #a16207;
-  --accent-soft: rgba(161, 98, 7, 0.13);
-  --accent-text: #854d0e;
-}
-
-:root[data-palette="mint"],
-:root[data-mode="light"][data-palette="mint"] {
-  --bg: #f2f7f5;
-  --surface: #ffffff;
-  --surface-2: #e7f1ed;
-  --border: #d5e5de;
-  --text: #10201b;
-  --text-muted: #466057;
-  --accent: #047857;
-  --accent-soft: rgba(4, 120, 87, 0.12);
-  --accent-text: #065f46;
-}
-
-/* Low-Glare Dark Mode Palettes (No #000000 or harsh #FFFFFF) */
-:root[data-mode="dark"],
-:root[data-mode="dark"][data-palette="violet"] {
+/* Dark Mode — Black & White (Instagram-style near-black) */
+:root[data-mode="dark"] {
   color-scheme: dark;
-  --bg: #0f131f;
-  --surface: #171d2e;
-  --surface-2: #20283d;
-  --border: rgba(226, 232, 248, 0.11);
-  --text: #e8edf7;
-  --text-muted: #9aa6be;
-  --accent: #8b5cf6;
-  --accent-soft: rgba(139, 92, 246, 0.18);
-  --accent-text: #c4b5fd;
+  --bg: #0c1014;
+  --surface: #14181d;
+  --surface-2: #25292e;
+  --border: #2f343a;
+  --text: #f5f5f5;
+  --text-muted: #a8a8a8;
+
+  --accent: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.1);
+  --accent-text: #ffffff;
+  --accent-contrast: #000000;
+  --brand-end: #cfcfcf;
 
   --danger: #f87171;
   --success: #34d399;
   --warning: #fbbf24;
 }
 
+/* Optional accent palettes (light) — surfaces stay white & black */
+:root[data-palette="violet"] {
+  --accent: #6d28d9;
+  --accent-soft: rgba(109, 40, 217, 0.1);
+  --accent-text: #5b21b6;
+  --accent-contrast: #ffffff;
+  --brand-end: color-mix(in srgb, #6d28d9 74%, #f59e0b);
+}
+
+:root[data-palette="coral"] {
+  --accent: #c2410c;
+  --accent-soft: rgba(194, 65, 12, 0.1);
+  --accent-text: #9a3412;
+  --accent-contrast: #ffffff;
+  --brand-end: color-mix(in srgb, #c2410c 74%, #f59e0b);
+}
+
+:root[data-palette="gold"] {
+  --accent: #a16207;
+  --accent-soft: rgba(161, 98, 7, 0.11);
+  --accent-text: #854d0e;
+  --accent-contrast: #ffffff;
+  --brand-end: color-mix(in srgb, #a16207 74%, #f59e0b);
+}
+
+:root[data-palette="mint"] {
+  --accent: #047857;
+  --accent-soft: rgba(4, 120, 87, 0.1);
+  --accent-text: #065f46;
+  --accent-contrast: #ffffff;
+  --brand-end: color-mix(in srgb, #047857 74%, #f59e0b);
+}
+
+/* Optional accent palettes (dark) — surfaces stay black & white */
+:root[data-mode="dark"][data-palette="violet"] {
+  --accent: #8b5cf6;
+  --accent-soft: rgba(139, 92, 246, 0.16);
+  --accent-text: #c4b5fd;
+  --accent-contrast: #ffffff;
+  --brand-end: color-mix(in srgb, #8b5cf6 74%, #f59e0b);
+}
+
 :root[data-mode="dark"][data-palette="coral"] {
-  color-scheme: dark;
-  --bg: #141417;
-  --surface: #1d1d22;
-  --surface-2: #27272e;
-  --border: rgba(245, 238, 235, 0.11);
-  --text: #ece9e7;
-  --text-muted: #a6a09b;
   --accent: #f97352;
-  --accent-soft: rgba(249, 115, 82, 0.18);
+  --accent-soft: rgba(249, 115, 82, 0.16);
   --accent-text: #fdba9b;
+  --accent-contrast: #1a0a05;
+  --brand-end: color-mix(in srgb, #f97352 74%, #f59e0b);
 }
 
 :root[data-mode="dark"][data-palette="gold"] {
-  color-scheme: dark;
-  --bg: #14130f;
-  --surface: #1e1c16;
-  --surface-2: #29261e;
-  --border: rgba(250, 240, 210, 0.11);
-  --text: #efeadd;
-  --text-muted: #aba38f;
   --accent: #eab308;
-  --accent-soft: rgba(234, 179, 8, 0.17);
+  --accent-soft: rgba(234, 179, 8, 0.15);
   --accent-text: #fde047;
+  --accent-contrast: #1a1300;
+  --brand-end: color-mix(in srgb, #eab308 74%, #f59e0b);
 }
 
 :root[data-mode="dark"][data-palette="mint"] {
-  color-scheme: dark;
-  --bg: #0d1614;
-  --surface: #14221f;
-  --surface-2: #1c2f2b;
-  --border: rgba(210, 245, 235, 0.11);
-  --text: #e6f2ef;
-  --text-muted: #93afa8;
   --accent: #10b981;
-  --accent-soft: rgba(16, 185, 129, 0.18);
+  --accent-soft: rgba(16, 185, 129, 0.16);
   --accent-text: #6ee7b7;
+  --accent-contrast: #021a12;
+  --brand-end: color-mix(in srgb, #10b981 74%, #f59e0b);
 }
 
 @theme inline {
@@ -152,6 +133,7 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-accent-text: var(--accent-text);
+  --color-accent-contrast: var(--accent-contrast);
   --color-danger: var(--danger);
   --color-success: var(--success);
   --color-warning: var(--warning);

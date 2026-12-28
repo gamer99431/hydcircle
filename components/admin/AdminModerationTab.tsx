@@ -263,7 +263,7 @@ export default function AdminModerationTab({
                   onClick={() => setStatusFilter(st)}
                   className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold capitalize cursor-pointer ${
                     statusFilter === st
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
@@ -380,7 +380,7 @@ export default function AdminModerationTab({
                           onClick={() =>
                             void handleResolveReport(r, 'resolved', false)
                           }
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           <span>Resolve</span>
@@ -427,7 +427,7 @@ export default function AdminModerationTab({
                 onClick={() => setProactiveTab(item.id)}
                 className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold cursor-pointer ${
                   proactiveTab === item.id
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)]'
                 }`}
               >

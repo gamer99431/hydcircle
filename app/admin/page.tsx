@@ -458,7 +458,7 @@ export default function AdminPortalPage() {
             </p>
             <Link
               href={isLocalPreview ? '/?preview_shell=1' : '/'}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-white hover:opacity-95"
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-[var(--accent-contrast)] hover:opacity-95"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Back to App</span>
@@ -521,7 +521,7 @@ export default function AdminPortalPage() {
 
             <Link
               href={isLocalPreview ? '/?preview_shell=1' : '/'}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-white hover:opacity-95"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Back to App</span>
@@ -545,7 +545,7 @@ export default function AdminPortalPage() {
                   onClick={() => setActiveTab(t.id)}
                   className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition cursor-pointer ${
                     active
-                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                      ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-contrast)]'
                       : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >

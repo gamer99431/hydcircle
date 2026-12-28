@@ -4,7 +4,13 @@ import { useEffect } from 'react';
 import { THEME_STORAGE_KEYS } from '@/lib/constants';
 import type { PaletteId, ThemeMode } from '@/lib/types';
 
-const VALID_PALETTES = new Set<PaletteId>(['violet', 'coral', 'gold', 'mint']);
+const VALID_PALETTES = new Set<PaletteId>([
+  'mono',
+  'violet',
+  'coral',
+  'gold',
+  'mint',
+]);
 
 export function isValidPalette(val: unknown): val is PaletteId {
   return typeof val === 'string' && VALID_PALETTES.has(val as PaletteId);
@@ -16,10 +22,10 @@ export function isValidMode(val: unknown): val is ThemeMode {
 
 export function readStoredTheme(): { palette: PaletteId; mode: ThemeMode } {
   if (typeof window === 'undefined') {
-    return { palette: 'violet', mode: 'light' };
+    return { palette: 'mono', mode: 'light' };
   }
 
-  let palette: PaletteId = 'violet';
+  let palette: PaletteId = 'mono';
   let mode: ThemeMode = 'light';
 
   try {

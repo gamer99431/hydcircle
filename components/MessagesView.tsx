@@ -684,7 +684,7 @@ export default function MessagesView({
                 }}
                 className={`min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer ${
                   subTab === 'inbox'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -700,7 +700,7 @@ export default function MessagesView({
                 }}
                 className={`min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer ${
                   subTab === 'requests'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -791,7 +791,7 @@ export default function MessagesView({
                     </div>
 
                     {t.unreadCount > 0 && (
-                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-white">
+                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-[var(--accent-contrast)]">
                         {t.unreadCount}
                       </span>
                     )}
@@ -932,7 +932,7 @@ export default function MessagesView({
                     <button
                       type="button"
                       onClick={() => void handleAcceptRequest(activeThread)}
-                      className="min-h-[36px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                      className="min-h-[36px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                     >
                       Accept Request
                     </button>
@@ -986,7 +986,7 @@ export default function MessagesView({
                         <div
                           className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 ${
                             mine
-                              ? 'bg-[var(--accent)] text-white'
+                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                               : 'border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
                           }`}
                         >
@@ -1121,7 +1121,7 @@ export default function MessagesView({
                   type="submit"
                   disabled={sending || uploadingMedia || !draft.trim()}
                   aria-label="Send message"
-                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
                 >
                   <Send className="h-4 w-4" />
                 </button>

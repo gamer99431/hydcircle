@@ -151,7 +151,7 @@ export default function HomePage() {
             </Link>
             <Link
               href="/signup"
-              className="hidden sm:inline-flex min-h-[40px] items-center rounded-xl bg-[var(--accent)] px-3.5 text-xs sm:text-sm font-semibold text-white hover:opacity-95"
+              className="hidden sm:inline-flex min-h-[40px] items-center rounded-xl bg-[var(--accent)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--accent-contrast)] hover:opacity-95"
             >
               Join HydCircle
             </Link>
@@ -185,7 +185,7 @@ export default function HomePage() {
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 href="/signup"
-                className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-white transition hover:opacity-95"
+                className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-contrast)] transition hover:opacity-95"
               >
                 <span>Join HydCircle Free</span>
                 <ArrowRight className="h-4 w-4" />
@@ -419,7 +419,7 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => setLegalModal(null)}
-                className="min-h-[42px] rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white cursor-pointer"
+                className="min-h-[42px] rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-[var(--accent-contrast)] cursor-pointer"
               >
                 Got it
               </button>

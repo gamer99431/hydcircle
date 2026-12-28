@@ -147,7 +147,7 @@ export default function AvatarPicker({
           type="button"
           data-testid="open-avatar-studio"
           onClick={() => setStudioOpen(true)}
-          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-extrabold text-white transition hover:opacity-95 cursor-pointer"
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-extrabold text-[var(--accent-contrast)] transition hover:opacity-95 cursor-pointer"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           <span>
@@ -178,7 +178,7 @@ export default function AvatarPicker({
               onClick={() => setFilterOverride(tab.id)}
               className={`min-h-[34px] rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
                 activeFilter === tab.id
-                  ? 'bg-[var(--accent)] text-white'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)]'
               }`}
             >
@@ -260,7 +260,7 @@ export default function AvatarPicker({
                 {preset.roleTag}
               </span>
               {selected && (
-                <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent)] text-white">
+                <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)]">
                   <Check className="h-2.5 w-2.5" />
                 </span>
               )}

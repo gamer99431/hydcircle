@@ -442,7 +442,7 @@ export default function ProfileOnboarding({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+          className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
         >
           {saving ? (
             <>

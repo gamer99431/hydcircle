@@ -742,7 +742,7 @@ export default function PostCard({
                 onClick={() => setEditVisibility('public')}
                 className={`min-h-[32px] rounded-lg px-2.5 font-semibold cursor-pointer ${
                   editVisibility === 'public'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)]'
                 }`}
               >
@@ -753,7 +753,7 @@ export default function PostCard({
                 onClick={() => setEditVisibility('private')}
                 className={`min-h-[32px] rounded-lg px-2.5 font-semibold cursor-pointer ${
                   editVisibility === 'private'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)]'
                 }`}
               >
@@ -772,7 +772,7 @@ export default function PostCard({
               <button
                 type="submit"
                 disabled={savingEdit}
-                className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
               >
                 {savingEdit ? 'Saving…' : 'Save'}
               </button>
@@ -925,7 +925,7 @@ export default function PostCard({
               onClick={() => void handleToggleRsvp('going')}
               className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
                 myRsvp?.status === 'going'
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-contrast)]'
                   : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
               }`}
             >
@@ -1003,7 +1003,7 @@ export default function PostCard({
               className={`min-h-[38px] rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
                 joinedSquad
                   ? 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
-                  : 'bg-[var(--accent)] text-white'
+                  : 'bg-[var(--accent)] text-[var(--accent-contrast)]'
               }`}
             >
               {joinedSquad ? 'Leave Squad' : 'Join Squad'}
@@ -1224,7 +1224,7 @@ export default function PostCard({
                         <button
                           type="button"
                           onClick={() => void handleSaveCommentEdit(c)}
-                          className="min-h-[36px] rounded-lg bg-[var(--accent)] px-3 text-xs font-bold text-white cursor-pointer"
+                          className="min-h-[36px] rounded-lg bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                         >
                           Save
                         </button>
@@ -1355,7 +1355,7 @@ export default function PostCard({
               type="submit"
               disabled={sendingComment || (!commentText.trim() && !commentGifUrl)}
               aria-label="Send comment"
-              className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
             >
               <Send className="h-3.5 w-3.5" />
             </button>
@@ -1473,7 +1473,7 @@ export default function PostCard({
               <button
                 type="submit"
                 disabled={submittingReport}
-                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+                className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-60 cursor-pointer"
               >
                 {submittingReport ? 'Submitting…' : 'Submit Report'}
               </button>

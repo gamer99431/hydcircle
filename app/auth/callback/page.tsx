@@ -266,7 +266,7 @@ function AuthCallbackContent() {
                   <button
                     type="submit"
                     disabled={savingPassword}
-                    className="min-h-[44px] w-full rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                    className="min-h-[44px] w-full rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
                   >
                     {savingPassword ? 'Updating password…' : 'Save new password'}
                   </button>
@@ -286,7 +286,7 @@ function AuthCallbackContent() {
               <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
                 <Link
                   href="/signup?mode=login"
-                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-[var(--accent-contrast)]"
                 >
                   Back to Log In
                 </Link>

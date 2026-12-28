@@ -582,7 +582,7 @@ export default function HydCircleApp({
           <button
             type="button"
             onClick={() => void supabase.auth.signOut()}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-white cursor-pointer"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-[var(--accent-contrast)] cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
             <span>Log Out</span>
@@ -633,7 +633,7 @@ export default function HydCircleApp({
                   onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent)] text-white shadow-xs'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs'
                       : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
@@ -730,7 +730,7 @@ export default function HydCircleApp({
                     onClick={() => setFeedSort('for_you')}
                     className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
                       feedSort === 'for_you'
-                        ? 'bg-[var(--accent)] text-white'
+                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                     }`}
                   >
@@ -742,7 +742,7 @@ export default function HydCircleApp({
                     onClick={() => setFeedSort('latest')}
                     className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
                       feedSort === 'latest'
-                        ? 'bg-[var(--accent)] text-white'
+                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                     }`}
                   >

@@ -112,7 +112,16 @@ export interface PaletteOption {
   darkSwatch: string;
 }
 
+export const DEFAULT_PALETTE: PaletteId = 'mono';
+
 export const PALETTES: readonly PaletteOption[] = [
+  {
+    id: 'mono',
+    name: 'Black & White',
+    subtitle: 'Clean white & black (light) · true black & white (dark)',
+    lightSwatch: '#000000',
+    darkSwatch: '#ffffff',
+  },
   {
     id: 'violet',
     name: 'Midnight Violet',
@@ -173,7 +182,7 @@ export const PRESENCE_OPTIONS: readonly {
 export const BRAND_GLYPHS = ['HC', '💻', '🍛', '🤝', '☕', '🎮'] as const;
 
 export const THEME_STORAGE_KEYS = {
-  palette: 'hydcircle_palette',
+  palette: 'hydcircle_palette_v2',
   mode: 'hydcircle_mode',
   event: 'hydcircle-theme-change',
 } as const;

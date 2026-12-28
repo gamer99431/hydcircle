@@ -343,7 +343,7 @@ export default function UserPopups({
             <button
               type="button"
               onClick={() => setViewMode('actions')}
-              className="inline-flex min-h-[40px] items-center rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-white cursor-pointer"
+              className="inline-flex min-h-[40px] items-center rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
             >
               Back to Quick Actions
             </button>
@@ -405,7 +405,7 @@ export default function UserPopups({
                     onClose();
                     onOpenOwnProfileTab();
                   }}
-                  className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                 >
                   <UserCheck className="h-4 w-4" />
                   <span>My Profile Settings</span>
@@ -425,7 +425,7 @@ export default function UserPopups({
                   type="button"
                   disabled={working}
                   onClick={() => void handleFriendAction()}
-                  className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95 disabled:opacity-60 cursor-pointer"
                 >
                   <UserPlus className="h-4 w-4" />
                   <span>
@@ -551,7 +551,7 @@ export default function UserPopups({
                 onClick={() => setProfileTab('all')}
                 className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                   profileTab === 'all'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -564,7 +564,7 @@ export default function UserPopups({
                 onClick={() => setProfileTab('media')}
                 className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                   profileTab === 'media'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -577,7 +577,7 @@ export default function UserPopups({
                 onClick={() => setProfileTab('private')}
                 className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                   profileTab === 'private'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >

@@ -77,7 +77,7 @@ export default function GlobalSegmentError({
             <button
               type="button"
               onClick={handleRetry}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-white hover:opacity-95 cursor-pointer"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-[var(--accent-contrast)] hover:opacity-95 cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
               <span>Try Again</span>

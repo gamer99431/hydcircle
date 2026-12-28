@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Hyderabad's Live Community",
     start_url: '/',
     display: 'standalone',
-    background_color: '#0f131f',
-    theme_color: '#6d28d9',
+    background_color: '#0c1014',
+    theme_color: '#000000',
     orientation: 'portrait-primary',
     icons: [
       {

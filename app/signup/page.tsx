@@ -371,7 +371,7 @@ function SignupContent() {
             <div className="mt-5 flex flex-col gap-2.5">
               <Link
                 href={postAuthRedirect}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white hover:opacity-95"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--accent-contrast)] hover:opacity-95"
               >
                 Open HydCircle
               </Link>
@@ -455,7 +455,7 @@ function SignupContent() {
                 }}
                 className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
                   authChannel === 'email'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -473,7 +473,7 @@ function SignupContent() {
                 }}
                 className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
                   authChannel === 'phone'
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
@@ -548,7 +548,7 @@ function SignupContent() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
                   >
                     {submitting ? (
                       <>
@@ -626,7 +626,7 @@ function SignupContent() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
                   >
                     {submitting ? (
                       <>
@@ -834,7 +834,7 @@ function SignupContent() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
                   >
                     {submitting ? (
                       <>
