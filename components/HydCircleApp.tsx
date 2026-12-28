@@ -599,22 +599,25 @@ export default function HydCircleApp({
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
-      {/* Clean Top Bar — Single-header shell */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 sm:px-4 py-2.5">
+      {/* Clean Top Bar — Single-header shell with iPhone/Android safe-area clearance */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md safe-pt safe-px">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-1.5 sm:gap-3 px-3 sm:px-4 py-2.5">
           {/* Left: Orbiting HC BrandMark + Live Radar Online Counter */}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <BrandMark size="sm" onClick={handleBrandRefresh} />
 
             <span
               data-testid="live-online-pill"
-              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-1 text-xs font-bold text-[var(--success)]"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 sm:gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold text-[var(--success)]"
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-hc-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
               </span>
-              <span>{onlineCount} online</span>
+              <span>
+                {onlineCount}
+                <span className="hidden min-[380px]:inline"> online</span>
+              </span>
             </span>
           </div>
 
@@ -724,12 +727,12 @@ export default function HydCircleApp({
 
             {/* Feed Controls: For You / Latest + Search + #channel chips */}
             <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="grid w-full grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1 sm:inline-flex sm:w-auto sm:shrink-0">
                   <button
                     type="button"
                     onClick={() => setFeedSort('for_you')}
-                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
                       feedSort === 'for_you'
                         ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -741,7 +744,7 @@ export default function HydCircleApp({
                   <button
                     type="button"
                     onClick={() => setFeedSort('latest')}
-                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
                       feedSort === 'latest'
                         ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -752,20 +755,20 @@ export default function HydCircleApp({
                   </button>
                 </div>
 
-                <div className="relative flex-1 min-w-[160px] max-w-xs">
+                <div className="relative w-full sm:flex-1 sm:max-w-xs">
                   <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
                   <input
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search posts, #tags, @people"
-                    className="min-h-[38px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-8 pr-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                    className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-8 pr-3 text-base sm:text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>
 
               {/* Horizontal #channel filter chips */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 pr-1">
                 <button
                   type="button"
                   onClick={() => setActiveChannel(null)}
@@ -1273,10 +1276,10 @@ export default function HydCircleApp({
         )}
       </main>
 
-      {/* Mobile Bottom Navigation (< lg) with safe-area-inset-bottom */}
+      {/* Mobile Bottom Navigation (< lg) with iOS & Android safe-area-inset-bottom */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md safe-pb"
+        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md safe-pb safe-px"
       >
         <div className="grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
           {NAV_TABS.map((tab) => {
@@ -1287,7 +1290,7 @@ export default function HydCircleApp({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-bold transition cursor-pointer ${
+                className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-bold transition cursor-pointer ${
                   active
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'text-[var(--text-muted)]'

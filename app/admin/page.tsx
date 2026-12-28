@@ -437,7 +437,7 @@ export default function AdminPortalPage() {
         data-admin-queried={String(adminTablesQueried)}
         className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col"
       >
-        <header className="border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md">
+        <header className="border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md safe-pt safe-px">
           <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
             <Link href={isLocalPreview ? '/?preview_shell=1' : '/'}>
               <BrandMark size="sm" />
@@ -474,7 +474,7 @@ export default function AdminPortalPage() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
       {/* Admin Portal Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md safe-pt safe-px">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 sm:px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <BrandMark size="sm" showWordmark={false} />

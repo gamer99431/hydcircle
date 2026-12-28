@@ -111,7 +111,7 @@ export function MessagesSkeleton() {
 export function AppShellSkeleton() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
-      <header className="border-b border-[var(--border)] bg-[var(--surface)]/92">
+      <header className="border-b border-[var(--border)] bg-[var(--surface)]/92 safe-pt safe-px">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 animate-pulse rounded-xl bg-[var(--surface-2)]" />

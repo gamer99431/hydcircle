@@ -146,16 +146,41 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-geist-sans);
-  overflow-x: hidden;
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* Safe-Area Helpers for Mobile PWA */
+/* Safe-Area Helpers for iPhone (Notch/Dynamic Island) & Android Mobile PWA */
 .safe-pb {
-  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 .safe-pt {
   padding-top: env(safe-area-inset-top);
+}
+
+.safe-px {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/* Clean touch-scrollable horizontal strips without ugly scrollbar tracks */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs on mobile (< 640px) */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 /* Smooth Scrollbars */

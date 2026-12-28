@@ -634,7 +634,7 @@ export default function Composer({
               ? 'Share an update, photo, poll, or weekend plan with your Friends… (use @username to mention)'
               : "What's happening in Hyderabad? Type #biryani-hunt or @username inline…"
           }
-          className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+          className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 text-base sm:text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
         />
 
         {/* Inline `#` channel quick-complete chips */}
@@ -1149,9 +1149,9 @@ export default function Composer({
         className="hidden"
       />
 
-      {/* Action Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* Action Toolbar — single aligned swipeable rail + pinned Post CTA */}
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
           <button
             type="button"
             title="Photo or Video"
@@ -1304,7 +1304,7 @@ export default function Composer({
         <button
           type="submit"
           disabled={submitting || uploading || recordingVoice}
-          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+          className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs sm:text-sm font-bold text-[var(--accent-contrast)] transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
         >
           {submitting || uploading ? (
             <>

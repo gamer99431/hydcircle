@@ -1075,7 +1075,7 @@ export default function MomentsBar({
           </button>
         </div>
 
-        <div className="flex items-center gap-3.5 overflow-x-auto pb-1">
+        <div className="flex items-start gap-3.5 overflow-x-auto no-scrollbar pb-1">
           {/* Circular "Your story" tile with bottom-right `+` badge */}
           <div className="flex w-[68px] shrink-0 flex-col items-center gap-1.5 text-center">
             <div className="relative h-16 w-16">
@@ -1197,7 +1197,7 @@ export default function MomentsBar({
             <button
               type="button"
               onClick={() => openStoryCreator('picker')}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-2)]/70 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
+              className="mt-[11px] inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-2)]/70 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
             >
               <Camera className="h-3.5 w-3.5 shrink-0" />
               <span>
