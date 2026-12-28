@@ -318,6 +318,8 @@ export default function MomentsBar({
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const previewObjectUrlRef = useRef<string | null>(null);
+  const lastTapAtRef = useRef<number>(0);
+  const lastFlipAtRef = useRef<number>(0);
 
   const isPrivateTray = visibility === 'private';
 
@@ -335,6 +337,8 @@ export default function MomentsBar({
   const [cameraError, setCameraError] = useState('');
   const [flashOn, setFlashOn] = useState(false);
   const [screenFlashPulse, setScreenFlashPulse] = useState(false);
+  const [flipPulse, setFlipPulse] = useState(false);
+  const [sensorLabel, setSensorLabel] = useState('');
   const [cameraMode, setCameraMode] = useState<CameraMode>('story');
   const [activeFilterId, setActiveFilterId] = useState<string>('normal');
   const [showEffectsBar, setShowEffectsBar] = useState(true);
@@ -497,6 +501,7 @@ export default function MomentsBar({
       stopCameraTracks();
       setCameraError('');
       setCameraReady(false);
+      setSensorLabel('');
 
       if (
         typeof navigator === 'undefined' ||
@@ -508,38 +513,86 @@ export default function MomentsBar({
         return;
       }
 
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: mode },
-          audio: true,
-        });
+      const highResVideo: MediaTrackConstraints = {
+        facingMode: { ideal: mode },
+        width: { ideal: 4096 },
+        height: { ideal: 3072 },
+      };
+
+      const applyStream = async (stream: MediaStream) => {
         streamRef.current = stream;
+        const vTrack = stream.getVideoTracks()[0];
+        if (vTrack && typeof vTrack.getSettings === 'function') {
+          const s = vTrack.getSettings();
+          if (s.width && s.height) {
+            const mp = (s.width * s.height) / 1_000_000;
+            setSensorLabel(
+              mp >= 2 ? `${mp.toFixed(mp >= 10 ? 0 : 1)} MP` : `${s.width}×${s.height}`
+            );
+          }
+        }
         if (liveVideoRef.current) {
           liveVideoRef.current.srcObject = stream;
           await liveVideoRef.current.play().catch(() => {});
         }
         setCameraReady(true);
+      };
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: highResVideo,
+          audio: true,
+        });
+        await applyStream(stream);
       } catch {
-        // Fallback: video-only stream if mic permission is denied
+        // Fallback 1: high-res video only (if mic permission is denied)
         try {
           const videoOnly = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: mode },
+            video: highResVideo,
             audio: false,
           });
-          streamRef.current = videoOnly;
-          if (liveVideoRef.current) {
-            liveVideoRef.current.srcObject = videoOnly;
-            await liveVideoRef.current.play().catch(() => {});
-          }
-          setCameraReady(true);
+          await applyStream(videoOnly);
         } catch {
-          setCameraError(
-            'Camera permission was denied or no camera was detected. Use Upload to share a story.'
-          );
+          // Fallback 2: basic constraint for older cameras
+          try {
+            const basic = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: mode },
+              audio: false,
+            });
+            await applyStream(basic);
+          } catch {
+            setCameraError(
+              'Camera permission was denied or no camera was detected. Use Upload to share a story.'
+            );
+          }
         }
       }
     },
     [stopCameraTracks]
+  );
+
+  const flipCamera = useCallback(() => {
+    const now = Date.now();
+    if (now - lastFlipAtRef.current < 450) return;
+    lastFlipAtRef.current = now;
+    setFlipPulse(true);
+    setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'));
+    window.setTimeout(() => setFlipPulse(false), 520);
+  }, []);
+
+  const handleViewfinderTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLVideoElement>) => {
+      const now = Date.now();
+      const delta = now - lastTapAtRef.current;
+      if (delta > 40 && delta < 300) {
+        e.preventDefault();
+        lastTapAtRef.current = 0;
+        flipCamera();
+      } else {
+        lastTapAtRef.current = now;
+      }
+    },
+    [flipCamera]
   );
 
   // Start/stop camera cleanly when entering/leaving full-screen camera view
@@ -731,7 +784,7 @@ export default function MomentsBar({
     setCreatorView('preview');
   }
 
-  function handleSnapPhoto() {
+  async function handleSnapPhoto() {
     const video = liveVideoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) {
       setCameraError('Camera is still warming up — try again in a moment.');
@@ -743,6 +796,101 @@ export default function MomentsBar({
       window.setTimeout(() => setScreenFlashPulse(false), 180);
     }
 
+    const finalizeCapturedBlob = (blob: Blob, ext = 'jpg', mime = 'image/jpeg') => {
+      clearCapturedPreview();
+      const url = URL.createObjectURL(blob);
+      previewObjectUrlRef.current = url;
+      setCapturedBlob(blob);
+      setCapturedFilename(`story-${crypto.randomUUID()}.${ext}`);
+      setCapturedMime('image');
+      setCapturedContentType(mime);
+      setCapturedDurationSec(7);
+      setCapturedPreviewUrl(url);
+      stopCameraTracks();
+      setCreatorView('preview');
+    };
+
+    // 1. Try native hardware ImageCapture API (full phone megapixel sensor on Android Chrome)
+    const videoTrack = streamRef.current?.getVideoTracks()[0];
+    type ImageCaptureLike = {
+      getPhotoCapabilities?: () => Promise<{
+        imageWidth?: { max?: number };
+        imageHeight?: { max?: number };
+      }>;
+      takePhoto: (settings?: {
+        imageWidth?: number;
+        imageHeight?: number;
+        fillLightMode?: 'auto' | 'flash' | 'off';
+      }) => Promise<Blob>;
+    };
+    const ImageCaptureCtor = (
+      window as unknown as {
+        ImageCapture?: new (track: MediaStreamTrack) => ImageCaptureLike;
+      }
+    ).ImageCapture;
+
+    if (videoTrack && typeof ImageCaptureCtor === 'function') {
+      try {
+        const ic = new ImageCaptureCtor(videoTrack);
+        let photoSettings: {
+          imageWidth?: number;
+          imageHeight?: number;
+          fillLightMode?: 'auto' | 'flash' | 'off';
+        } = { fillLightMode: flashOn ? 'flash' : 'off' };
+        if (typeof ic.getPhotoCapabilities === 'function') {
+          const caps = await ic.getPhotoCapabilities().catch(() => null);
+          if (caps?.imageWidth?.max && caps?.imageHeight?.max) {
+            photoSettings = {
+              ...photoSettings,
+              imageWidth: caps.imageWidth.max,
+              imageHeight: caps.imageHeight.max,
+            };
+          }
+        }
+        const rawPhotoBlob = await ic.takePhoto(photoSettings);
+        const needsCanvasPass =
+          activeFilter.cssFilter !== 'none' || facingMode === 'user';
+
+        // Use untouched full-megapixel photo directly when under 9.5MB and no filter/mirror needed
+        if (!needsCanvasPass && rawPhotoBlob.size > 0 && rawPhotoBlob.size <= 9.5 * 1024 * 1024) {
+          finalizeCapturedBlob(rawPhotoBlob, 'jpg', rawPhotoBlob.type || 'image/jpeg');
+          return;
+        }
+
+        // Apply filter/mirror (or size cap) at full native sensor dimensions up to 4096px edge
+        const bmp = await createImageBitmap(rawPhotoBlob);
+        const maxEdge = 4096;
+        const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bmp.width * scale));
+        canvas.height = Math.max(1, Math.round(bmp.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          if (activeFilter.cssFilter !== 'none') {
+            ctx.filter = activeFilter.cssFilter;
+          }
+          if (facingMode === 'user') {
+            ctx.translate(canvas.width, 0);
+            ctx.scale(-1, 1);
+          }
+          ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+          bmp.close();
+          const processed = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob(resolve, 'image/jpeg', 0.92)
+          );
+          if (processed) {
+            finalizeCapturedBlob(processed);
+            return;
+          }
+        } else {
+          bmp.close();
+        }
+      } catch {
+        // Fall through to full-resolution video-frame capture (e.g., iOS Safari)
+      }
+    }
+
+    // 2. Fallback: high-res stream frame grab (iOS Safari negotiates up to native sensor res)
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
@@ -761,20 +909,10 @@ export default function MomentsBar({
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
-        clearCapturedPreview();
-        const url = URL.createObjectURL(blob);
-        previewObjectUrlRef.current = url;
-        setCapturedBlob(blob);
-        setCapturedFilename(`story-${crypto.randomUUID()}.jpg`);
-        setCapturedMime('image');
-        setCapturedContentType('image/jpeg');
-        setCapturedDurationSec(7);
-        setCapturedPreviewUrl(url);
-        stopCameraTracks();
-        setCreatorView('preview');
+        finalizeCapturedBlob(blob);
       },
       'image/jpeg',
-      0.88
+      0.92
     );
   }
 
@@ -844,7 +982,7 @@ export default function MomentsBar({
       startVideoRecording(MAX_VIDEO_STORY_SEC);
       return;
     }
-    handleSnapPhoto();
+    void handleSnapPhoto();
   }
 
   async function handlePrepareTextCard() {
@@ -903,7 +1041,7 @@ export default function MomentsBar({
           filename: capturedFilename || 'story.jpg',
           folder: 'stories',
           userId: currentUserId,
-          compressMaxDim: capturedMime === 'image' ? 1400 : undefined,
+          compressMaxDim: capturedMime === 'image' ? 2560 : undefined,
           contentType: capturedContentType,
         });
         persistedUrl = uploaded.url;
@@ -1383,18 +1521,29 @@ export default function MomentsBar({
           {/* ---------- VIEW 2: Full-Screen Live Camera ---------- */}
           {creatorView === 'camera' && (
             <div className="relative flex h-full w-full flex-col overflow-hidden bg-black">
-              {/* Full-bleed live camera feed */}
+              {/* Full-bleed live camera feed (double-tap to flip front ↔ back) */}
               <video
                 ref={liveVideoRef}
                 muted
                 playsInline
                 autoPlay
+                onDoubleClick={flipCamera}
+                onTouchEnd={handleViewfinderTouchEnd}
                 style={{
                   filter: activeFilter.cssFilter,
                   transform: facingMode === 'user' ? 'scaleX(-1)' : undefined,
                 }}
-                className="absolute inset-0 h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full touch-manipulation object-cover"
               />
+
+              {/* Subtle centered feedback pulse when double-tap flips camera */}
+              {flipPulse && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                  <span className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs">
+                    <RefreshCw className="h-7 w-7 animate-spin" />
+                  </span>
+                </div>
+              )}
 
               {/* Subtle gradient scrims for icon legibility */}
               <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 to-transparent" />
@@ -1450,8 +1599,8 @@ export default function MomentsBar({
                 </button>
               </div>
 
-              {/* Audience Badge centered subtly under top bar */}
-              <div className="relative z-10 flex justify-center">
+              {/* Audience Badge + Native Resolution Badge centered under top bar */}
+              <div className="relative z-10 flex items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -1473,6 +1622,11 @@ export default function MomentsBar({
                     </>
                   )}
                 </button>
+                {sensorLabel && (
+                  <span className="rounded-full border border-white/20 bg-black/45 px-2.5 py-1 text-[10px] font-bold text-white/85 backdrop-blur-xs">
+                    {sensorLabel}
+                  </span>
+                )}
               </div>
 
               {/* Camera Error / Unavailable Fallback */}
@@ -1697,11 +1851,7 @@ export default function MomentsBar({
                   <button
                     type="button"
                     aria-label="Flip camera"
-                    onClick={() =>
-                      setFacingMode((prev) =>
-                        prev === 'user' ? 'environment' : 'user'
-                      )
-                    }
+                    onClick={flipCamera}
                     className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs hover:bg-white/25 cursor-pointer"
                   >
                     <RefreshCw className="h-5 w-5" />
