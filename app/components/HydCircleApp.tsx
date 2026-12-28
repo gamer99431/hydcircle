@@ -1432,6 +1432,11 @@ export default function HydCircleApp({
             posts={posts}
             nowMs={nowMs}
             isLocalPreview={isLocalPreview}
+            blockedIds={blockedIds}
+            profilesById={profilesById}
+            onUserUnblocked={(uid) =>
+              setBlockedIds((prev) => prev.filter((item) => item !== uid))
+            }
             onProfileUpdated={(updatedProfile) => {
               setProfile(updatedProfile);
               setPublicProfiles((prev) =>
