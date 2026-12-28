@@ -2,14 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import {
+  Bookmark,
   Briefcase,
   Calendar,
   Check,
   Download,
   Edit3,
   Flag,
+  Forward,
   Gamepad2,
-  Heart,
   Lock,
   MapPin,
   MessageCircle,
@@ -20,6 +21,7 @@ import {
   ShieldBan,
   Sparkles,
   Star,
+  ThumbsUp,
   Trash2,
   Users,
   Utensils,
@@ -84,6 +86,15 @@ const REPORT_REASONS = [
   'Sharing private personal information',
 ] as const;
 
+function readBookmarks(): string[] {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('hydcircle_bookmarks') ?? '[]');
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function PostCard({
   post,
   author,
@@ -121,6 +132,53 @@ export default function PostCard({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [bookmarked, setBookmarked] = useState(() =>
+    readBookmarks().includes(post.id)
+  );
+
+  function handleToggleBookmark() {
+    const next = !bookmarked;
+    const saved = new Set(readBookmarks());
+    if (next) saved.add(post.id);
+    else saved.delete(post.id);
+    try {
+      window.localStorage.setItem('hydcircle_bookmarks', JSON.stringify([...saved]));
+    } catch {
+      onNotify('Could not update bookmarks on this device.', 'error');
+      return;
+    }
+    setBookmarked(next);
+    onNotify(next ? 'Post saved to bookmarks' : 'Removed from bookmarks', 'info');
+  }
+
+  async function handleSharePost() {
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/?post=${encodeURIComponent(post.id)}`
+        : '';
+    const shareText = post.content
+      ? post.content.slice(0, 120)
+      : 'Check out this post on HydCircle';
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({
+          title: 'HydCircle',
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && shareUrl) {
+        await navigator.clipboard.writeText(shareUrl);
+        onNotify('Post link copied!', 'success');
+        return;
+      }
+    } catch {
+      // user cancelled share sheet or clipboard blocked
+      return;
+    }
+    onNotify('Post link ready to share', 'info');
+  }
 
   // Edit post state
   const [editingPost, setEditingPost] = useState(false);
@@ -1091,35 +1149,60 @@ export default function PostCard({
         </div>
       )}
 
-      {/* Action Bar: Like + Comments */}
-      <div className="flex items-center gap-2 border-t border-[var(--border)] pt-2.5">
-        <button
-          type="button"
-          onClick={() => void handleToggleLike()}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
-            isLiked
-              ? 'bg-rose-500/14 text-rose-500'
-              : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
-          }`}
-        >
-          <Heart className={`h-4 w-4 ${isLiked ? 'fill-rose-500' : ''}`} />
-          <span>{likes.length}</span>
-        </button>
+      {/* Option G Action Bar: Thumbs-Up Like + Comment + Forward Share + Bookmark */}
+      <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={isLiked ? 'Unlike post' : 'Like post'}
+            onClick={() => void handleToggleLike()}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
+              isLiked
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+            }`}
+          >
+            <ThumbsUp
+              className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`}
+            />
+            <span>{likes.length}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Toggle comments"
+            onClick={() => setCommentsOpen((prev) => !prev)}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
+              commentsOpen
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+            }`}
+          >
+            <MessageCircle className="h-4 w-4" />
+            <span>{comments.length}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Share post"
+            onClick={() => void handleSharePost()}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[var(--text-muted)] transition hover:bg-[var(--surface-2)] hover:text-[var(--text)] cursor-pointer"
+          >
+            <Forward className="h-4 w-4" />
+          </button>
+        </div>
 
         <button
           type="button"
-          onClick={() => setCommentsOpen((prev) => !prev)}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
-            commentsOpen
+          aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark post'}
+          onClick={handleToggleBookmark}
+          className={`inline-flex min-h-[40px] items-center justify-center rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
+            bookmarked
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
           }`}
         >
-          <MessageCircle className="h-4 w-4" />
-          <span>
-            {comments.length}{' '}
-            {comments.length === 1 ? 'Comment' : 'Comments'}
-          </span>
+          <Bookmark className={`h-4 w-4 ${bookmarked ? 'fill-current' : ''}`} />
         </button>
       </div>
 

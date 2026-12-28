@@ -5,18 +5,26 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { User } from '@supabase/supabase-js';
 import {
+  BarChart3,
+  Bell,
+  Briefcase,
+  CalendarHeart,
+  CircleDashed,
   Flame,
-  Globe,
+  Gamepad2,
   Hash,
-  Lock,
+  Home,
+  Image as ImageIcon,
   LogOut,
   MessageCircle,
+  Mic,
+  Plus,
   Search,
   Shield,
   ShieldAlert,
   Sparkles,
-  User as UserIcon,
   Users,
+  Utensils,
   X,
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
@@ -43,6 +51,7 @@ import {
 } from '@/lib/preview-fixtures';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
+import { useLocalIds } from '@/lib/use-local-ids';
 import type {
   Channel,
   Comment,
@@ -78,24 +87,47 @@ interface ToastItem {
   tone: 'success' | 'error' | 'info';
 }
 
-const NAV_TABS: readonly {
-  id: AppTabId;
-  label: string;
-  icon: typeof Globe;
-}[] = [
-  { id: 'public', label: 'Public', icon: Globe },
-  { id: 'private', label: 'Private', icon: Lock },
-  { id: 'channels', label: 'Channels', icon: Hash },
-  { id: 'people', label: 'People', icon: Users },
-  { id: 'messages', label: 'Messages', icon: MessageCircle },
-  { id: 'profile', label: 'Profile', icon: UserIcon },
-] as const;
-
 const DAY_ONE_STARTER_PROMPTS = [
   'Best Irani chai & Osmania biscuit spot? #chai-and-cafes',
   'Any AI/startup builders free for coffee this weekend? #hyd-builders',
   'Looking for a weekend gaming or badminton squad #hyd-gamers',
   'Top late-night dum biryani recommendation right now? #biryani-hunt',
+] as const;
+
+const CREATE_SHEET_ACTIONS = [
+  { id: 'post', label: 'New Post', icon: ImageIcon, prefill: '' },
+  { id: 'story', label: '24h Story', icon: CircleDashed, prefill: '' },
+  {
+    id: 'poll',
+    label: 'Poll',
+    icon: BarChart3,
+    prefill: 'Quick poll for Hyderabad: ',
+  },
+  {
+    id: 'meetup',
+    label: 'Meetup RSVP',
+    icon: CalendarHeart,
+    prefill: 'Who is down for a meetup this weekend? #meetups ',
+  },
+  {
+    id: 'referral',
+    label: 'Job Referral',
+    icon: Briefcase,
+    prefill: 'Hiring / referring in Hyderabad — #tech-jobs ',
+  },
+  {
+    id: 'lfg',
+    label: 'Gaming Squad (LFG)',
+    icon: Gamepad2,
+    prefill: 'Looking for a squad tonight — #hyd-gamers ',
+  },
+  {
+    id: 'food',
+    label: 'Food Rating',
+    icon: Utensils,
+    prefill: 'Tried a new spot today — #biryani-hunt ',
+  },
+  { id: 'voice', label: 'Voice Note', icon: Mic, prefill: '' },
 ] as const;
 
 export default function HydCircleApp({
@@ -110,6 +142,13 @@ export default function HydCircleApp({
   const [feedSort, setFeedSort] = useState<'for_you' | 'latest'>('for_you');
   const [activeChannel, setActiveChannel] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [createSheetOpen, setCreateSheetOpen] = useState(false);
+  const [createVisibility, setCreateVisibility] = useState<'public' | 'private'>(
+    'public'
+  );
+  const [composerModalOpen, setComposerModalOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [channels, setChannels] = useState<Channel[]>(() =>
     DEFAULT_CHANNELS.map((c, idx) => ({
@@ -172,7 +211,19 @@ export default function HydCircleApp({
     []
   );
 
-  // Guard: redirect incomplete profile to onboarding
+  useEffect(() => {
+    if (!createSheetOpen && !composerModalOpen && !notificationsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCreateSheetOpen(false);
+        setComposerModalOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createSheetOpen, composerModalOpen, notificationsOpen]);
+
   useEffect(() => {
     if (!isLocalPreview && !isProfileComplete(profile)) {
       router.replace('/signup?onboarding=1');
@@ -271,7 +322,6 @@ export default function HydCircleApp({
     return () => window.clearTimeout(timer);
   }, [fetchCommunityData]);
 
-  // Realtime subscriptions (including stories & friendships)
   useEffect(() => {
     if (isLocalPreview || profile.is_suspended) return;
 
@@ -358,7 +408,6 @@ export default function HydCircleApp({
     [blockedSet, profilesById]
   );
 
-  // Support `?u=<username>` profile deep-link & `?tab=people` navigation
   useEffect(() => {
     if (deepLinkChecked || loadingFeed) return;
     const params = new URLSearchParams(window.location.search);
@@ -390,6 +439,35 @@ export default function HydCircleApp({
     window.scrollTo({ top: 0, behavior: 'smooth' });
     void fetchCommunityData();
     notify('Feed refreshed!', 'success');
+  }
+
+  function openCreateSheet() {
+    setCreateVisibility(activeTab === 'private' ? 'private' : 'public');
+    setCreateSheetOpen(true);
+  }
+
+  function handleSelectCreateAction(
+    action: (typeof CREATE_SHEET_ACTIONS)[number]
+  ) {
+    setCreateSheetOpen(false);
+    if (action.id === 'story') {
+      setActiveTab(createVisibility);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      notify(
+        'Tap "Your Story" at the top to capture or upload a 24h story.',
+        'info'
+      );
+      return;
+    }
+    if (action.prefill) {
+      setComposerPrefill({
+        id: crypto.randomUUID(),
+        text: action.prefill,
+      });
+    } else {
+      setComposerPrefill(null);
+    }
+    setComposerModalOpen(true);
   }
 
   async function handlePresenceChange(nextPresence: PresenceStatus) {
@@ -455,6 +533,30 @@ export default function HydCircleApp({
     }
     return ids;
   }, [blockedSet, friendships, user.id]);
+
+  const incomingFriendRequests = useMemo(
+    () =>
+      friendships.filter(
+        (f) =>
+          f.status === 'pending' &&
+          f.addressee_id === user.id &&
+          !blockedSet.has(f.requester_id)
+      ),
+    [blockedSet, friendships, user.id]
+  );
+
+  const [mutedPartners] = useLocalIds('muted_dms', user.id);
+  const unreadMessageCount = useMemo(
+    () =>
+      messages.filter(
+        (m) =>
+          m.recipient_id === user.id &&
+          !m.read_at &&
+          !mutedPartners.has(m.sender_id) &&
+          !blockedSet.has(m.sender_id)
+      ).length,
+    [blockedSet, messages, mutedPartners, user.id]
+  );
 
   const likesByPost = useMemo(() => {
     const map: Record<string, PostLike[]> = {};
@@ -561,7 +663,6 @@ export default function HydCircleApp({
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   }, [acceptedFriendIds, blockedSet, posts, user.id]);
 
-  // Guard: Suspended Account Screen
   if (profile.is_suspended) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]">
@@ -597,67 +698,133 @@ export default function HydCircleApp({
       ? profilesById[selectedPopupUserId] ?? null
       : null;
 
+  const isFeedTab = activeTab === 'public' || activeTab === 'private';
+
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
-      {/* Clean Top Bar — Single-header shell with iPhone/Android safe-area clearance */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md safe-pt safe-px">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-1.5 sm:gap-3 px-3 sm:px-4 py-2.5">
-          {/* Left: Orbiting HC BrandMark + Live Radar Online Counter */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <BrandMark size="sm" onClick={handleBrandRefresh} />
+      {/* Option G Top Header: For You | Friends underline tabs + Search & Bell */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 sm:px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="hidden sm:flex items-center gap-2 shrink-0">
+              <BrandMark size="sm" onClick={handleBrandRefresh} />
+              <span
+                data-testid="live-online-pill"
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-[var(--success)]"
+              >
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-hc-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+                <span>{onlineCount} online</span>
+              </span>
+            </div>
 
-            <span
-              data-testid="live-online-pill"
-              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 sm:gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold text-[var(--success)]"
+            <div
+              role="tablist"
+              aria-label="Feed switcher"
+              className="flex items-center gap-3.5"
             >
-              <span className="relative flex h-2 w-2">
-                <span className="animate-hc-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-              </span>
-              <span>
-                {onlineCount}
-                <span className="hidden min-[380px]:inline"> online</span>
-              </span>
-            </span>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'public'}
+                onClick={() => setActiveTab('public')}
+                className={`relative py-1.5 text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
+                  activeTab === 'public'
+                    ? 'text-[var(--text)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                For You
+                {activeTab === 'public' && (
+                  <span className="absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-[var(--text)]" />
+                )}
+              </button>
+
+              <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden />
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'private'}
+                onClick={() => setActiveTab('private')}
+                className={`relative py-1.5 text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
+                  activeTab === 'private'
+                    ? 'text-[var(--text)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Friends
+                {activeTab === 'private' && (
+                  <span className="absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-[var(--text)]" />
+                )}
+              </button>
+            </div>
           </div>
 
-          {/* Center Desktop Navigation Tabs */}
-          <nav
-            aria-label="Primary navigation"
-            className="hidden lg:flex shrink-0 items-center gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
-          >
-            {NAV_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Right: Theme Toggle + Optional Staff /admin Link + Avatar Profile Shortcut */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <ThemeToggle showPalettes denseHeader />
+            <button
+              type="button"
+              onClick={() => setActiveTab('channels')}
+              aria-label="Search channels and people"
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
+                activeTab === 'channels' || activeTab === 'people'
+                  ? 'bg-[var(--surface-2)] text-[var(--text)]'
+                  : 'text-[var(--text)] hover:bg-[var(--surface-2)]'
+              }`}
+            >
+              <Search className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNotificationsOpen((prev) => !prev)}
+              aria-label="Notifications and requests"
+              className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--surface-2)] transition cursor-pointer"
+            >
+              <Bell className="h-5 w-5" />
+              {incomingFriendRequests.length > 0 && (
+                <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateSheet}
+              className="hidden lg:inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--text)] px-3.5 text-xs font-extrabold text-[var(--bg)] hover:opacity-90 transition cursor-pointer"
+            >
+              <Plus className="h-4 w-4 stroke-[2.5]" />
+              <span>Create</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('messages')}
+              aria-label="Messages"
+              className={`hidden lg:inline-flex relative h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
+                activeTab === 'messages'
+                  ? 'bg-[var(--surface-2)] text-[var(--text)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              <MessageCircle className="h-5 w-5" />
+              {unreadMessageCount > 0 && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
+              )}
+            </button>
+
+            <div className="hidden sm:block">
+              <ThemeToggle showPalettes denseHeader />
+            </div>
 
             {isStaffRole(profile.role) && (
               <Link
                 href="/admin"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-2.5 sm:px-3 text-xs font-bold text-[var(--warning)] hover:opacity-90"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 text-xs font-bold text-[var(--warning)] hover:opacity-90"
               >
                 <Shield className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Admin</span>
+                <span className="hidden md:inline">Admin</span>
               </Link>
             )}
 
@@ -665,7 +832,7 @@ export default function HydCircleApp({
               type="button"
               onClick={() => setActiveTab('profile')}
               aria-label={`Open @${profile.username} profile`}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+              className="hidden lg:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1 pr-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
             >
               <UserAvatar
                 avatarUrl={profile.avatar_url}
@@ -673,19 +840,85 @@ export default function HydCircleApp({
                 username={profile.username}
                 size="xs"
               />
-              <span className="hidden xl:inline max-w-[104px] truncate">
-                @{profile.username}
-              </span>
+              <span className="max-w-[96px] truncate">@{profile.username}</span>
             </button>
           </div>
         </div>
       </header>
 
+      {/* Notifications Popover */}
+      {notificationsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Notifications"
+          className="fixed inset-0 z-50 flex items-start justify-end bg-black/60 p-3 pt-16 sm:p-6"
+          onClick={() => setNotificationsOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-[var(--text)]">
+                Activity & Alerts
+              </h2>
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen(false)}
+                aria-label="Close notifications"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
+                <span className="text-[var(--text)]">
+                  <strong>{onlineCount}</strong> people online in HydCircle
+                </span>
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  setActiveTab('people');
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-left hover:border-[var(--accent)] cursor-pointer"
+              >
+                <span className="text-[var(--text)]">
+                  Friend requests pending
+                </span>
+                <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-bold text-[var(--accent-text)]">
+                  {incomingFriendRequests.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  setActiveTab('messages');
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-left hover:border-[var(--accent)] cursor-pointer"
+              >
+                <span className="text-[var(--text)]">Unread messages</span>
+                <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-bold text-[var(--accent-text)]">
+                  {unreadMessageCount}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content Container */}
-      <main className="mx-auto w-full max-w-2xl flex-1 px-3 sm:px-4 pt-4 pb-24 lg:pb-12 space-y-4">
+      <main className="mx-auto w-full max-w-2xl flex-1 px-3 sm:px-4 pt-3 pb-24 lg:pb-12 space-y-4">
         {activeTab === 'public' && (
           <>
-            {/* 24h Public Stories Bar (Instagram-style tray + full-screen camera) */}
             <MomentsBar
               stories={stories}
               visibility="public"
@@ -708,101 +941,46 @@ export default function HydCircleApp({
               onNotify={notify}
             />
 
-            {/* Rich-Media Inline Public Composer */}
-            <Composer
-              userId={profile.id}
-              username={profile.username}
-              avatarUrl={profile.avatar_url}
-              avatarIcon={profile.avatar_icon}
-              visibility="public"
-              channels={channels}
-              activeChannelFilter={activeChannel}
-              externalPrefill={composerPrefill}
-              isLocalPreview={isLocalPreview}
-              onPostCreated={(created) =>
-                setPosts((prev) => [created, ...prev])
-              }
-              onNotify={notify}
-            />
-
-            {/* Feed Controls: For You / Latest + Search + #channel chips */}
-            <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3">
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="grid w-full grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1 sm:inline-flex sm:w-auto sm:shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setFeedSort('for_you')}
-                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
-                      feedSort === 'for_you'
-                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>For You</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFeedSort('latest')}
-                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
-                      feedSort === 'latest'
-                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    <Flame className="h-3.5 w-3.5" />
-                    <span>Latest</span>
-                  </button>
-                </div>
-
-                <div className="relative w-full sm:flex-1 sm:max-w-xs">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search posts, #tags, @people"
-                    className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-8 pr-3 text-base sm:text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                  />
-                </div>
+            <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFeedSort('for_you')}
+                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-full border px-3 text-xs font-bold transition cursor-pointer ${
+                    feedSort === 'for_you'
+                      ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>For You</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeedSort('latest')}
+                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-full border px-3 text-xs font-bold transition cursor-pointer ${
+                    feedSort === 'latest'
+                      ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Flame className="h-3 w-3" />
+                  <span>Latest</span>
+                </button>
               </div>
 
-              {/* Horizontal #channel filter chips */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 pr-1">
+              {activeChannel && (
                 <button
                   type="button"
                   onClick={() => setActiveChannel(null)}
-                  className={`min-h-[32px] shrink-0 rounded-full border px-3 text-xs font-bold transition cursor-pointer ${
-                    activeChannel === null
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                      : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent)] bg-[var(--accent-soft)] px-3 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
                 >
-                  All
+                  <span>#{activeChannel}</span>
+                  <X className="h-3 w-3" />
                 </button>
-                {channels.map((ch) => {
-                  const active = activeChannel === ch.slug;
-                  return (
-                    <button
-                      key={ch.slug}
-                      type="button"
-                      onClick={() =>
-                        setActiveChannel(active ? null : ch.slug)
-                      }
-                      className={`min-h-[32px] shrink-0 rounded-full border px-3 text-xs font-bold transition cursor-pointer ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                          : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      #{ch.slug}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+              )}
+            </div>
 
-            {/* Public Feed Stream */}
             {loadingFeed ? (
               <FeedSkeleton count={3} />
             ) : visiblePublicPosts.length === 0 ? (
@@ -816,7 +994,7 @@ export default function HydCircleApp({
                   <p className="text-xs leading-relaxed text-[var(--text-muted)]">
                     {activeChannel || searchQuery
                       ? 'No matching posts yet — tap a starter prompt below or clear your filter.'
-                      : 'Tap any Hyderabad starter prompt below to prefill your post and kick off the conversation:'}
+                      : 'Tap any Hyderabad starter prompt below (or hit +) to kick off the conversation:'}
                   </p>
                 </div>
 
@@ -825,12 +1003,14 @@ export default function HydCircleApp({
                     <button
                       key={prompt}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setCreateVisibility('public');
                         setComposerPrefill({
                           id: crypto.randomUUID(),
                           text: prompt,
-                        })
-                      }
+                        });
+                        setComposerModalOpen(true);
+                      }}
                       className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2 text-left text-xs font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
                     >
                       {prompt}
@@ -978,71 +1158,33 @@ export default function HydCircleApp({
 
         {activeTab === 'private' && (
           <>
-            {/* 24h Friends-Only Private Stories Bar */}
-            <MomentsBar
-              stories={stories}
-              visibility="private"
-              acceptedFriendIds={acceptedFriendIds}
-              currentUserId={profile.id}
-              currentUsername={profile.username}
-              currentUserAvatarUrl={profile.avatar_url}
-              currentUserAvatarIcon={profile.avatar_icon}
-              currentUserRole={profile.role}
-              profilesById={profilesById}
-              blockedIds={blockedSet}
-              nowMs={nowMs}
-              isLocalPreview={isLocalPreview}
-              onStoryCreated={(created) =>
-                setStories((prev) => [...prev, created])
-              }
-              onStoryDeleted={(storyId) =>
-                setStories((prev) => prev.filter((s) => s.id !== storyId))
-              }
-              onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
-              onNotify={notify}
-            />
-
-            {/* Private Feed opens directly into Rich-Media Composer (strictly NO friends list at top) */}
-            <Composer
-              userId={profile.id}
-              username={profile.username}
-              avatarUrl={profile.avatar_url}
-              avatarIcon={profile.avatar_icon}
-              visibility="private"
-              channels={channels}
-              isLocalPreview={isLocalPreview}
-              onPostCreated={(created) =>
-                setPosts((prev) => [created, ...prev])
-              }
-              onNotify={notify}
-            />
-
-            <div className="flex items-center justify-between px-1">
-              <h2 className="text-sm font-bold text-[var(--text)]">
-                Friends Feed
-              </h2>
-              <span className="text-xs text-[var(--text-muted)]">
-                Visible only to you and your Friends
-              </span>
-            </div>
-
             {visibleFriendsPosts.length === 0 ? (
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-2.5">
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-3">
                 <p className="text-base font-bold">
                   Quiet in your Friends circle
                 </p>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Share a private photo, poll, or weekend plan above—only your
-                  Friends can see posts here.
+                  Tap the <strong>+</strong> button below to share a photo,
+                  poll, or weekend plan—only your Friends can see posts here.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('people')}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-4 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  <span>Discover People</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={openCreateSheet}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--text)] px-4 text-xs font-bold text-[var(--bg)] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>New Friends Post</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('people')}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-bold text-[var(--text)] cursor-pointer"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>Discover People</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="space-y-4">
@@ -1161,6 +1303,35 @@ export default function HydCircleApp({
           </>
         )}
 
+        {(activeTab === 'channels' || activeTab === 'people') && (
+          <div className="flex items-center gap-2 pb-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('channels')}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-4 text-xs font-bold transition cursor-pointer ${
+                activeTab === 'channels'
+                  ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Hash className="h-3.5 w-3.5" />
+              <span>Channels</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('people')}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-4 text-xs font-bold transition cursor-pointer ${
+                activeTab === 'people'
+                  ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Discover People</span>
+            </button>
+          </div>
+        )}
+
         {activeTab === 'channels' && (
           <ChannelsView
             channels={channels}
@@ -1276,33 +1447,241 @@ export default function HydCircleApp({
         )}
       </main>
 
-      {/* Mobile Bottom Navigation (< lg) with iOS & Android safe-area-inset-bottom */}
+      {/* Option G 5-Icon Bottom Navigation Bar */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md safe-pb safe-px"
+        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pb safe-px"
       >
-        <div className="grid grid-cols-6 gap-0.5 px-1.5 pt-1.5">
-          {NAV_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-bold transition cursor-pointer ${
-                  active
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span className="truncate max-w-full">{tab.label}</span>
-              </button>
-            );
-          })}
+        <div className="mx-auto grid max-w-md grid-cols-5 items-center px-2 pt-2 pb-1">
+          <button
+            type="button"
+            aria-label="Home feed"
+            onClick={() => {
+              if (activeTab === 'public') {
+                handleBrandRefresh();
+              } else {
+                setActiveTab('public');
+              }
+            }}
+            className={`flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
+              isFeedTab ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <Home
+              className={`h-6 w-6 ${isFeedTab ? 'fill-current stroke-[1.8]' : ''}`}
+            />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Search channels and people"
+            onClick={() => setActiveTab('channels')}
+            className={`flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
+              activeTab === 'channels' || activeTab === 'people'
+                ? 'text-[var(--text)]'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <Search
+              className={`h-6 w-6 ${
+                activeTab === 'channels' || activeTab === 'people'
+                  ? 'stroke-[2.5]'
+                  : ''
+              }`}
+            />
+          </button>
+
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              aria-label="Create post or story"
+              onClick={openCreateSheet}
+              className="relative inline-flex h-10 w-12 items-center justify-center rounded-xl bg-gradient-to-r from-sky-400 via-white to-pink-500 p-[2px] shadow-md active:scale-95 transition cursor-pointer"
+            >
+              <span className="flex h-full w-full items-center justify-center rounded-[10px] bg-white text-black">
+                <Plus className="h-5 w-5 stroke-[2.75]" />
+              </span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-label="Chat messages"
+            onClick={() => setActiveTab('messages')}
+            className={`relative flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
+              activeTab === 'messages'
+                ? 'text-[var(--text)]'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <MessageCircle
+              className={`h-6 w-6 ${
+                activeTab === 'messages' ? 'fill-current stroke-[1.8]' : ''
+              }`}
+            />
+            {unreadMessageCount > 0 && (
+              <span className="absolute right-3.5 top-2 h-2 w-2 rounded-full bg-[var(--accent)]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-label={`Open @${profile.username} profile`}
+            onClick={() => setActiveTab('profile')}
+            className="flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer"
+          >
+            <span
+              className={`rounded-full p-[2px] ${
+                activeTab === 'profile'
+                  ? 'ring-2 ring-[var(--text)]'
+                  : 'ring-1 ring-[var(--border)]'
+              }`}
+            >
+              <UserAvatar
+                avatarUrl={profile.avatar_url}
+                avatarIcon={profile.avatar_icon}
+                username={profile.username}
+                size="xs"
+              />
+            </span>
+          </button>
         </div>
       </nav>
+
+      {/* Option G Create (+) Bottom Action Sheet */}
+      {createSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create in HydCircle"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setCreateSheetOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 pb-7 safe-pb shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto h-1 w-10 rounded-full bg-[var(--border)] sm:hidden" />
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="mx-auto inline-flex rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setCreateVisibility('public')}
+                  className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
+                    createVisibility === 'public'
+                      ? 'bg-[var(--text)] text-[var(--bg)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  Public
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateVisibility('private')}
+                  className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
+                    createVisibility === 'private'
+                      ? 'bg-[var(--text)] text-[var(--bg)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  Friends
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateSheetOpen(false)}
+                aria-label="Close create sheet"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {CREATE_SHEET_ACTIONS.map((action) => {
+                const Icon = action.icon;
+                return (
+                  <button
+                    key={action.id}
+                    type="button"
+                    onClick={() => handleSelectCreateAction(action)}
+                    className="flex min-h-[72px] flex-col items-center justify-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-3 text-xs font-bold text-[var(--text)] transition hover:border-[var(--text)]/40 active:scale-[0.98] cursor-pointer"
+                  >
+                    <Icon className="h-5 w-5 text-[var(--text)]" />
+                    <span>{action.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Composer Modal */}
+      {composerModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create post"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setComposerModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border)] bg-[var(--bg)] p-4 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-extrabold text-[var(--text)]">
+                  Create {createVisibility === 'private' ? 'Friends' : 'Public'}{' '}
+                  Post
+                </h2>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateVisibility((v) =>
+                      v === 'public' ? 'private' : 'public'
+                    )
+                  }
+                  className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  Switch to{' '}
+                  {createVisibility === 'private' ? 'Public' : 'Friends'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setComposerModalOpen(false)}
+                aria-label="Close composer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <Composer
+              userId={profile.id}
+              username={profile.username}
+              avatarUrl={profile.avatar_url}
+              avatarIcon={profile.avatar_icon}
+              visibility={createVisibility}
+              channels={channels}
+              activeChannelFilter={
+                createVisibility === 'public' ? activeChannel : null
+              }
+              externalPrefill={composerPrefill}
+              isLocalPreview={isLocalPreview}
+              onPostCreated={(created) => {
+                setPosts((prev) => [created, ...prev]);
+                setComposerModalOpen(false);
+                setActiveTab(createVisibility);
+              }}
+              onNotify={notify}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Global `@username` Quick-Action Popup & Profile Sheet */}
       {popupTargetUser && (

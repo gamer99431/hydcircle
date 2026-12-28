@@ -22,8 +22,6 @@ import type {
   PublicProfile,
 } from '@/lib/types';
 
-type PeopleSubTab = 'discover' | 'friends' | 'requests' | 'blocked';
-
 interface PeopleViewProps {
   currentUserId: string;
   currentPresence: PresenceStatus;
@@ -61,7 +59,7 @@ export default function PeopleView({
   onMessageUser,
   onNotify,
 }: PeopleViewProps) {
-  const [subTab, setSubTab] = useState<PeopleSubTab>('discover');
+  const [showBlockedDrawer, setShowBlockedDrawer] = useState(false);
   const [query, setQuery] = useState('');
   const [interestFilter, setInterestFilter] = useState<string>('all');
   const [statusDraft, setStatusDraft] = useState(currentStatusText);
@@ -93,30 +91,6 @@ export default function PeopleView({
     [blockedSet, currentUserId, friendships]
   );
 
-  const outgoingRequests = useMemo(
-    () =>
-      friendships.filter(
-        (f) =>
-          f.status === 'pending' &&
-          f.requester_id === currentUserId &&
-          !blockedSet.has(f.addressee_id)
-      ),
-    [blockedSet, currentUserId, friendships]
-  );
-
-  const acceptedFriendProfiles = useMemo(() => {
-    const list: PublicProfile[] = [];
-    for (const f of friendships) {
-      if (f.status !== 'accepted') continue;
-      const otherId =
-        f.requester_id === currentUserId ? f.addressee_id : f.requester_id;
-      if (blockedSet.has(otherId)) continue;
-      const p = profilesById[otherId];
-      if (p && !p.is_suspended) list.push(p);
-    }
-    return list;
-  }, [blockedSet, currentUserId, friendships, profilesById]);
-
   const discoverMembers = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^@/, '');
     return Object.values(profilesById)
@@ -146,21 +120,6 @@ export default function PeopleView({
         return order[a.presence] - order[b.presence];
       });
   }, [blockedSet, currentUserId, interestFilter, profilesById, query]);
-
-  const filteredFriends = useMemo(() => {
-    const q = query.trim().toLowerCase().replace(/^@/, '');
-    return acceptedFriendProfiles.filter((p) => {
-      if (interestFilter !== 'all' && !p.interests.includes(interestFilter)) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        p.username.toLowerCase().includes(q) ||
-        p.bio.toLowerCase().includes(q) ||
-        p.interests.some((i) => i.toLowerCase().includes(q))
-      );
-    });
-  }, [acceptedFriendProfiles, interestFilter, query]);
 
   async function handleSaveStatusText(e: React.FormEvent) {
     e.preventDefault();
@@ -521,21 +480,17 @@ export default function PeopleView({
     );
   }
 
-  const totalPendingRequests =
-    incomingRequests.length + outgoingRequests.length;
-
   return (
     <section className="space-y-4">
-      {/* Your Live Presence & "Up For It Today" Card */}
+      {/* Option G Discover People Header + Presence + Status + Search */}
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg sm:text-xl font-extrabold">
-              People &amp; Friends
+            <h1 className="text-lg sm:text-xl font-extrabold text-[var(--text)]">
+              Discover People
             </h1>
             <p className="text-xs text-[var(--text-muted)]">
-              Only public @usernames and interests are visible—private details
-              stay locked.
+              Find Hyderabad members by @username, status, or shared interests.
             </p>
           </div>
 
@@ -584,298 +539,163 @@ export default function PeopleView({
           </button>
         </form>
 
-        {/* 4 Sub-tabs: Discover People, My Friends, Requests, Blocked */}
-        <div
-          role="tablist"
-          aria-label="People directory sections"
-          className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'discover'}
-            onClick={() => setSubTab('discover')}
-            className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
-              subTab === 'discover'
-                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-            }`}
-          >
-            Discover People
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'friends'}
-            onClick={() => setSubTab('friends')}
-            className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
-              subTab === 'friends'
-                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-            }`}
-          >
-            My Friends ({acceptedFriendProfiles.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'requests'}
-            onClick={() => setSubTab('requests')}
-            className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
-              subTab === 'requests'
-                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-            }`}
-          >
-            Requests ({totalPendingRequests})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'blocked'}
-            onClick={() => setSubTab('blocked')}
-            className={`min-h-[38px] rounded-lg px-2.5 text-xs font-bold transition cursor-pointer ${
-              subTab === 'blocked'
-                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-            }`}
-          >
-            Blocked ({blockedIds.length})
-          </button>
+        {/* Search + Interests */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search @username, status, or interest…"
+            className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-10 pr-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          />
         </div>
 
-        {(subTab === 'discover' || subTab === 'friends') && (
-          <>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]" />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by @username, status, or interest…"
-                className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-10 pr-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <button
+            type="button"
+            onClick={() => setInterestFilter('all')}
+            className={`min-h-[32px] shrink-0 rounded-full border px-3 text-xs font-bold cursor-pointer ${
+              interestFilter === 'all'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
+            }`}
+          >
+            All Interests
+          </button>
+          {INTERESTS.map((item) => {
+            const active = interestFilter === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setInterestFilter('all')}
-                className={`min-h-[32px] shrink-0 rounded-full border px-3 text-xs font-bold cursor-pointer ${
-                  interestFilter === 'all'
+                onClick={() => setInterestFilter(active ? 'all' : item.id)}
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-bold cursor-pointer ${
+                  active
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
                 }`}
               >
-                All Interests
+                <span>{item.emoji}</span>
+                <span>{item.label}</span>
               </button>
-              {INTERESTS.map((item) => {
-                const active = interestFilter === item.id;
-                return (
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Compact Incoming Friend Requests Strip (only when pending requests exist) */}
+      {incomingRequests.length > 0 && (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
+          <h2 className="text-xs font-extrabold uppercase tracking-wide text-[var(--accent-text)]">
+            Friend Requests ({incomingRequests.length})
+          </h2>
+          {incomingRequests.map((req) => {
+            const sender = profilesById[req.requester_id];
+            const handle = sender?.username || 'member';
+            return (
+              <div
+                key={req.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenUserPopup(req.requester_id)}
+                  className="flex items-center gap-2.5 text-left cursor-pointer"
+                >
+                  <UserAvatar
+                    avatarUrl={sender?.avatar_url}
+                    avatarIcon={sender?.avatar_icon}
+                    username={handle}
+                    size="sm"
+                  />
+                  <span className="text-sm font-bold text-[var(--text)] hover:text-[var(--accent-text)]">
+                    @{handle}
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-2">
                   <button
-                    key={item.id}
                     type="button"
-                    onClick={() =>
-                      setInterestFilter(active ? 'all' : item.id)
-                    }
-                    className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-bold cursor-pointer ${
-                      active
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                        : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
-                    }`}
+                    onClick={() => void handleRespondRequest(req, 'accepted')}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
                   >
-                    <span>{item.emoji}</span>
-                    <span>{item.label}</span>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Accept</span>
                   </button>
-                );
-              })}
-            </div>
-          </>
+                  <button
+                    type="button"
+                    onClick={() => void handleRespondRequest(req, 'declined')}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+                  >
+                    <span>Decline</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Discover People Feed */}
+      <div className="space-y-3">
+        {discoverMembers.length === 0 ? (
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--text-muted)]">
+            No community members match your filter right now.
+          </div>
+        ) : (
+          discoverMembers.map((m) => renderMemberCard(m))
         )}
       </div>
 
-      {/* Sub-tab Content */}
-      {subTab === 'discover' && (
-        <div className="space-y-3">
-          {discoverMembers.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--text-muted)]">
-              No community members match your filter right now.
-            </div>
-          ) : (
-            discoverMembers.map((m) => renderMemberCard(m))
-          )}
-        </div>
-      )}
-
-      {subTab === 'friends' && (
-        <div className="space-y-3">
-          {filteredFriends.length === 0 ? (
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-2">
-              <p className="text-sm font-bold">No Friends added yet</p>
-              <p className="text-xs text-[var(--text-muted)]">
-                Explore Discover People to send a Friend request and unlock
-                Friends-only posts!
-              </p>
-              <button
-                type="button"
-                onClick={() => setSubTab('discover')}
-                className="mt-1 inline-flex min-h-[38px] items-center rounded-xl bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
-              >
-                Browse Discover People
-              </button>
-            </div>
-          ) : (
-            filteredFriends.map((m) => renderMemberCard(m))
-          )}
-        </div>
-      )}
-
-      {subTab === 'requests' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
-            <h2 className="text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
-              Incoming Friend Requests ({incomingRequests.length})
-            </h2>
-            {incomingRequests.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">
-                No incoming Friend requests right now.
-              </p>
-            ) : (
-              incomingRequests.map((req) => {
-                const sender = profilesById[req.requester_id];
-                const handle = sender?.username || 'member';
-                return (
-                  <div
-                    key={req.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenUserPopup(req.requester_id)}
-                      className="flex items-center gap-2.5 text-left cursor-pointer"
-                    >
-                      <UserAvatar
-                        avatarUrl={sender?.avatar_url}
-                        avatarIcon={sender?.avatar_icon}
-                        username={handle}
-                        size="sm"
-                      />
-                      <span className="text-sm font-bold text-[var(--text)] hover:text-[var(--accent-text)]">
-                        @{handle}
-                      </span>
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleRespondRequest(req, 'accepted')
-                        }
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        <span>Accept</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleRespondRequest(req, 'declined')
-                        }
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
-                      >
-                        <span>Decline</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
-            <h2 className="text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
-              Sent Requests ({outgoingRequests.length})
-            </h2>
-            {outgoingRequests.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">
-                No pending outgoing requests.
-              </p>
-            ) : (
-              outgoingRequests.map((req) => {
-                const target = profilesById[req.addressee_id];
-                const handle = target?.username || 'member';
-                return (
-                  <div
-                    key={req.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenUserPopup(req.addressee_id)}
-                      className="flex items-center gap-2.5 text-left cursor-pointer"
-                    >
-                      <UserAvatar
-                        avatarUrl={target?.avatar_url}
-                        avatarIcon={target?.avatar_icon}
-                        username={handle}
-                        size="sm"
-                      />
-                      <span className="text-sm font-bold text-[var(--text)] hover:text-[var(--accent-text)]">
-                        @{handle}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleRemoveFriendship(
-                          req,
-                          `Cancelled request to @${handle}.`
-                        )
-                      }
-                      className="min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-                    >
-                      Cancel Request
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {subTab === 'blocked' && (
+      {/* Discreet Blocked Accounts Manager (only when user has blocked someone) */}
+      {blockedIds.length > 0 && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
-          {blockedIds.length === 0 ? (
-            <p className="py-4 text-center text-xs text-[var(--text-muted)]">
-              You have not blocked any accounts.
-            </p>
-          ) : (
-            blockedIds.map((id) => {
-              const target = profilesById[id];
-              const handle = target?.username || 'blocked_user';
-              return (
-                <div
-                  key={id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <ShieldBan className="h-4 w-4 text-[var(--danger)]" />
-                    <span className="text-sm font-bold text-[var(--text)]">
-                      @{handle}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleUnblock(id, handle)}
-                    className="min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+          <button
+            type="button"
+            aria-expanded={showBlockedDrawer}
+            onClick={() => setShowBlockedDrawer((prev) => !prev)}
+            className="flex w-full items-center justify-between text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldBan className="h-3.5 w-3.5" />
+              <span>Blocked Accounts ({blockedIds.length})</span>
+            </span>
+            <span>{showBlockedDrawer ? 'Hide' : 'Manage'}</span>
+          </button>
+
+          {showBlockedDrawer && (
+            <div className="space-y-2 pt-1">
+              {blockedIds.map((uid) => {
+                const blockedProfile = profilesById[uid];
+                const handle = blockedProfile?.username || 'member';
+                return (
+                  <div
+                    key={uid}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
                   >
-                    Unblock
-                  </button>
-                </div>
-              );
-            })
+                    <div className="flex items-center gap-2.5">
+                      <UserAvatar
+                        avatarUrl={blockedProfile?.avatar_url}
+                        avatarIcon={blockedProfile?.avatar_icon}
+                        username={handle}
+                        size="sm"
+                      />
+                      <span className="text-xs font-bold text-[var(--text)]">
+                        @{handle}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleUnblock(uid, handle)}
+                      className="min-h-[34px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}

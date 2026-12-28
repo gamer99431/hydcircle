@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
 import ThemeToggle from '@/components/ThemeToggle';
-import HydCircleApp from '@/components/HydCircleApp';
+import HydCircleApp from './components/HydCircleApp';
 import { DEFAULT_CHANNELS, INTERESTS } from '@/lib/constants';
 import { isProfileComplete } from '@/lib/auth-providers';
 import {

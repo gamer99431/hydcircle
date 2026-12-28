@@ -39,12 +39,12 @@
 /* Dark Mode — Black & White (Instagram-style near-black) */
 :root[data-mode="dark"] {
   color-scheme: dark;
-  --bg: #0c1014;
-  --surface: #14181d;
-  --surface-2: #25292e;
-  --border: #2f343a;
-  --text: #f5f5f5;
-  --text-muted: #a8a8a8;
+  --bg: #000000;
+  --surface: #050505;
+  --surface-2: #0c0c0c;
+  --border: #222222;
+  --text: #ffffff;
+  --text-muted: #a1a1aa;
 
   --accent: #ffffff;
   --accent-soft: rgba(255, 255, 255, 0.1);
@@ -92,6 +92,8 @@
 
 /* Optional accent palettes (dark) — surfaces stay black & white */
 :root[data-mode="dark"][data-palette="violet"] {
+  --bg: #000000;
+  --surface: #050505;
   --accent: #8b5cf6;
   --accent-soft: rgba(139, 92, 246, 0.16);
   --accent-text: #c4b5fd;
@@ -100,6 +102,8 @@
 }
 
 :root[data-mode="dark"][data-palette="coral"] {
+  --bg: #000000;
+  --surface: #050505;
   --accent: #f97352;
   --accent-soft: rgba(249, 115, 82, 0.16);
   --accent-text: #fdba9b;
@@ -108,6 +112,8 @@
 }
 
 :root[data-mode="dark"][data-palette="gold"] {
+  --bg: #000000;
+  --surface: #050505;
   --accent: #eab308;
   --accent-soft: rgba(234, 179, 8, 0.15);
   --accent-text: #fde047;
@@ -116,6 +122,8 @@
 }
 
 :root[data-mode="dark"][data-palette="mint"] {
+  --bg: #000000;
+  --surface: #050505;
   --accent: #10b981;
   --accent-soft: rgba(16, 185, 129, 0.16);
   --accent-text: #6ee7b7;

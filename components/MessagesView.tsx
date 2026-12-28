@@ -3,9 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   Download,
+  Image as ImageIcon,
+  Info,
   Lock,
   MessageCircle,
   Mic,
@@ -13,9 +17,11 @@ import {
   Paperclip,
   Phone,
   PhoneOff,
+  Search,
   Send,
   ShieldBan,
   Square,
+  Star,
   Users,
   Video,
   VideoOff,
@@ -30,6 +36,7 @@ import {
   uploadHydCircleMedia,
 } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
+import { useLocalIds } from '@/lib/use-local-ids';
 import type { Friendship, Message, PublicProfile } from '@/lib/types';
 
 interface MessagesViewProps {
@@ -84,7 +91,7 @@ export default function MessagesView({
   const recorderStreamRef = useRef<MediaStream | null>(null);
   const callVideoRef = useRef<HTMLVideoElement | null>(null);
   const callStreamRef = useRef<MediaStream | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
 
   const [subTab, setSubTab] = useState<'inbox' | 'requests'>('inbox');
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(
@@ -100,6 +107,31 @@ export default function MessagesView({
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [recordingAudio, setRecordingAudio] = useState(false);
   const [audioSeconds, setAudioSeconds] = useState(0);
+
+  // Friend Details Drawer (Mute, Shared Media, Search, Starred Messages)
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [threadSearch, setThreadSearch] = useState('');
+  const [mutedPartners, toggleMute] = useLocalIds('muted_dms', currentUserId);
+  const [starredMessageIds, toggleStar] = useLocalIds('starred_dms', currentUserId);
+
+  function toggleMutePartner(partnerId: string, handle: string) {
+    if (!toggleMute(partnerId)) {
+      onNotify('Could not update muted chats on this device.', 'error');
+      return;
+    }
+    onNotify(
+      mutedPartners.has(partnerId)
+        ? `Unmuted @${handle}`
+        : `Muted notifications for @${handle}`,
+      'info'
+    );
+  }
+
+  function toggleStarMessage(messageId: string) {
+    if (!toggleStar(messageId)) {
+      onNotify('Could not update starred messages on this device.', 'error');
+    }
+  }
 
   // In-page Block modal
   const [confirmBlockPartner, setConfirmBlockPartner] =
@@ -234,6 +266,7 @@ export default function MessagesView({
   // Mark unread incoming messages as read when viewing thread in Inbox
   useEffect(() => {
     if (!activeThread || activeThread.isIncomingRequest) return;
+    if (!mobileShowThread && !messageListRef.current?.getClientRects().length) return;
     const unreadIncoming = activeThread.messages.filter(
       (m) => m.recipient_id === currentUserId && !m.read_at
     );
@@ -253,11 +286,12 @@ export default function MessagesView({
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeThread, currentUserId, isLocalPreview, onMessagesUpdated]);
+  }, [activeThread, currentUserId, isLocalPreview, mobileShowThread, onMessagesUpdated]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThread?.messages.length]);
+    const list = messageListRef.current;
+    if (list) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+  }, [activePartnerId, activeThread?.messages.length, mobileShowThread]);
 
   useEffect(() => {
     if (!recordingAudio) return;
@@ -287,18 +321,20 @@ export default function MessagesView({
   }, [stopCallTracks]);
 
   useEffect(() => {
-    if (!confirmBlockPartner && !activeCall) return;
+    if (!confirmBlockPartner && !activeCall && !detailsOpen) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== 'Escape') return;
       if (confirmBlockPartner) {
         setConfirmBlockPartner(null);
       } else if (activeCall) {
         endActiveCall();
+      } else {
+        setDetailsOpen(false);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeCall, confirmBlockPartner, endActiveCall]);
+  }, [activeCall, confirmBlockPartner, detailsOpen, endActiveCall]);
 
   useEffect(() => {
     return () => {
@@ -790,7 +826,9 @@ export default function MessagesView({
                       </p>
                     </div>
 
-                    {t.unreadCount > 0 && (
+                    {mutedPartners.has(t.partnerId) ? (
+                      <BellOff aria-label="Muted" className="h-4 w-4 text-[var(--text-muted)]" />
+                    ) : t.unreadCount > 0 && (
                       <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-[var(--accent-contrast)]">
                         {t.unreadCount}
                       </span>
@@ -804,7 +842,7 @@ export default function MessagesView({
 
         {/* Right Pane: Active Conversation Thread */}
         <div
-          className={`flex flex-col ${
+          className={`min-w-0 flex-col ${
             mobileShowThread ? 'flex' : 'hidden md:flex'
           }`}
         >
@@ -909,6 +947,21 @@ export default function MessagesView({
                   {activePartner && (
                     <button
                       type="button"
+                      aria-label="Conversation details"
+                      title="Friend Details"
+                      onClick={() => {
+                        setThreadSearch('');
+                        setDetailsOpen(true);
+                      }}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      <Info className="h-4 w-4" />
+                    </button>
+                  )}
+
+                  {activePartner && (
+                    <button
+                      type="button"
                       aria-label={`Block @${activePartner.username}`}
                       title={`Block @${activePartner.username}`}
                       onClick={() => setConfirmBlockPartner(activePartner)}
@@ -968,7 +1021,10 @@ export default function MessagesView({
               )}
 
               {/* Message Bubbles */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[420px]">
+              <div
+                ref={messageListRef}
+                className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[420px]"
+              >
                 {activeThread.messages.length === 0 ? (
                   <p className="py-10 text-center text-xs text-[var(--text-muted)]">
                     Say hello to @{activePartner?.username || 'member'}!
@@ -976,6 +1032,7 @@ export default function MessagesView({
                 ) : (
                   activeThread.messages.map((m) => {
                     const mine = m.sender_id === currentUserId;
+                    const isStarred = starredMessageIds.has(m.id);
                     return (
                       <div
                         key={m.id}
@@ -986,8 +1043,8 @@ export default function MessagesView({
                         <div
                           className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 ${
                             mine
-                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                              : 'border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
+                              ? 'rounded-br-md bg-blue-600 text-white'
+                              : 'rounded-bl-md border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
                           }`}
                         >
                           {m.content && (
@@ -1038,13 +1095,25 @@ export default function MessagesView({
                             )}
                         </div>
 
-                        <div className="mt-1 flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                        <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                          <button
+                            type="button"
+                            aria-label={isStarred ? 'Unstar message' : 'Star message'}
+                            onClick={() => toggleStarMessage(m.id)}
+                            className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition cursor-pointer ${
+                              isStarred
+                                ? 'text-amber-400'
+                                : 'hover:text-amber-400 focus-visible:text-amber-400'
+                            }`}
+                          >
+                            <Star className={`h-3.5 w-3.5 ${isStarred ? 'fill-current' : ''}`} />
+                          </button>
                           <span>{formatRelativeTime(m.created_at, nowMs)}</span>
                           {mine &&
                             (m.read_at ? (
-                              <span className="inline-flex items-center gap-0.5 text-[var(--accent-text)]">
+                              <span className="inline-flex items-center gap-0.5 text-blue-400">
                                 <CheckCheck className="h-3 w-3" />
-                                <span>Seen</span>
+                                <span>Read</span>
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-0.5">
@@ -1057,7 +1126,6 @@ export default function MessagesView({
                     );
                   })
                 )}
-                <div ref={chatEndRef} />
               </div>
 
               {/* Chat Composer */}
@@ -1114,7 +1182,7 @@ export default function MessagesView({
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={`Message @${activePartner?.username || 'member'}…`}
-                  className="min-h-[42px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                  className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
                 />
 
                 <button
@@ -1130,6 +1198,211 @@ export default function MessagesView({
           )}
         </div>
       </div>
+
+      {/* Option G Friend Details Modal (Call, Video, Mute, Shared Media, Search, Starred) */}
+      {detailsOpen && activePartner && activeThread && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Details for @${activePartner.username}`}
+          onClick={() => setDetailsOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl space-y-5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-[var(--text)]">
+                Friend Details
+              </h3>
+              <button
+                type="button"
+                aria-label="Close friend details"
+                onClick={() => setDetailsOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center text-center space-y-2">
+              <UserAvatar
+                avatarUrl={activePartner.avatar_url}
+                avatarIcon={activePartner.avatar_icon}
+                username={activePartner.username}
+                size="xl"
+              />
+              <div>
+                <p className="text-base font-extrabold text-[var(--text)]">
+                  @{activePartner.username}
+                </p>
+                <p className="text-xs capitalize text-[var(--text-muted)]">
+                  {activePartner.presence === 'online'
+                    ? 'Active now'
+                    : activePartner.presence}
+                </p>
+              </div>
+            </div>
+
+            {/* Quick Actions: Call, Video, Mute */}
+            <div className="grid grid-cols-3 gap-2">
+              {isFriendThread && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailsOpen(false);
+                      setActiveCall({ mode: 'voice', partner: activePartner });
+                    }}
+                    className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] py-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                  >
+                    <Phone className="h-4 w-4 text-[var(--accent-text)]" />
+                    <span>Call</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailsOpen(false);
+                      setActiveCall({ mode: 'video', partner: activePartner });
+                    }}
+                    className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] py-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                  >
+                    <Video className="h-4 w-4 text-[var(--accent-text)]" />
+                    <span>Video</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  toggleMutePartner(activePartner.id, activePartner.username)
+                }
+                className={`flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] py-3 text-xs font-bold hover:border-[var(--accent)] cursor-pointer ${
+                  !isFriendThread ? 'col-span-3' : ''
+                } ${
+                  mutedPartners.has(activePartner.id)
+                    ? 'text-[var(--accent-text)]'
+                    : 'text-[var(--text)]'
+                }`}
+              >
+                {mutedPartners.has(activePartner.id) ? (
+                  <>
+                    <BellOff className="h-4 w-4" />
+                    <span>Muted</span>
+                  </>
+                ) : (
+                  <>
+                    <Bell className="h-4 w-4" />
+                    <span>Mute</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Search in Conversation */}
+            <div className="space-y-2">
+              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+                <Search className="h-3.5 w-3.5" />
+                <span>Search in Conversation</span>
+              </p>
+              <input
+                type="search"
+                value={threadSearch}
+                onChange={(e) => setThreadSearch(e.target.value)}
+                placeholder="Search messages…"
+                className="min-h-[38px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+              />
+              {threadSearch.trim() && (
+                <div className="max-h-36 overflow-y-auto space-y-1.5">
+                  {activeThread.messages
+                    .filter((m) =>
+                      m.content
+                        .toLowerCase()
+                        .includes(threadSearch.trim().toLowerCase())
+                    )
+                    .map((m) => (
+                      <div
+                        key={m.id}
+                        className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--text)]"
+                      >
+                        <p className="line-clamp-2">{m.content}</p>
+                        <span className="text-[10px] text-[var(--text-muted)]">
+                          {formatRelativeTime(m.created_at, nowMs)}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            {/* Shared Media */}
+            <div className="space-y-2">
+              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span>Shared Media</span>
+              </p>
+              {(() => {
+                const mediaItems = activeThread.messages.filter(
+                  (m) => m.media_url && m.media_type?.startsWith('image/')
+                );
+                if (mediaItems.length === 0) {
+                  return (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      No shared photos in this chat yet.
+                    </p>
+                  );
+                }
+                return (
+                  <div className="grid grid-cols-3 gap-2">
+                    {mediaItems.slice(-6).map((m) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        key={m.id}
+                        src={m.media_url!}
+                        alt="Shared media"
+                        className="aspect-square w-full rounded-xl object-cover border border-[var(--border)]"
+                      />
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Starred Messages */}
+            <div className="space-y-2">
+              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+                <Star className="h-3.5 w-3.5 text-amber-400" />
+                <span>Starred Messages</span>
+              </p>
+              {(() => {
+                const starred = activeThread.messages.filter((m) =>
+                  starredMessageIds.has(m.id)
+                );
+                if (starred.length === 0) {
+                  return (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Tap the star next to any message to save it here.
+                    </p>
+                  );
+                }
+                return (
+                  <div className="max-h-36 overflow-y-auto space-y-1.5">
+                    {starred.map((m) => (
+                      <div
+                        key={m.id}
+                        className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--text)]"
+                      >
+                        <p className="line-clamp-2">{m.content || 'Attachment'}</p>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* In-Page Block Confirmation Modal */}
       {confirmBlockPartner && (

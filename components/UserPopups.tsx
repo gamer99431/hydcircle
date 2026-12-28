@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
-  Eye,
   Grid,
   Image as ImageIcon,
   Lock,
@@ -11,7 +10,6 @@ import {
   Share2,
   ShieldBan,
   Sparkles,
-  User as UserIcon,
   UserCheck,
   UserPlus,
   X,
@@ -58,9 +56,7 @@ export default function UserPopups({
   onOpenOwnProfileTab,
   onNotify,
 }: UserPopupsProps) {
-  const [viewMode, setViewMode] = useState<'actions' | 'pfp' | 'profile'>(
-    'actions'
-  );
+  const [pfpLightbox, setPfpLightbox] = useState(false);
   const [profileTab, setProfileTab] = useState<'all' | 'media' | 'private'>(
     'all'
   );
@@ -249,7 +245,7 @@ export default function UserPopups({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`@${targetUser.username} quick actions`}
+      aria-label={`@${targetUser.username} profile`}
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-xs"
     >
@@ -257,12 +253,12 @@ export default function UserPopups({
         onClick={(e) => e.stopPropagation()}
         className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl space-y-4"
       >
-        {/* Top Bar */}
+        {/* Option G Friend / Member Profile Header */}
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3.5 min-w-0">
             <button
               type="button"
-              onClick={() => setViewMode('pfp')}
+              onClick={() => setPfpLightbox((prev) => !prev)}
               aria-label="View enlarged profile picture"
               className="relative shrink-0 cursor-pointer"
             >
@@ -290,23 +286,19 @@ export default function UserPopups({
                     <span>{roleMeta.label}</span>
                   </span>
                 )}
-                {isFriend && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-[var(--success)]">
-                    <UserCheck className="h-2.5 w-2.5" />
-                    <span>Friends</span>
-                  </span>
-                )}
               </div>
-              <p className="text-xs capitalize text-[var(--text-muted)]">
-                {presenceOpt.label}
-                {isSelf ? ' · Your public profile' : ''}
+              <p className="text-xs text-[var(--text-muted)]">
+                {targetUser.presence === 'online'
+                  ? 'Active now'
+                  : presenceOpt.label}
+                {isSelf ? ' · Your profile' : ''}
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            aria-label="Close user popup"
+            aria-label="Close user profile"
             onClick={onClose}
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
           >
@@ -314,21 +306,8 @@ export default function UserPopups({
           </button>
         </div>
 
-        {targetUser.bio && (
-          <p className="text-xs sm:text-sm leading-relaxed text-[var(--text)]">
-            {targetUser.bio}
-          </p>
-        )}
-
-        {targetUser.status_text && (
-          <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)]">
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span>Up for it today: {targetUser.status_text}</span>
-          </div>
-        )}
-
-        {/* Mode 1: Enlarged PFP Lightbox */}
-        {viewMode === 'pfp' && (
+        {/* Enlarged PFP Lightbox */}
+        {pfpLightbox && (
           <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-5 text-center">
             <div className="mx-auto flex justify-center">
               <UserAvatar
@@ -342,127 +321,90 @@ export default function UserPopups({
             </div>
             <button
               type="button"
-              onClick={() => setViewMode('actions')}
-              className="inline-flex min-h-[40px] items-center rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
+              onClick={() => setPfpLightbox(false)}
+              className="inline-flex min-h-[38px] items-center rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
             >
-              Back to Quick Actions
+              Back to Profile
             </button>
           </div>
         )}
 
-        {/* Mode 2: Quick-Action Popup (All 6 Actions) */}
-        {viewMode === 'actions' && !confirmBlock && (
-          <>
-            {targetUser.interests.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {targetUser.interests.map((id) => {
-                  const meta = INTERESTS.find((i) => i.id === id);
-                  return (
-                    <span
-                      key={id}
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-xs font-semibold text-[var(--text-muted)]"
-                    >
-                      <span>{meta?.emoji || '✨'}</span>
-                      <span>{meta?.label || id}</span>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {/* Primary Action Row: Message + Friends ✓ / Add Friend + Share + Block */}
+        {!pfpLightbox && !confirmBlock && (
+          <div className="flex flex-wrap items-center gap-2">
+            {isSelf ? (
               <button
                 type="button"
-                onClick={() => setViewMode('pfp')}
-                className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                onClick={() => {
+                  onClose();
+                  onOpenOwnProfileTab();
+                }}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
               >
-                <Eye className="h-4 w-4 text-[var(--accent-text)]" />
-                <span>View PFP</span>
+                <UserCheck className="h-4 w-4" />
+                <span>Edit My Profile</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => setViewMode('profile')}
-                className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
-              >
-                <UserIcon className="h-4 w-4 text-[var(--accent-text)]" />
-                <span>View Profile</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleShareProfile()}
-                className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
-              >
-                <Share2 className="h-4 w-4 text-[var(--accent-text)]" />
-                <span>Share Profile</span>
-              </button>
-
-              {isSelf ? (
+            ) : (
+              <>
                 <button
                   type="button"
                   onClick={() => {
+                    const uid = targetUser.id;
                     onClose();
-                    onOpenOwnProfileTab();
+                    onMessageUser(uid);
                   }}
-                  className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95 cursor-pointer"
                 >
-                  <UserCheck className="h-4 w-4" />
-                  <span>My Profile Settings</span>
+                  <MessageCircle className="h-4 w-4" />
+                  <span>Message</span>
                 </button>
-              ) : isFriend ? (
-                <span className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 text-xs font-bold text-[var(--success)]">
-                  <UserCheck className="h-4 w-4" />
-                  <span>Friends</span>
-                </span>
-              ) : isOutgoingPending ? (
-                <span className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs font-bold text-[var(--text-muted)]">
-                  <Check className="h-4 w-4" />
-                  <span>Friend Request Sent</span>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  disabled={working}
-                  onClick={() => void handleFriendAction()}
-                  className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95 disabled:opacity-60 cursor-pointer"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  <span>
-                    {isIncomingPending
-                      ? 'Accept Friend Request'
-                      : 'Send Friend Request'}
+
+                {isFriend ? (
+                  <span className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-4 text-xs font-bold text-[var(--success)]">
+                    <UserCheck className="h-4 w-4" />
+                    <span>Friends ✓</span>
                   </span>
-                </button>
-              )}
-
-              {!isSelf && (
-                <>
+                ) : isOutgoingPending ? (
+                  <span className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-bold text-[var(--text-muted)]">
+                    <Check className="h-4 w-4" />
+                    <span>Requested</span>
+                  </span>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      const uid = targetUser.id;
-                      onClose();
-                      onMessageUser(uid);
-                    }}
-                    className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                    disabled={working}
+                    onClick={() => void handleFriendAction()}
+                    className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] disabled:opacity-60 cursor-pointer"
                   >
-                    <MessageCircle className="h-4 w-4 text-[var(--accent-text)]" />
-                    <span>Message</span>
+                    <UserPlus className="h-4 w-4 text-[var(--accent-text)]" />
+                    <span>{isIncomingPending ? 'Accept' : 'Add Friend'}</span>
                   </button>
+                )}
+              </>
+            )}
 
-                  <button
-                    type="button"
-                    onClick={() => setConfirmBlock(true)}
-                    className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 text-xs font-bold text-[var(--danger)] hover:bg-rose-500/15 cursor-pointer"
-                  >
-                    <ShieldBan className="h-4 w-4" />
-                    <span>Block User</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </>
+            <button
+              type="button"
+              aria-label="Share profile"
+              title="Share Profile"
+              onClick={() => void handleShareProfile()}
+              className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+            >
+              <Share2 className="h-4 w-4" />
+            </button>
+
+            {!isSelf && (
+              <button
+                type="button"
+                aria-label="Block user"
+                title="Block User"
+                onClick={() => setConfirmBlock(true)}
+                className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-[var(--danger)] hover:bg-rose-500/15 cursor-pointer"
+              >
+                <ShieldBan className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         )}
 
         {/* In-Popup Block Confirmation */}
@@ -473,8 +415,8 @@ export default function UserPopups({
             </h3>
             <p className="text-xs leading-relaxed text-[var(--text-muted)]">
               You won&apos;t see posts, comments, stories, or messages from @
-              {targetUser.username}. You can unblock them anytime in People
-              &rarr; Blocked.
+              {targetUser.username}. You can unblock them anytime in Discover
+              People &rarr; Blocked Accounts.
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -496,30 +438,50 @@ export default function UserPopups({
           </div>
         )}
 
-        {/* Mode 3: Full Profile Sheet (`All / Media / Private` Post Tabs) */}
-        {viewMode === 'profile' && (
+        {/* About, Circles & Recent Activity */}
+        {!pfpLightbox && !confirmBlock && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-xs">
-              <span>
-                <strong className="text-[var(--text)]">
-                  {authorPublicPosts.length}
-                </strong>{' '}
-                <span className="text-[var(--text-muted)]">public posts</span>
-              </span>
-              <span>
-                <strong className="text-[var(--text)]">
-                  {targetUser.interests.length}
-                </strong>{' '}
-                <span className="text-[var(--text-muted)]">interests</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setViewMode('actions')}
-                className="font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
-              >
-                &larr; Actions
-              </button>
-            </div>
+            {(targetUser.bio || targetUser.status_text) && (
+              <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+                  About
+                </p>
+                {targetUser.bio && (
+                  <p className="text-xs sm:text-sm leading-relaxed text-[var(--text)]">
+                    {targetUser.bio}
+                  </p>
+                )}
+                {targetUser.status_text && (
+                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent-text)]">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                    <span>Up for it today: {targetUser.status_text}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Circles / Interests */}
+            {targetUser.interests.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+                  Circles
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {targetUser.interests.map((id) => {
+                    const meta = INTERESTS.find((i) => i.id === id);
+                    return (
+                      <span
+                        key={id}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-xs font-semibold text-[var(--text-muted)]"
+                      >
+                        <span>{meta?.emoji || '✨'}</span>
+                        <span>{meta?.label || id}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Optional Public Social Handles */}
             {(targetUser.socials?.instagram ||
@@ -544,104 +506,110 @@ export default function UserPopups({
               </div>
             )}
 
-            {/* All / Media / Private Tabs */}
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
-              <button
-                type="button"
-                onClick={() => setProfileTab('all')}
-                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                  profileTab === 'all'
-                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Grid className="h-3.5 w-3.5" />
-                <span>All ({authorPublicPosts.length})</span>
-              </button>
+            {/* Recent Activity Tabs: All / Media / Friends */}
+            <div className="space-y-3">
+              <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
+                Recent Activity
+              </p>
 
-              <button
-                type="button"
-                onClick={() => setProfileTab('media')}
-                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                  profileTab === 'media'
-                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <ImageIcon className="h-3.5 w-3.5" />
-                <span>Media ({authorMediaPosts.length})</span>
-              </button>
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setProfileTab('all')}
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                    profileTab === 'all'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Grid className="h-3.5 w-3.5" />
+                  <span>All ({authorPublicPosts.length})</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setProfileTab('private')}
-                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                  profileTab === 'private'
-                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span>Private</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setProfileTab('media')}
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                    profileTab === 'media'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>Media ({authorMediaPosts.length})</span>
+                </button>
 
-            {profileTab === 'private' && !canSeePrivatePosts ? (
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-6 text-center space-y-2">
-                <Lock className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
-                <p className="text-sm font-bold">Friends-Only Posts</p>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Become Friends with @{targetUser.username} to see their
-                  private circle posts.
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setProfileTab('private')}
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                    profileTab === 'private'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>Friends</span>
+                </button>
               </div>
-            ) : (
-              <div className="space-y-2.5">
-                {(profileTab === 'all'
-                  ? authorPublicPosts
-                  : profileTab === 'media'
-                    ? authorMediaPosts
-                    : authorPrivatePosts
-                ).map((p) => (
-                  <div
-                    key={p.id}
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2"
-                  >
-                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                      <span className="font-bold uppercase tracking-wide text-[var(--accent-text)]">
-                        {p.post_type}
-                      </span>
-                      <span>{formatRelativeTime(p.created_at, nowMs)}</span>
-                    </div>
-                    {p.content && (
-                      <p className="text-xs leading-relaxed text-[var(--text)]">
-                        {p.content}
-                      </p>
-                    )}
-                    {p.media_url &&
-                      (p.post_type === 'image' || p.post_type === 'gif') && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={p.media_url}
-                          alt="Post media"
-                          className="max-h-48 w-full rounded-lg object-cover"
-                        />
-                      )}
-                  </div>
-                ))}
 
-                {(profileTab === 'all'
-                  ? authorPublicPosts
-                  : profileTab === 'media'
-                    ? authorMediaPosts
-                    : authorPrivatePosts
-                ).length === 0 && (
-                  <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                    No posts in this tab yet.
+              {profileTab === 'private' && !canSeePrivatePosts ? (
+                <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-6 text-center space-y-2">
+                  <Lock className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
+                  <p className="text-sm font-bold">Friends-Only Posts</p>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    Become Friends with @{targetUser.username} to see their
+                    private circle posts.
                   </p>
-                )}
-              </div>
-            )}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {(profileTab === 'all'
+                    ? authorPublicPosts
+                    : profileTab === 'media'
+                      ? authorMediaPosts
+                      : authorPrivatePosts
+                  ).map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                        <span className="font-bold uppercase tracking-wide text-[var(--accent-text)]">
+                          {p.post_type}
+                        </span>
+                        <span>{formatRelativeTime(p.created_at, nowMs)}</span>
+                      </div>
+                      {p.content && (
+                        <p className="text-xs leading-relaxed text-[var(--text)]">
+                          {p.content}
+                        </p>
+                      )}
+                      {p.media_url &&
+                        (p.post_type === 'image' || p.post_type === 'gif') && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={p.media_url}
+                            alt="Post media"
+                            className="max-h-48 w-full rounded-lg object-cover"
+                          />
+                        )}
+                    </div>
+                  ))}
+
+                  {(profileTab === 'all'
+                    ? authorPublicPosts
+                    : profileTab === 'media'
+                      ? authorMediaPosts
+                      : authorPrivatePosts
+                  ).length === 0 && (
+                    <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+                      No posts in this tab yet.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

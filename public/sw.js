@@ -42,6 +42,14 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.hostname.includes('supabase.co')) return;
 
+  // Next dev reuses chunk URLs across edits. Always load current JS and CSS locally.
+  if (
+    (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]') &&
+    url.pathname.startsWith('/_next/static/')
+  ) {
+    return;
+  }
+
   // Strictly bypass API routes, auth callbacks, admin portal, HMR, and RSC flight payloads
   if (
     url.pathname.startsWith('/api/') ||

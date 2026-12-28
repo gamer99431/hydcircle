@@ -1,9 +1,10 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Hash, Loader2, Plus, Search, X } from 'lucide-react';
+import { Check, Hash, Loader2, Plus, Search, X } from 'lucide-react';
 import { INTERESTS } from '@/lib/constants';
 import { supabase } from '@/lib/supabase';
+import { useLocalIds } from '@/lib/use-local-ids';
 import type { Channel, Post } from '@/lib/types';
 
 export function sanitizeChannelSlug(raw: string): string {
@@ -39,7 +40,23 @@ export default function ChannelsView({
   onNotify,
 }: ChannelsViewProps) {
   const [query, setQuery] = useState('');
+  const [viewFilter, setViewFilter] = useState<'all' | 'following' | 'trending'>(
+    'all'
+  );
   const [topicFilter, setTopicFilter] = useState<string>('all');
+  const [followedSlugs, toggleFollow] = useLocalIds('followed_channels', currentUserId);
+
+  function toggleFollowChannel(slug: string) {
+    const exists = followedSlugs.has(slug);
+    if (!toggleFollow(slug)) {
+      onNotify('Could not update followed channels on this device.', 'error');
+      return;
+    }
+    onNotify(
+      exists ? `Unfollowed #${slug}` : `Following #${slug}!`,
+      exists ? 'info' : 'success'
+    );
+  }
 
   // Create Channel modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -63,7 +80,10 @@ export default function ChannelsView({
 
   const filteredChannels = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^#/, '');
-    return channels.filter((ch) => {
+    const list = channels.filter((ch) => {
+      if (viewFilter === 'following' && !followedSlugs.has(ch.slug)) {
+        return false;
+      }
       if (topicFilter !== 'all' && ch.topic !== topicFilter) return false;
       if (!q) return true;
       return (
@@ -72,7 +92,13 @@ export default function ChannelsView({
         ch.description.toLowerCase().includes(q)
       );
     });
-  }, [channels, query, topicFilter]);
+    if (viewFilter === 'trending') {
+      return [...list].sort(
+        (a, b) => (postCountsBySlug[b.slug] ?? 0) - (postCountsBySlug[a.slug] ?? 0)
+      );
+    }
+    return list;
+  }, [channels, followedSlugs, postCountsBySlug, query, topicFilter, viewFilter]);
 
   const effectiveSlug = sanitizeChannelSlug(slugInput || channelName);
 
@@ -177,7 +203,7 @@ export default function ChannelsView({
           </button>
         </div>
 
-        {/* Search + Topic Filter Pills */}
+        {/* Search + Filter Switcher */}
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]" />
           <input
@@ -187,6 +213,30 @@ export default function ChannelsView({
             placeholder="Search #channels, topics, or keywords…"
             className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] pl-10 pr-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
           />
+        </div>
+
+        <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
+          {(
+            [
+              { id: 'all', label: 'All #Channels' },
+              { id: 'trending', label: 'Trending' },
+              { id: 'following', label: `Following (${followedSlugs.size})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={viewFilter === tab.id}
+              onClick={() => setViewFilter(tab.id)}
+              className={`min-h-[34px] rounded-lg px-2 sm:px-3 text-xs font-bold transition cursor-pointer ${
+                viewFilter === tab.id
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -235,44 +285,79 @@ export default function ChannelsView({
           {filteredChannels.map((ch) => {
             const count = postCountsBySlug[ch.slug] ?? 0;
             const interestMeta = INTERESTS.find((i) => i.id === ch.topic);
+            const isFollowing = followedSlugs.has(ch.slug);
 
             return (
-              <button
+              <div
                 key={ch.slug}
-                type="button"
-                onClick={() => onSelectChannel(ch.slug)}
-                className="group flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition hover:border-[var(--accent)] shadow-xs cursor-pointer"
+                className="group flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition hover:border-[var(--accent)] shadow-xs"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[var(--accent-text)]">
-                      <Hash className="h-4 w-4" />
-                      <span>{ch.slug}</span>
-                    </span>
-                    <span className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-muted)]">
-                      {count} {count === 1 ? 'post' : 'posts'}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectChannel(ch.slug)}
+                      className="inline-flex min-w-0 items-center gap-1.5 text-sm font-extrabold text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      <Hash className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{ch.slug}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={isFollowing}
+                      onClick={() => toggleFollowChannel(ch.slug)}
+                      className={`inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition cursor-pointer ${
+                        isFollowing
+                          ? 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90'
+                      }`}
+                    >
+                      {isFollowing ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          <span>Following</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="h-3 w-3" />
+                          <span>Follow</span>
+                        </>
+                      )}
+                    </button>
                   </div>
 
-                  <p className="text-sm font-bold text-[var(--text)]">
-                    {ch.name}
-                  </p>
-                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                    {ch.description}
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onSelectChannel(ch.slug)}
+                    className="block w-full text-left space-y-1 cursor-pointer"
+                  >
+                    <p className="text-sm font-bold text-[var(--text)]">
+                      {ch.name}
+                    </p>
+                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                      {ch.description}
+                    </p>
+                  </button>
                 </div>
 
-                {interestMeta && (
-                  <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]">
-                    <span>
-                      {interestMeta.emoji} {interestMeta.label}
-                    </span>
-                    <span className="text-[var(--accent-text)] group-hover:underline">
-                      Open feed &rarr;
-                    </span>
-                  </div>
-                )}
-              </button>
+                <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]">
+                  <span>
+                    {interestMeta
+                      ? `${interestMeta.emoji} ${interestMeta.label}`
+                      : 'Hyderabad'}
+                    {' · '}
+                    {count} {count === 1 ? 'post' : 'posts'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectChannel(ch.slug)}
+                    className="font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    Open &rarr;
+                  </button>
+                </div>
+              </div>
             );
           })}
         </div>

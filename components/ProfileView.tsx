@@ -17,9 +17,7 @@ import {
 import ThemeToggle from '@/components/ThemeToggle';
 import AvatarPicker from '@/components/AvatarPicker';
 import UserAvatar from '@/components/UserAvatar';
-import {
-   setHydCirclePalette,
-} from '@/components/ThemeHydrator';
+import { setHydCirclePalette } from '@/components/ThemeHydrator';
 import {
   AVATAR_ICONS,
   DM_POLICY_OPTIONS,
@@ -88,6 +86,7 @@ export default function ProfileView({
   const [reddit, setReddit] = useState(profile.socials?.reddit || '');
 
   const [savingProfile, setSavingProfile] = useState(false);
+  const [avatarStudioOpen, setAvatarStudioOpen] = useState(false);
 
   // My Posts manager state
   const [myPostsFilter, setMyPostsFilter] = useState<
@@ -102,6 +101,7 @@ export default function ProfileView({
   );
 
   const roleMeta = getRoleMeta(profile.role);
+  const postCount = posts.filter((post) => post.author_id === profile.id).length;
   const realEmail =
     profile.email && !profile.email.endsWith('.hydcircle.local')
       ? profile.email
@@ -277,16 +277,27 @@ export default function ProfileView({
 
   return (
     <div className="space-y-4">
-      {/* 1. Header, Avatar, Staff Portal Shortcut & Theme Appearance */}
-      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xs space-y-5">
+      {/* 1. Option G Profile Header, Edit Avatar Studio & Compact Theme Strip */}
+      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-3.5">
-            <UserAvatar
-              avatarUrl={avatarUrl}
-              avatarIcon={avatarIcon}
-              username={profile.username}
-              size="xl"
-            />
+            <button
+              type="button"
+              aria-label="Edit avatar"
+              aria-expanded={avatarStudioOpen}
+              onClick={() => setAvatarStudioOpen((prev) => !prev)}
+              className="group relative shrink-0 cursor-pointer"
+            >
+              <UserAvatar
+                avatarUrl={avatarUrl}
+                avatarIcon={avatarIcon}
+                username={profile.username}
+                size="xl"
+              />
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] ring-2 ring-[var(--surface)] transition group-hover:scale-110">
+                <Edit3 className="h-3.5 w-3.5" />
+              </span>
+            </button>
 
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -301,7 +312,15 @@ export default function ProfileView({
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                Public HydCircle handle &middot; {posts.filter((p) => p.author_id === profile.id).length} posts
+                {postCount} {postCount === 1 ? 'post' : 'posts'} &middot;{' '}
+                <button
+                  type="button"
+                  aria-expanded={avatarStudioOpen}
+                  onClick={() => setAvatarStudioOpen((prev) => !prev)}
+                  className="font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                >
+                  {avatarStudioOpen ? 'Close Avatar Studio' : 'Edit Avatar'}
+                </button>
               </p>
             </div>
           </div>
@@ -310,17 +329,17 @@ export default function ProfileView({
             {isStaffRole(profile.role) && (
               <Link
                 href="/admin"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 text-xs font-bold text-[var(--warning)] hover:opacity-90"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 text-xs font-bold text-[var(--warning)] hover:opacity-90"
               >
                 <Shield className="h-3.5 w-3.5" />
-                <span>Open Admin Portal</span>
+                <span>Admin</span>
               </Link>
             )}
 
             <button
               type="button"
               onClick={() => void handleLogOut()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>Log Out</span>
@@ -328,48 +347,44 @@ export default function ProfileView({
           </div>
         </div>
 
-        {/* Modern Anime Avatar Presets & Custom Avatar Studio */}
-        <AvatarPicker
-          avatarUrl={avatarUrl}
-          avatarIcon={avatarIcon}
-          userId={profile.id}
-          isLocalPreview={isLocalPreview}
-          preferredGenderFilter={
-            gender === 'Female'
-              ? 'female'
-              : gender === 'Male'
-                ? 'male'
-                : 'all'
-          }
-          onChange={(nextUrl, nextIcon) => {
-            setAvatarUrl(nextUrl);
-            setAvatarIcon(nextIcon);
-          }}
-          onError={(msg) => msg && onNotify(msg, 'error')}
-        />
-
-        {/* Appearance: Black & White default + optional accent palettes + Light/Dark Toggle */}
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[var(--text)]">
-              <Palette className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-              <span>Appearance &amp; Theme</span>
-            </span>
-            <ThemeToggle showPalettes />
+        {/* Collapsible Modern Anime Avatar Presets & Custom Avatar Studio */}
+        {avatarStudioOpen && (
+          <div className="pt-1">
+            <AvatarPicker
+              avatarUrl={avatarUrl}
+              avatarIcon={avatarIcon}
+              userId={profile.id}
+              isLocalPreview={isLocalPreview}
+              preferredGenderFilter={
+                gender === 'Female'
+                  ? 'female'
+                  : gender === 'Male'
+                    ? 'male'
+                    : 'all'
+              }
+              onChange={(nextUrl, nextIcon) => {
+                setAvatarUrl(nextUrl);
+                setAvatarIcon(nextIcon);
+              }}
+              onError={(msg) => msg && onNotify(msg, 'error')}
+            />
           </div>
+        )}
 
-          <div className="grid grid-cols-2 gap-2">
-            {PALETTES.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setHydCirclePalette(p.id)}
-                className={`flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer ${
-                  p.id === 'mono' ? 'col-span-2' : ''
-                }`}
-              >
-                <span
-                  className="h-4 w-4 shrink-0 rounded-full border border-[var(--border)]"
+        {/* Compact Theme Row: Light/Dark Toggle + Palette Dots */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/70 px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <Palette className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            <span className="text-xs font-bold text-[var(--text)]">Theme</span>
+            <div className="ml-1 flex items-center gap-1.5">
+              {PALETTES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  title={p.name}
+                  aria-label={`Use ${p.name} palette`}
+                  onClick={() => setHydCirclePalette(p.id)}
+                  className="h-5 w-5 rounded-full border border-[var(--border)] transition hover:scale-115 cursor-pointer"
                   style={{
                     background:
                       p.id === 'mono'
@@ -377,10 +392,11 @@ export default function ProfileView({
                         : p.darkSwatch,
                   }}
                 />
-                <span className="truncate">{p.name}</span>
-              </button>
-            ))}
+              ))}
+            </div>
           </div>
+
+          <ThemeToggle compact />
         </div>
       </section>
 

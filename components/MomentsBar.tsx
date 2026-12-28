@@ -1175,108 +1175,109 @@ export default function MomentsBar({
         className="hidden"
       />
 
-      {/* Instagram-style Circular Stories Tray */}
+      {/* Option G Vertical Rounded 24h Story Preview Cards */}
       <section
         aria-label={
           isPrivateTray ? '24h Friends Stories' : '24h Public Stories'
         }
-        className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-xs"
+        className="w-full"
       >
-        <div className="mb-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-extrabold uppercase tracking-wide text-[var(--text)]">
-              {isPrivateTray ? 'Friends Stories' : '24h Stories'}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
-              {isPrivateTray ? (
+        <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
+          {/* "Your Story" Vertical Preview Card */}
+          <div className="relative h-[124px] w-[86px] shrink-0 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--accent)]">
+            <button
+              type="button"
+              aria-label={
+                myActiveStories.length > 0
+                  ? 'View your active story'
+                  : 'Add to your story'
+              }
+              onClick={() => {
+                if (myActiveStories.length > 0) {
+                  setViewerAuthorId(currentUserId);
+                  setViewerIndex(0);
+                  setConfirmDeleteStoryId(null);
+                  setReportOpenForId(null);
+                } else {
+                  openStoryCreator('picker');
+                }
+              }}
+              className="relative flex h-full w-full flex-col items-center justify-between p-2 text-center cursor-pointer"
+            >
+              {/* Background preview if user has an active image story */}
+              {myActiveStories.length > 0 &&
+              myActiveStories[myActiveStories.length - 1]?.media_type ===
+                'image' ? (
                 <>
-                  <Lock className="h-2.5 w-2.5" />
-                  <span>Friends Only</span>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={myActiveStories[myActiveStories.length - 1].media_url}
+                    alt="Your active story"
+                    className="absolute inset-0 h-full w-full object-cover opacity-75"
+                  />
+                  <span className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/15" />
                 </>
               ) : (
-                <>
-                  <Globe className="h-2.5 w-2.5" />
-                  <span>Public</span>
-                </>
+                <span className="absolute inset-0 bg-gradient-to-b from-[var(--surface-2)]/60 to-[var(--surface)]" />
               )}
-            </span>
-          </div>
 
-          <button
-            type="button"
-            data-testid={`add-story-btn-${visibility}`}
-            onClick={() => openStoryCreator('picker')}
-            className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-[11px] font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
-          >
-            <Plus className="h-3 w-3" />
-            <span>Add</span>
-          </button>
-        </div>
-
-        <div className="flex items-start gap-3.5 overflow-x-auto no-scrollbar pb-1">
-          {/* Circular "Your story" tile with bottom-right `+` badge */}
-          <div className="flex w-[68px] shrink-0 flex-col items-center gap-1.5 text-center">
-            <div className="relative h-16 w-16">
-              <button
-                type="button"
-                aria-label={
-                  myActiveStories.length > 0
-                    ? 'View your active story'
-                    : 'Add to your story'
-                }
-                onClick={() => {
-                  if (myActiveStories.length > 0) {
-                    setViewerAuthorId(currentUserId);
-                    setViewerIndex(0);
-                    setConfirmDeleteStoryId(null);
-                    setReportOpenForId(null);
-                  } else {
-                    openStoryCreator('picker');
+              {/* Circular Avatar */}
+              <div className="relative z-10 mt-2.5">
+                <span
+                  className={`flex h-12 w-12 items-center justify-center rounded-full p-[2px] ${
+                    myActiveStories.length > 0
+                      ? ''
+                      : 'border border-dashed border-[var(--border)]'
+                  }`}
+                  style={
+                    myActiveStories.length > 0
+                      ? {
+                          background:
+                            'linear-gradient(135deg, var(--accent), var(--brand-end))',
+                        }
+                      : undefined
                   }
-                }}
-                className={`flex h-full w-full items-center justify-center rounded-full p-[2.5px] transition hover:scale-105 cursor-pointer ${
-                  myActiveStories.length > 0
-                    ? ''
-                    : 'border border-dashed border-[var(--border)]'
-                }`}
-                style={
-                  myActiveStories.length > 0
-                    ? {
-                        background:
-                          'linear-gradient(135deg, var(--accent), var(--brand-end))',
-                      }
-                    : undefined
-                }
-              >
-                <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] text-xl">
-                  {currentUserAvatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={currentUserAvatarUrl}
-                      alt={`@${currentUsername}`}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span>{currentUserAvatarIcon || '🦊'}</span>
-                  )}
+                >
+                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] text-lg">
+                    {currentUserAvatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={currentUserAvatarUrl}
+                        alt={`@${currentUsername}`}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span>{currentUserAvatarIcon || '🦊'}</span>
+                    )}
+                  </span>
                 </span>
-              </button>
+              </div>
 
-              <button
-                type="button"
-                aria-label="Add new story"
-                onClick={() => openStoryCreator('picker')}
-                className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] ring-2 ring-[var(--surface)] transition hover:scale-110 cursor-pointer"
+              <span
+                className={`relative z-10 w-full truncate text-[11px] font-semibold ${
+                  myActiveStories.length > 0 &&
+                  myActiveStories[myActiveStories.length - 1]?.media_type ===
+                    'image'
+                    ? 'text-white drop-shadow-xs'
+                    : 'text-[var(--text)]'
+                }`}
               >
-                <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
-              </button>
-            </div>
-            <span className="w-full truncate text-[11px] font-semibold text-[var(--text)]">
-              Your story
-            </span>
+                Your Story
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid={`add-story-btn-${visibility}`}
+              aria-label="Add new story"
+              onClick={() => openStoryCreator('picker')}
+              className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-md ring-2 ring-[var(--surface)] transition hover:scale-110 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
+            </button>
           </div>
 
-          {/* Friends / Community Circular Story Rings */}
+          {/* Friends / Community Vertical Story Preview Cards */}
           {otherAuthorIds.map((authorId) => {
             const author = profilesById[authorId];
             const authorStories = storiesByAuthor.get(authorId) ?? [];
@@ -1293,25 +1294,33 @@ export default function MomentsBar({
                   setConfirmDeleteStoryId(null);
                   setReportOpenForId(null);
                 }}
-                className="group flex w-[68px] shrink-0 flex-col items-center gap-1.5 text-center cursor-pointer"
+                className="group relative flex h-[124px] w-[86px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 text-center transition hover:border-[var(--accent)] cursor-pointer"
               >
+                {latest?.media_type === 'image' ? (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={latest.media_url}
+                      alt={`@${handle} story`}
+                      className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                    />
+                    <span className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/15" />
+                  </>
+                ) : (
+                  <span className="absolute inset-0 bg-gradient-to-b from-[var(--surface-2)]/60 to-[var(--surface)]" />
+                )}
+
+                {/* Upper-center circular avatar with gradient ring */}
                 <span
-                  className="flex h-16 w-16 items-center justify-center rounded-full p-[2.5px] transition group-hover:scale-105"
+                  className="relative z-10 mt-2.5 flex h-11 w-11 items-center justify-center rounded-full p-[2px] shadow-md transition group-hover:scale-105"
                   style={{
                     background:
                       'linear-gradient(135deg, var(--accent), var(--brand-end))',
                   }}
                 >
-                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] p-[2px]">
-                    <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] text-xl">
-                      {latest?.media_type === 'image' ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={latest.media_url}
-                          alt={`@${handle} story`}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : author?.avatar_url ? (
+                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] p-[1.5px]">
+                    <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] text-base">
+                      {author?.avatar_url ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={author.avatar_url}
@@ -1324,7 +1333,14 @@ export default function MomentsBar({
                     </span>
                   </span>
                 </span>
-                <span className="w-full truncate text-[11px] font-semibold text-[var(--text)]">
+
+                <span
+                  className={`relative z-10 w-full truncate text-[11px] font-semibold ${
+                    latest?.media_type === 'image'
+                      ? 'text-white drop-shadow-xs'
+                      : 'text-[var(--text)]'
+                  }`}
+                >
                   @{handle}
                 </span>
               </button>
@@ -1335,13 +1351,15 @@ export default function MomentsBar({
             <button
               type="button"
               onClick={() => openStoryCreator('picker')}
-              className="mt-[11px] inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-2)]/70 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
+              className="flex h-[124px] min-w-[152px] shrink-0 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-3.5 text-center text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
             >
-              <Camera className="h-3.5 w-3.5 shrink-0" />
-              <span>
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-2)] text-[var(--text)]">
+                <Camera className="h-4 w-4" />
+              </span>
+              <span className="leading-snug">
                 {isPrivateTray
-                  ? 'Share the first Friends-only story'
-                  : 'Add the first 24h story'}
+                  ? 'Share first Friends story'
+                  : 'Add first 24h story'}
               </span>
             </button>
           )}
