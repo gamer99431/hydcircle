@@ -3,17 +3,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Flag,
+  Globe,
   Image as ImageIcon,
+  Infinity as InfinityIcon,
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
+  Settings,
+  Sparkles,
   Square,
   Trash2,
+  Type,
+  Users,
   Video,
   X,
+  Zap,
+  ZapOff,
 } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
 import { formatRelativeTime } from '@/lib/feed-utils';
@@ -24,10 +36,17 @@ import {
 } from '@/lib/media';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
-import type { PublicProfile, Story, UserRole } from '@/lib/types';
+import type {
+  PostVisibility,
+  PublicProfile,
+  Story,
+  UserRole,
+} from '@/lib/types';
 
 interface MomentsBarProps {
   stories: Story[];
+  visibility?: PostVisibility;
+  acceptedFriendIds?: Set<string>;
   currentUserId: string;
   currentUsername: string;
   currentUserAvatarUrl: string | null;
@@ -43,7 +62,111 @@ interface MomentsBarProps {
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
+type CreatorView = 'picker' | 'camera' | 'create' | 'preview';
+type CameraMode = 'story' | 'video' | 'boomerang';
+
+interface CameraPrefs {
+  defaultFrontCamera: boolean;
+  toolbarSide: 'left' | 'right';
+}
+
+interface FilterPreset {
+  id: string;
+  label: string;
+  cssFilter: string;
+  swatch: string;
+}
+
+interface TextCardTheme {
+  id: string;
+  label: string;
+  bgStart: string;
+  bgEnd: string;
+  textColor: string;
+}
+
+const CAM_PREFS_KEY = 'hydcircle_story_cam_prefs';
 const MAX_VIDEO_STORY_SEC = 30;
+const BOOMERANG_SEC = 3;
+
+const FILTER_PRESETS: readonly FilterPreset[] = [
+  { id: 'normal', label: 'Normal', cssFilter: 'none', swatch: '#ffffff' },
+  {
+    id: 'bw',
+    label: 'B&W',
+    cssFilter: 'grayscale(100%) contrast(1.12)',
+    swatch: 'linear-gradient(135deg, #111 50%, #f5f5f5 50%)',
+  },
+  {
+    id: 'warm',
+    label: 'Warm',
+    cssFilter: 'sepia(28%) saturate(1.22) brightness(1.04)',
+    swatch: 'linear-gradient(135deg, #f59e0b, #fb923c)',
+  },
+  {
+    id: 'vivid',
+    label: 'Vivid',
+    cssFilter: 'contrast(1.12) saturate(1.38)',
+    swatch: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
+  },
+  {
+    id: 'cool',
+    label: 'Cool',
+    cssFilter: 'saturate(0.92) hue-rotate(14deg) brightness(1.04)',
+    swatch: 'linear-gradient(135deg, #38bdf8, #6366f1)',
+  },
+  {
+    id: 'moody',
+    label: 'Film',
+    cssFilter: 'contrast(1.18) brightness(0.92) saturate(0.85)',
+    swatch: 'linear-gradient(135deg, #27272a, #52525b)',
+  },
+] as const;
+
+const TEXT_CARD_THEMES: readonly TextCardTheme[] = [
+  {
+    id: 'obsidian',
+    label: 'Black',
+    bgStart: '#0c1014',
+    bgEnd: '#25292e',
+    textColor: '#f5f5f5',
+  },
+  {
+    id: 'paper',
+    label: 'White',
+    bgStart: '#ffffff',
+    bgEnd: '#e5e7eb',
+    textColor: '#09090b',
+  },
+  {
+    id: 'graphite',
+    label: 'Slate',
+    bgStart: '#18181b',
+    bgEnd: '#3f3f46',
+    textColor: '#ffffff',
+  },
+  {
+    id: 'night',
+    label: 'Night',
+    bgStart: '#090d16',
+    bgEnd: '#1e1b4b',
+    textColor: '#f8fafc',
+  },
+  {
+    id: 'chai',
+    label: 'Chai',
+    bgStart: '#2b1810',
+    bgEnd: '#78350f',
+    textColor: '#fffbeb',
+  },
+  {
+    id: 'emerald',
+    label: 'Mint',
+    bgStart: '#052e16',
+    bgEnd: '#065f46',
+    textColor: '#ecfdf5',
+  },
+] as const;
 
 const STORY_REPORT_REASONS = [
   'Spam or misleading content',
@@ -51,8 +174,131 @@ const STORY_REPORT_REASONS = [
   'Inappropriate or unsafe media',
 ] as const;
 
+const DEFAULT_CAM_PREFS: CameraPrefs = {
+  defaultFrontCamera: true,
+  toolbarSide: 'left',
+};
+
+function readCameraPrefs(): CameraPrefs {
+  if (typeof window === 'undefined') return DEFAULT_CAM_PREFS;
+  try {
+    const raw = window.localStorage.getItem(CAM_PREFS_KEY);
+    if (!raw) return DEFAULT_CAM_PREFS;
+    const parsed = JSON.parse(raw) as Partial<CameraPrefs>;
+    return {
+      defaultFrontCamera:
+        typeof parsed.defaultFrontCamera === 'boolean'
+          ? parsed.defaultFrontCamera
+          : true,
+      toolbarSide: parsed.toolbarSide === 'right' ? 'right' : 'left',
+    };
+  } catch {
+    return DEFAULT_CAM_PREFS;
+  }
+}
+
+function saveCameraPrefs(prefs: CameraPrefs) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CAM_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function renderTextStoryToBlob(params: {
+  text: string;
+  theme: TextCardTheme;
+  isPrivate: boolean;
+  username: string;
+}): Promise<Blob> {
+  const { text, theme, isPrivate, username } = params;
+  const width = 1080;
+  const height = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Could not initialize story canvas.');
+  }
+
+  const grad = ctx.createLinearGradient(0, 0, width, height);
+  grad.addColorStop(0, theme.bgStart);
+  grad.addColorStop(1, theme.bgEnd);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle decorative border glow
+  ctx.strokeStyle =
+    theme.textColor === '#09090b'
+      ? 'rgba(0,0,0,0.08)'
+      : 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(48, 48, width - 96, height - 96);
+
+  // Main centered wrapped text
+  const cleanText = text.trim();
+  const fontSize = cleanText.length > 140 ? 54 : cleanText.length > 70 ? 68 : 84;
+  ctx.fillStyle = theme.textColor;
+  ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const maxLineWidth = width - 190;
+  const lines: string[] = [];
+  for (const para of cleanText.split('\n')) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      lines.push('');
+      continue;
+    }
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxLineWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+      }
+    }
+    lines.push(current);
+  }
+
+  const lineHeight = fontSize * 1.28;
+  const totalHeight = lines.length * lineHeight;
+  let y = height / 2 - totalHeight / 2 + lineHeight / 2;
+  for (const line of lines.slice(0, 14)) {
+    ctx.fillText(line, width / 2, y);
+    y += lineHeight;
+  }
+
+  // Subtle HydCircle watermark
+  ctx.globalAlpha = 0.65;
+  ctx.font =
+    '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(
+    `@${username} · ${isPrivate ? 'Friends Only' : 'HydCircle'}`,
+    width / 2,
+    height - 110
+  );
+  ctx.globalAlpha = 1;
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (blob) =>
+        blob ? resolve(blob) : reject(new Error('Could not export story card.')),
+      'image/png',
+      0.92
+    );
+  });
+}
+
 export default function MomentsBar({
   stories,
+  visibility = 'public',
+  acceptedFriendIds,
   currentUserId,
   currentUsername,
   currentUserAvatarUrl,
@@ -73,14 +319,30 @@ export default function MomentsBar({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const previewObjectUrlRef = useRef<string | null>(null);
 
+  const isPrivateTray = visibility === 'private';
+
+  // Creator modal state
   const [createOpen, setCreateOpen] = useState(false);
-  const [createTab, setCreateTab] = useState<'upload' | 'camera'>('upload');
+  const [creatorView, setCreatorView] = useState<CreatorView>('picker');
+  const [targetVisibility, setTargetVisibility] =
+    useState<PostVisibility>(visibility);
+
+  // Camera preferences & controls
+  const [camPrefs, setCamPrefs] = useState<CameraPrefs>(DEFAULT_CAM_PREFS);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [flashOn, setFlashOn] = useState(false);
+  const [screenFlashPulse, setScreenFlashPulse] = useState(false);
+  const [cameraMode, setCameraMode] = useState<CameraMode>('story');
+  const [activeFilterId, setActiveFilterId] = useState<string>('normal');
+  const [showEffectsBar, setShowEffectsBar] = useState(true);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
 
   // Recording & captured media state
   const [recordingVideo, setRecordingVideo] = useState(false);
+  const [recordingMaxSec, setRecordingMaxSec] = useState(MAX_VIDEO_STORY_SEC);
   const [secondsLeft, setSecondsLeft] = useState(MAX_VIDEO_STORY_SEC);
   const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
   const [capturedFilename, setCapturedFilename] = useState('');
@@ -94,6 +356,10 @@ export default function MomentsBar({
   const [publishing, setPublishing] = useState(false);
   const [formError, setFormError] = useState('');
 
+  // Text card ("Aa Create") state
+  const [createText, setCreateText] = useState('');
+  const [textThemeId, setTextThemeId] = useState<string>(TEXT_CARD_THEMES[0].id);
+
   // Viewer modal state
   const [viewerAuthorId, setViewerAuthorId] = useState<string | null>(null);
   const [viewerIndex, setViewerIndex] = useState(0);
@@ -105,7 +371,29 @@ export default function MomentsBar({
     STORY_REPORT_REASONS[0]
   );
 
-  const stopCameraTracks = useCallback(() => {
+  // Hydrate camera prefs client-side only
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const saved = readCameraPrefs();
+      setCamPrefs(saved);
+      setFacingMode(saved.defaultFrontCamera ? 'user' : 'environment');
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const activeFilter = useMemo(
+    () =>
+      FILTER_PRESETS.find((f) => f.id === activeFilterId) ?? FILTER_PRESETS[0],
+    [activeFilterId]
+  );
+
+  const activeTextTheme = useMemo(
+    () =>
+      TEXT_CARD_THEMES.find((t) => t.id === textThemeId) ?? TEXT_CARD_THEMES[0],
+    [textThemeId]
+  );
+
+  const stopHardwareTracksOnly = useCallback(() => {
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     }
@@ -117,9 +405,14 @@ export default function MomentsBar({
     if (liveVideoRef.current) {
       liveVideoRef.current.srcObject = null;
     }
+  }, []);
+
+  const stopCameraTracks = useCallback(() => {
+    stopHardwareTracksOnly();
     setCameraReady(false);
     setRecordingVideo(false);
-  }, []);
+    setFlashOn(false);
+  }, [stopHardwareTracksOnly]);
 
   const clearCapturedPreview = useCallback(() => {
     if (previewObjectUrlRef.current) {
@@ -133,13 +426,35 @@ export default function MomentsBar({
     setFormError('');
   }, []);
 
+  const openStoryCreator = useCallback(
+    (initialView: CreatorView = 'picker') => {
+      setTargetVisibility(visibility);
+      setSettingsOpen(false);
+      setFormError('');
+      setCameraError('');
+      clearCapturedPreview();
+      setCreatorView(initialView);
+      setCreateOpen(true);
+    },
+    [clearCapturedPreview, visibility]
+  );
+
   const closeCreateModal = useCallback(() => {
     stopCameraTracks();
     clearCapturedPreview();
     setCaption('');
+    setCreateText('');
     setCameraError('');
+    setSettingsOpen(false);
     setCreateOpen(false);
+    setCreatorView('picker');
   }, [clearCapturedPreview, stopCameraTracks]);
+
+  const updateCamPrefs = useCallback((next: CameraPrefs) => {
+    setCamPrefs(next);
+    saveCameraPrefs(next);
+    setFacingMode(next.defaultFrontCamera ? 'user' : 'environment');
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -154,7 +469,9 @@ export default function MomentsBar({
     if (!createOpen && !viewerAuthorId) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== 'Escape') return;
-      if (reportOpenForId) {
+      if (settingsOpen) {
+        setSettingsOpen(false);
+      } else if (reportOpenForId) {
         setReportOpenForId(null);
       } else if (confirmDeleteStoryId) {
         setConfirmDeleteStoryId(null);
@@ -171,38 +488,31 @@ export default function MomentsBar({
     confirmDeleteStoryId,
     createOpen,
     reportOpenForId,
+    settingsOpen,
     viewerAuthorId,
   ]);
 
   const startLiveCamera = useCallback(
-    async (targetFacing: 'user' | 'environment') => {
+    async (mode: 'user' | 'environment') => {
       stopCameraTracks();
       setCameraError('');
+      setCameraReady(false);
 
       if (
         typeof navigator === 'undefined' ||
         !navigator.mediaDevices?.getUserMedia
       ) {
         setCameraError(
-          'Live camera is not available on this device or browser. You can still upload a photo or 30s video!'
+          'Live camera is not available on this device. Tap the gallery icon to upload a photo or video.'
         );
         return;
       }
 
       try {
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: targetFacing },
-            audio: true,
-          });
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: targetFacing },
-            audio: false,
-          });
-        }
-
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: mode },
+          audio: true,
+        });
         streamRef.current = stream;
         if (liveVideoRef.current) {
           liveVideoRef.current.srcObject = stream;
@@ -210,17 +520,32 @@ export default function MomentsBar({
         }
         setCameraReady(true);
       } catch {
-        setCameraError(
-          'Camera permission was denied or no camera was detected. Switch to Upload Media to share a photo or video.'
-        );
+        // Fallback: video-only stream if mic permission is denied
+        try {
+          const videoOnly = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: mode },
+            audio: false,
+          });
+          streamRef.current = videoOnly;
+          if (liveVideoRef.current) {
+            liveVideoRef.current.srcObject = videoOnly;
+            await liveVideoRef.current.play().catch(() => {});
+          }
+          setCameraReady(true);
+        } catch {
+          setCameraError(
+            'Camera permission was denied or no camera was detected. Use Upload to share a story.'
+          );
+        }
       }
     },
     [stopCameraTracks]
   );
 
-  // Start/stop camera when switching into Live Camera tab
+  // Start/stop camera cleanly when entering/leaving full-screen camera view
   useEffect(() => {
-    if (!createOpen || createTab !== 'camera' || capturedPreviewUrl) {
+    if (!createOpen || creatorView !== 'camera') {
+      stopHardwareTracksOnly();
       return;
     }
     const timer = window.setTimeout(() => {
@@ -228,18 +553,17 @@ export default function MomentsBar({
     }, 0);
     return () => {
       window.clearTimeout(timer);
-      stopCameraTracks();
+      stopHardwareTracksOnly();
     };
   }, [
-    capturedPreviewUrl,
     createOpen,
-    createTab,
+    creatorView,
     facingMode,
     startLiveCamera,
-    stopCameraTracks,
+    stopHardwareTracksOnly,
   ]);
 
-  // 30-second countdown & auto-stop during live video recording
+  // Auto-stop video / boomerang recording countdown
   useEffect(() => {
     if (!recordingVideo) return;
     const timer = window.setInterval(() => {
@@ -256,16 +580,41 @@ export default function MomentsBar({
     return () => window.clearInterval(timer);
   }, [recordingVideo]);
 
-  // Active non-expired stories excluding blocked users
+  async function toggleFlash() {
+    const nextFlash = !flashOn;
+    setFlashOn(nextFlash);
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      try {
+        await track.applyConstraints({
+          advanced: [{ torch: nextFlash } as MediaTrackConstraintSet],
+        });
+      } catch {
+        // Device camera does not expose hardware torch; visual flash pulse still works for photos
+      }
+    }
+  }
+
+  // Active non-expired stories matching THIS feed's visibility (public vs private friends)
   const activeStories = useMemo(() => {
     return stories
       .filter((s) => {
+        const storyVis: PostVisibility = s.visibility ?? 'public';
+        if (storyVis !== visibility) return false;
         if (blockedIds.has(s.author_id)) return false;
+        if (
+          visibility === 'private' &&
+          s.author_id !== currentUserId &&
+          acceptedFriendIds &&
+          !acceptedFriendIds.has(s.author_id)
+        ) {
+          return false;
+        }
         const exp = Date.parse(s.expires_at);
         return Number.isNaN(exp) ? true : exp > nowMs;
       })
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  }, [blockedIds, nowMs, stories]);
+  }, [acceptedFriendIds, blockedIds, currentUserId, nowMs, stories, visibility]);
 
   const storiesByAuthor = useMemo(() => {
     const map = new Map<string, Story[]>();
@@ -378,119 +727,166 @@ export default function MomentsBar({
     setCapturedMime(isVid ? 'video' : 'image');
     setCapturedContentType(cleanMime);
     setCapturedPreviewUrl(localUrl);
-    if (!isVid) setCapturedDurationSec(6);
+    setCreateOpen(true);
+    setCreatorView('preview');
   }
 
   function handleSnapPhoto() {
     const video = liveVideoRef.current;
-    if (!video || !cameraReady) return;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('Camera is still warming up — try again in a moment.');
+      return;
+    }
 
-    const width = video.videoWidth || 720;
-    const height = video.videoHeight || 960;
+    if (flashOn) {
+      setScreenFlashPulse(true);
+      window.setTimeout(() => setScreenFlashPulse(false), 180);
+    }
+
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.drawImage(video, 0, 0, width, height);
+    if (activeFilter.cssFilter !== 'none') {
+      ctx.filter = activeFilter.cssFilter;
+    }
+    if (facingMode === 'user') {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
     canvas.toBlob(
       (blob) => {
-        if (!blob) {
-          setFormError('Could not capture photo from camera.');
-          return;
-        }
-        stopCameraTracks();
+        if (!blob) return;
         clearCapturedPreview();
         const url = URL.createObjectURL(blob);
         previewObjectUrlRef.current = url;
         setCapturedBlob(blob);
-        setCapturedFilename('camera-story.jpg');
+        setCapturedFilename(`story-${crypto.randomUUID()}.jpg`);
         setCapturedMime('image');
         setCapturedContentType('image/jpeg');
+        setCapturedDurationSec(7);
         setCapturedPreviewUrl(url);
-        setCapturedDurationSec(6);
+        stopCameraTracks();
+        setCreatorView('preview');
       },
       'image/jpeg',
       0.88
     );
   }
 
-  function handleStartVideoRecording() {
+  function startVideoRecording(maxSec = MAX_VIDEO_STORY_SEC) {
     const stream = streamRef.current;
     if (!stream || typeof MediaRecorder === 'undefined') {
-      setFormError('Video recording is not supported in this browser.');
+      setCameraError('Video recording is not supported in this browser.');
       return;
     }
 
-    setFormError('');
-    const preferredMime = MediaRecorder.isTypeSupported('video/webm')
-      ? 'video/webm'
+    const chunks: BlobPart[] = [];
+    const preferredMime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+      ? 'video/webm;codecs=vp8,opus'
       : MediaRecorder.isTypeSupported('video/mp4')
         ? 'video/mp4'
-        : '';
+        : 'video/webm';
 
-    const startedAt = performance.now();
-    const recorder = preferredMime
-      ? new MediaRecorder(stream, { mimeType: preferredMime })
-      : new MediaRecorder(stream);
+    const recorder = new MediaRecorder(stream, { mimeType: preferredMime });
+    recorderRef.current = recorder;
 
-    const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
-      if (ev.data.size > 0) chunks.push(ev.data);
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
     };
 
     recorder.onstop = () => {
-      const elapsedSec = Math.min(
-        MAX_VIDEO_STORY_SEC,
-        Math.max(1, Math.round((performance.now() - startedAt) / 1000))
-      );
-      const cleanType = normalizeContentType(
-        recorder.mimeType || 'video/webm',
-        'story.webm'
-      );
+      const cleanType = preferredMime.split(';')[0] || 'video/webm';
       const ext = cleanType.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(chunks, { type: cleanType });
-      stopCameraTracks();
-
-      if (blob.size <= 0) {
-        setFormError('Recorded video was empty. Please try again.');
-        return;
-      }
+      setRecordingVideo(false);
+      if (blob.size <= 0) return;
 
       clearCapturedPreview();
       const url = URL.createObjectURL(blob);
       previewObjectUrlRef.current = url;
       setCapturedBlob(blob);
-      setCapturedFilename(`camera-story.${ext}`);
+      setCapturedFilename(`story-${crypto.randomUUID()}.${ext}`);
       setCapturedMime('video');
       setCapturedContentType(cleanType);
+      setCapturedDurationSec(Math.min(MAX_VIDEO_STORY_SEC, maxSec));
       setCapturedPreviewUrl(url);
-      setCapturedDurationSec(elapsedSec);
+      stopCameraTracks();
+      setCreatorView('preview');
     };
 
-    recorderRef.current = recorder;
-    setSecondsLeft(MAX_VIDEO_STORY_SEC);
+    setRecordingMaxSec(maxSec);
+    setSecondsLeft(maxSec);
     setRecordingVideo(true);
-    recorder.start();
+    recorder.start(250);
   }
 
-  function handleStopVideoRecording() {
+  function stopVideoRecording() {
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     }
   }
 
+  function handleShutterTap() {
+    if (recordingVideo) {
+      stopVideoRecording();
+      return;
+    }
+    if (cameraMode === 'boomerang') {
+      startVideoRecording(BOOMERANG_SEC);
+      return;
+    }
+    if (cameraMode === 'video') {
+      startVideoRecording(MAX_VIDEO_STORY_SEC);
+      return;
+    }
+    handleSnapPhoto();
+  }
+
+  async function handlePrepareTextCard() {
+    if (!createText.trim()) {
+      setFormError('Type something to create your text story card.');
+      return;
+    }
+    try {
+      setFormError('');
+      const blob = await renderTextStoryToBlob({
+        text: createText,
+        theme: activeTextTheme,
+        isPrivate: targetVisibility === 'private',
+        username: currentUsername,
+      });
+      clearCapturedPreview();
+      const url = URL.createObjectURL(blob);
+      previewObjectUrlRef.current = url;
+      setCapturedBlob(blob);
+      setCapturedFilename(`story-card-${crypto.randomUUID()}.png`);
+      setCapturedMime('image');
+      setCapturedContentType('image/png');
+      setCapturedDurationSec(8);
+      setCapturedPreviewUrl(url);
+      setCreatorView('preview');
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Could not create text card.'
+      );
+    }
+  }
+
   async function handlePublishStory(e: React.FormEvent) {
     e.preventDefault();
-    setFormError('');
-
     if (!capturedBlob) {
-      setFormError('Upload or capture a photo or 30s video first.');
+      setFormError('Capture or select a photo/video first.');
       return;
     }
 
     setPublishing(true);
+    setFormError('');
+
     try {
       let persistedUrl = '';
 
@@ -526,6 +922,7 @@ export default function MomentsBar({
         const localStory: Story = {
           id: `local-story-${crypto.randomUUID()}`,
           author_id: currentUserId,
+          visibility: targetVisibility,
           caption: caption.trim(),
           media_url: persistedUrl,
           media_type: capturedMime,
@@ -534,7 +931,12 @@ export default function MomentsBar({
           created_at: createdAtIso,
         };
         onStoryCreated(localStory);
-        onNotify('Story shared for 24 hours!', 'success');
+        onNotify(
+          targetVisibility === 'private'
+            ? 'Private story shared with Friends for 24h!'
+            : 'Public story shared for 24 hours!',
+          'success'
+        );
         closeCreateModal();
         return;
       }
@@ -543,6 +945,7 @@ export default function MomentsBar({
         .from('stories')
         .insert({
           author_id: currentUserId,
+          visibility: targetVisibility,
           caption: caption.trim(),
           media_url: persistedUrl,
           media_type: capturedMime,
@@ -557,7 +960,12 @@ export default function MomentsBar({
       }
 
       onStoryCreated(data as Story);
-      onNotify('Story shared for 24 hours!', 'success');
+      onNotify(
+        targetVisibility === 'private'
+          ? 'Private story shared with Friends for 24h!'
+          : 'Public story shared for 24 hours!',
+        'success'
+      );
       closeCreateModal();
     } catch (err) {
       const msg =
@@ -612,72 +1020,129 @@ export default function MomentsBar({
   }
 
   const myActiveStories = storiesByAuthor.get(currentUserId) ?? [];
+  const otherAuthorIds = orderedAuthorIds.filter((id) => id !== currentUserId);
+  const progressRatio =
+    recordingMaxSec > 0
+      ? Math.min(1, Math.max(0, (recordingMaxSec - secondsLeft) / recordingMaxSec))
+      : 0;
 
   return (
     <>
+      {/* Hidden device gallery input reused by Picker + Live Camera */}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept="image/*,video/*"
+        onChange={handleFileChosen}
+        className="hidden"
+      />
+
+      {/* Instagram-style Circular Stories Tray */}
       <section
-        aria-label="24h Public Stories"
+        aria-label={
+          isPrivateTray ? '24h Friends Stories' : '24h Public Stories'
+        }
         className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-xs"
       >
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-extrabold uppercase tracking-wide text-[var(--text)]">
-              24h City Stories
+              {isPrivateTray ? 'Friends Stories' : '24h Stories'}
             </span>
-            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
-              Public
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
+              {isPrivateTray ? (
+                <>
+                  <Lock className="h-2.5 w-2.5" />
+                  <span>Friends Only</span>
+                </>
+              ) : (
+                <>
+                  <Globe className="h-2.5 w-2.5" />
+                  <span>Public</span>
+                </>
+              )}
             </span>
           </div>
+
           <button
             type="button"
-            onClick={() => {
-              setCreateTab('upload');
-              setCreateOpen(true);
-            }}
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-xl bg-[var(--accent-soft)] px-2.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+            data-testid={`add-story-btn-${visibility}`}
+            onClick={() => openStoryCreator('picker')}
+            className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-[11px] font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Story</span>
+            <Plus className="h-3 w-3" />
+            <span>Add</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-3 overflow-x-auto pb-1">
-          {/* Add Story Tile */}
-          <button
-            type="button"
-            onClick={() => {
-              setCreateTab('camera');
-              setCreateOpen(true);
-            }}
-            className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center cursor-pointer"
-          >
-            <span className="relative flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface-2)] text-xl transition group-hover:scale-105">
-              {currentUserAvatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={currentUserAvatarUrl}
-                  alt={`@${currentUsername}`}
-                  className="h-full w-full rounded-2xl object-cover opacity-85"
-                />
-              ) : (
-                <span>{currentUserAvatarIcon || '🦊'}</span>
-              )}
-              <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs">
-                <Camera className="h-3 w-3" />
-              </span>
-            </span>
-            <span className="w-full truncate text-[11px] font-semibold text-[var(--text)]">
-              {myActiveStories.length > 0 ? 'New Story' : 'Your Story'}
-            </span>
-          </button>
+        <div className="flex items-center gap-3.5 overflow-x-auto pb-1">
+          {/* Circular "Your story" tile with bottom-right `+` badge */}
+          <div className="flex w-[68px] shrink-0 flex-col items-center gap-1.5 text-center">
+            <div className="relative h-16 w-16">
+              <button
+                type="button"
+                aria-label={
+                  myActiveStories.length > 0
+                    ? 'View your active story'
+                    : 'Add to your story'
+                }
+                onClick={() => {
+                  if (myActiveStories.length > 0) {
+                    setViewerAuthorId(currentUserId);
+                    setViewerIndex(0);
+                    setConfirmDeleteStoryId(null);
+                    setReportOpenForId(null);
+                  } else {
+                    openStoryCreator('picker');
+                  }
+                }}
+                className={`flex h-full w-full items-center justify-center rounded-full p-[2.5px] transition hover:scale-105 cursor-pointer ${
+                  myActiveStories.length > 0
+                    ? ''
+                    : 'border border-dashed border-[var(--border)]'
+                }`}
+                style={
+                  myActiveStories.length > 0
+                    ? {
+                        background:
+                          'linear-gradient(135deg, var(--accent), var(--brand-end))',
+                      }
+                    : undefined
+                }
+              >
+                <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] text-xl">
+                  {currentUserAvatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={currentUserAvatarUrl}
+                      alt={`@${currentUsername}`}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span>{currentUserAvatarIcon || '🦊'}</span>
+                  )}
+                </span>
+              </button>
 
-          {/* Active Story Rings */}
-          {orderedAuthorIds.map((authorId) => {
+              <button
+                type="button"
+                aria-label="Add new story"
+                onClick={() => openStoryCreator('picker')}
+                className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] ring-2 ring-[var(--surface)] transition hover:scale-110 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
+              </button>
+            </div>
+            <span className="w-full truncate text-[11px] font-semibold text-[var(--text)]">
+              Your story
+            </span>
+          </div>
+
+          {/* Friends / Community Circular Story Rings */}
+          {otherAuthorIds.map((authorId) => {
             const author = profilesById[authorId];
             const authorStories = storiesByAuthor.get(authorId) ?? [];
-            const handle =
-              author?.username ||
-              (authorId === currentUserId ? currentUsername : 'member');
+            const handle = author?.username || 'member';
             const latest = authorStories[authorStories.length - 1];
 
             return (
@@ -690,33 +1155,35 @@ export default function MomentsBar({
                   setConfirmDeleteStoryId(null);
                   setReportOpenForId(null);
                 }}
-                className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center cursor-pointer"
+                className="group flex w-[68px] shrink-0 flex-col items-center gap-1.5 text-center cursor-pointer"
               >
                 <span
-                  className="flex h-14 w-14 items-center justify-center rounded-2xl p-[2.5px] transition group-hover:scale-105"
+                  className="flex h-16 w-16 items-center justify-center rounded-full p-[2.5px] transition group-hover:scale-105"
                   style={{
                     background:
                       'linear-gradient(135deg, var(--accent), var(--brand-end))',
                   }}
                 >
-                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-[13px] bg-[var(--surface)] text-xl">
-                    {latest?.media_type === 'image' ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={latest.media_url}
-                        alt={`@${handle} story`}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : author?.avatar_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={author.avatar_url}
-                        alt={`@${handle}`}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <span>{author?.avatar_icon || '🦊'}</span>
-                    )}
+                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] p-[2px]">
+                    <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] text-xl">
+                      {latest?.media_type === 'image' ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={latest.media_url}
+                          alt={`@${handle} story`}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : author?.avatar_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={author.avatar_url}
+                          alt={`@${handle}`}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span>{author?.avatar_icon || '🦊'}</span>
+                      )}
+                    </span>
                   </span>
                 </span>
                 <span className="w-full truncate text-[11px] font-semibold text-[var(--text)]">
@@ -729,282 +1196,835 @@ export default function MomentsBar({
           {orderedAuthorIds.length === 0 && (
             <button
               type="button"
-              onClick={() => {
-                setCreateTab('upload');
-                setCreateOpen(true);
-              }}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-2)]/75 px-3.5 py-2 text-left text-xs font-semibold text-[var(--accent-text)] transition hover:border-[var(--accent)] cursor-pointer"
+              onClick={() => openStoryCreator('picker')}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-2)]/70 px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span>Add the first 24h story</span>
+              <Camera className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {isPrivateTray
+                  ? 'Share the first Friends-only story'
+                  : 'Add the first 24h story'}
+              </span>
             </button>
           )}
         </div>
       </section>
 
-      {/* Create Story Modal (Upload Media + Live Camera 30s Auto-Stop) */}
+      {/* ================================================================
+          FULL-SCREEN INSTAGRAM-STYLE STORY CREATOR
+          Views: picker | camera | create | preview
+         ================================================================ */}
       {createOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Create 24-hour story"
-          onClick={closeCreateModal}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-xs"
+          aria-label={
+            isPrivateTray ? 'Add to friends story' : 'Add to public story'
+          }
+          data-testid="story-creator-modal"
+          className="fixed inset-0 z-50 flex flex-col bg-[#0c1014] text-white"
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-extrabold text-[var(--text)]">
-                  Share a 24h Hyderabad Story
-                </h2>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Photos or up to 30-second videos
-                </p>
+          {/* Screen flash pulse when taking photo with flash enabled */}
+          {screenFlashPulse && (
+            <div className="pointer-events-none fixed inset-0 z-[70] bg-white/85 transition-opacity" />
+          )}
+
+          {/* ---------- VIEW 1: "Add to story" Picker Sheet ---------- */}
+          {creatorView === 'picker' && (
+            <div className="mx-auto flex h-full w-full max-w-lg flex-col">
+              {/* Header */}
+              <div className="flex items-center justify-between gap-2 px-4 py-3.5 safe-pt">
+                <button
+                  type="button"
+                  aria-label="Close Add to story"
+                  onClick={closeCreateModal}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="h-6 w-6" />
+                </button>
+
+                <div className="text-center">
+                  <h2 className="text-base font-extrabold tracking-tight">
+                    Add to story
+                  </h2>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Camera settings"
+                  onClick={() => setSettingsOpen(true)}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <Settings className="h-5 w-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                aria-label="Close create story dialog"
-                onClick={closeCreateModal}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            {/* Mode Switcher: Upload Media / Live Camera */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  stopCameraTracks();
-                  clearCapturedPreview();
-                  setCreateTab('upload');
-                }}
-                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  createTab === 'upload'
-                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <ImageIcon className="h-3.5 w-3.5" />
-                <span>Upload Media</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearCapturedPreview();
-                  setCreateTab('camera');
-                }}
-                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  createTab === 'camera'
-                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Camera className="h-3.5 w-3.5" />
-                <span>Live Camera (30s)</span>
-              </button>
-            </div>
-
-            {formError && (
-              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-[var(--danger)]">
-                {formError}
-              </div>
-            )}
-
-            {/* Preview if media already captured/selected */}
-            {capturedPreviewUrl ? (
-              <form
-                onSubmit={(e) => void handlePublishStory(e)}
-                className="space-y-3.5"
-              >
-                <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-black">
-                  {capturedMime === 'video' ? (
-                    <video
-                      src={capturedPreviewUrl}
-                      controls
-                      playsInline
-                      className="max-h-72 w-full object-contain"
-                    />
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={capturedPreviewUrl}
-                      alt="Story preview"
-                      className="max-h-72 w-full object-contain"
-                    />
-                  )}
+              {/* Audience Scope Pill Toggle (Public vs Friends Only) */}
+              <div className="px-4 pb-3">
+                <div className="grid grid-cols-2 gap-1 rounded-2xl border border-white/12 bg-[#14181d] p-1">
                   <button
                     type="button"
-                    onClick={clearCapturedPreview}
-                    className="absolute right-2.5 top-2.5 rounded-xl bg-black/75 px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
+                    onClick={() => setTargetVisibility('public')}
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      targetVisibility === 'public'
+                        ? 'bg-white text-black'
+                        : 'text-white/70 hover:text-white'
+                    }`}
                   >
-                    Retake / Change
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Public Story</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTargetVisibility('private')}
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      targetVisibility === 'private'
+                        ? 'bg-white text-black'
+                        : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>Friends Only</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Creation Cards Row (matching reference video) */}
+              <div className="grid grid-cols-3 gap-2.5 px-4 pb-4">
+                <button
+                  type="button"
+                  data-testid="story-mode-camera"
+                  onClick={() => {
+                    setCameraMode('story');
+                    setCreatorView('camera');
+                  }}
+                  className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/12 bg-[#1c2026] px-3 py-5 text-xs font-bold text-white transition hover:bg-[#25292e] cursor-pointer"
+                >
+                  <Camera className="h-6 w-6" />
+                  <span>Camera</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="story-mode-create"
+                  onClick={() => setCreatorView('create')}
+                  className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/12 bg-[#1c2026] px-3 py-5 text-xs font-bold text-white transition hover:bg-[#25292e] cursor-pointer"
+                >
+                  <Type className="h-6 w-6" />
+                  <span>Create</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="story-mode-upload"
+                  onClick={() => uploadInputRef.current?.click()}
+                  className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/12 bg-[#1c2026] px-3 py-5 text-xs font-bold text-white transition hover:bg-[#25292e] cursor-pointer"
+                >
+                  <ImageIcon className="h-6 w-6" />
+                  <span>Gallery</span>
+                </button>
+              </div>
+
+              {/* Large Quick-Action Grid (Camera Tile + Upload Tile) */}
+              <div className="flex-1 overflow-y-auto px-4 pb-6">
+                <div className="mb-2.5 flex items-center justify-between text-xs font-bold text-white/80">
+                  <span>Recents &amp; Capture</span>
+                  <span className="text-[11px] font-medium text-white/55">
+                    Photos or 30s videos · expires in 24h
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCameraMode('story');
+                      setCreatorView('camera');
+                    }}
+                    className="flex aspect-[3/4] flex-col items-center justify-center gap-3 rounded-2xl border border-white/12 bg-[#14181d] p-4 text-center transition hover:border-white/35 cursor-pointer"
+                  >
+                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-black">
+                      <Camera className="h-6 w-6" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-extrabold">Open Camera</p>
+                      <p className="mt-0.5 text-[11px] text-white/60">
+                        Photo, 30s video, filters &amp; boomerang
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => uploadInputRef.current?.click()}
+                    className="flex aspect-[3/4] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/25 bg-[#14181d] p-4 text-center transition hover:border-white/55 cursor-pointer"
+                  >
+                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/12 text-white">
+                      <ImageIcon className="h-6 w-6" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-extrabold">Choose Media</p>
+                      <p className="mt-0.5 text-[11px] text-white/60">
+                        Pick from your photos or videos
+                      </p>
+                    </div>
                   </button>
                 </div>
 
+                {formError && (
+                  <p className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-medium text-rose-200">
+                    {formError}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ---------- VIEW 2: Full-Screen Live Camera ---------- */}
+          {creatorView === 'camera' && (
+            <div className="relative flex h-full w-full flex-col overflow-hidden bg-black">
+              {/* Full-bleed live camera feed */}
+              <video
+                ref={liveVideoRef}
+                muted
+                playsInline
+                autoPlay
+                style={{
+                  filter: activeFilter.cssFilter,
+                  transform: facingMode === 'user' ? 'scaleX(-1)' : undefined,
+                }}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+
+              {/* Subtle gradient scrims for icon legibility */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
+
+              {/* Top Bar: Close · Flash · Settings */}
+              <div className="relative z-10 flex items-center justify-between px-4 py-3.5 safe-pt">
+                <button
+                  type="button"
+                  aria-label="Back to Add to story"
+                  onClick={() => {
+                    stopCameraTracks();
+                    setCreatorView('picker');
+                  }}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-xs hover:bg-black/55 cursor-pointer"
+                >
+                  <X className="h-6 w-6" />
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={flashOn ? 'Turn flash off' : 'Turn flash on'}
+                    onClick={() => void toggleFlash()}
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-xs cursor-pointer ${
+                      flashOn
+                        ? 'bg-white text-black'
+                        : 'bg-black/35 text-white hover:bg-black/55'
+                    }`}
+                  >
+                    {flashOn ? (
+                      <Zap className="h-5 w-5" />
+                    ) : (
+                      <ZapOff className="h-5 w-5" />
+                    )}
+                  </button>
+
+                  {recordingVideo && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3 py-1.5 text-xs font-extrabold text-white">
+                      <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                      <span>{secondsLeft}s</span>
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Camera settings"
+                  onClick={() => setSettingsOpen(true)}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-xs hover:bg-black/55 cursor-pointer"
+                >
+                  <Settings className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Audience Badge centered subtly under top bar */}
+              <div className="relative z-10 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTargetVisibility((prev) =>
+                      prev === 'public' ? 'private' : 'public'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/45 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-xs cursor-pointer"
+                >
+                  {targetVisibility === 'private' ? (
+                    <>
+                      <Lock className="h-3 w-3" />
+                      <span>Friends Only</span>
+                    </>
+                  ) : (
+                    <>
+                      <Globe className="h-3 w-3" />
+                      <span>Public</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Camera Error / Unavailable Fallback */}
+              {cameraError && (
+                <div className="relative z-10 mx-auto my-auto max-w-xs rounded-2xl border border-white/15 bg-[#14181d]/95 p-5 text-center space-y-3">
+                  <Camera className="mx-auto h-7 w-7 text-white/80" />
+                  <p className="text-xs leading-relaxed text-white/85">
+                    {cameraError}
+                  </p>
+                  <div className="flex justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => uploadInputRef.current?.click()}
+                      className="rounded-xl bg-white px-4 py-2 text-xs font-bold text-black cursor-pointer"
+                    >
+                      Upload Media
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCreatorView('create')}
+                      className="rounded-xl border border-white/20 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Text Card
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Side Vertical Toolbar (Left or Right per Camera Settings!) */}
+              <div
+                className={`absolute top-1/2 z-10 flex -translate-y-1/2 flex-col gap-3 ${
+                  camPrefs.toolbarSide === 'right'
+                    ? 'right-3 items-end'
+                    : 'left-3 items-start'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopCameraTracks();
+                    setCreatorView('create');
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full bg-black/40 px-2.5 py-2 text-xs font-bold text-white backdrop-blur-xs hover:bg-black/60 cursor-pointer"
+                >
+                  <span className="font-serif text-base leading-none">Aa</span>
+                  {toolsExpanded && <span>Create</span>}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCameraMode((prev) =>
+                      prev === 'boomerang' ? 'story' : 'boomerang'
+                    )
+                  }
+                  className={`inline-flex items-center gap-2 rounded-full px-2.5 py-2 text-xs font-bold backdrop-blur-xs cursor-pointer ${
+                    cameraMode === 'boomerang'
+                      ? 'bg-white text-black'
+                      : 'bg-black/40 text-white hover:bg-black/60'
+                  }`}
+                >
+                  <InfinityIcon className="h-5 w-5" />
+                  {toolsExpanded && <span>Boomerang</span>}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowEffectsBar((prev) => !prev)}
+                  className={`inline-flex items-center gap-2 rounded-full px-2.5 py-2 text-xs font-bold backdrop-blur-xs cursor-pointer ${
+                    showEffectsBar && activeFilterId !== 'normal'
+                      ? 'bg-white text-black'
+                      : 'bg-black/40 text-white hover:bg-black/60'
+                  }`}
+                >
+                  <Sparkles className="h-5 w-5" />
+                  {toolsExpanded && <span>Effects</span>}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (recordingVideo) {
+                      stopVideoRecording();
+                    } else {
+                      setCameraMode('video');
+                      startVideoRecording(MAX_VIDEO_STORY_SEC);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-full px-2.5 py-2 text-xs font-bold backdrop-blur-xs cursor-pointer ${
+                    recordingVideo
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-black/40 text-white hover:bg-black/60'
+                  }`}
+                >
+                  {recordingVideo ? (
+                    <Square className="h-4 w-4" />
+                  ) : (
+                    <Video className="h-5 w-5" />
+                  )}
+                  {toolsExpanded && (
+                    <span>{recordingVideo ? 'Stop' : 'Hands-free'}</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={
+                    toolsExpanded ? 'Collapse tools' : 'Expand tools'
+                  }
+                  onClick={() => setToolsExpanded((prev) => !prev)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-xs hover:bg-black/60 cursor-pointer"
+                >
+                  {toolsExpanded ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              {/* Bottom Shutter Dock + Filter Bubbles + Mode Strip */}
+              <div className="relative z-10 mt-auto flex flex-col gap-3 px-4 pb-5 safe-pb">
+                {/* Horizontal Effect / Filter Bubble Row */}
+                {showEffectsBar && (
+                  <div className="flex items-center justify-center gap-2.5 overflow-x-auto py-1">
+                    {FILTER_PRESETS.map((preset) => {
+                      const active = preset.id === activeFilterId;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setActiveFilterId(preset.id)}
+                          className="flex shrink-0 flex-col items-center gap-1 cursor-pointer"
+                        >
+                          <span
+                            className={`h-9 w-9 rounded-full border-2 transition ${
+                              active
+                                ? 'scale-110 border-white ring-2 ring-white/40'
+                                : 'border-white/45 opacity-80 hover:opacity-100'
+                            }`}
+                            style={{ background: preset.swatch }}
+                          />
+                          <span className="text-[10px] font-bold text-white/85">
+                            {preset.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Gallery · Circular Shutter · Flip Camera */}
+                <div className="flex items-center justify-between px-2">
+                  <button
+                    type="button"
+                    aria-label="Choose from gallery"
+                    onClick={() => uploadInputRef.current?.click()}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-white/75 bg-white/15 text-white backdrop-blur-xs hover:bg-white/25 cursor-pointer"
+                  >
+                    <ImageIcon className="h-5 w-5" />
+                  </button>
+
+                  {/* Circular Shutter Button with Video Progress Ring */}
+                  <button
+                    type="button"
+                    aria-label={
+                      recordingVideo
+                        ? 'Stop recording'
+                        : cameraMode === 'video'
+                          ? 'Start 30s video recording'
+                          : cameraMode === 'boomerang'
+                            ? 'Capture 3s boomerang clip'
+                            : 'Capture photo'
+                    }
+                    disabled={!cameraReady && !recordingVideo}
+                    onClick={handleShutterTap}
+                    className="relative flex h-20 w-20 items-center justify-center rounded-full disabled:opacity-45 cursor-pointer"
+                  >
+                    <svg
+                      className="absolute inset-0 h-20 w-20 -rotate-90"
+                      viewBox="0 0 80 80"
+                    >
+                      <circle
+                        cx="40"
+                        cy="40"
+                        r="36"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.45)"
+                        strokeWidth="4"
+                      />
+                      {recordingVideo && (
+                        <circle
+                          cx="40"
+                          cy="40"
+                          r="36"
+                          fill="none"
+                          stroke="#ef4444"
+                          strokeWidth="4"
+                          strokeDasharray={`${2 * Math.PI * 36}`}
+                          strokeDashoffset={`${2 * Math.PI * 36 * (1 - progressRatio)}`}
+                          strokeLinecap="round"
+                        />
+                      )}
+                    </svg>
+                    <span
+                      className={`transition-all ${
+                        recordingVideo
+                          ? 'h-8 w-8 rounded-lg bg-rose-500'
+                          : cameraMode === 'boomerang'
+                            ? 'h-16 w-16 rounded-full bg-white flex items-center justify-center text-black'
+                            : cameraMode === 'video'
+                              ? 'h-16 w-16 rounded-full bg-white border-4 border-rose-500'
+                              : 'h-16 w-16 rounded-full bg-white'
+                      }`}
+                    >
+                      {!recordingVideo && cameraMode === 'boomerang' && (
+                        <InfinityIcon className="h-7 w-7 text-black" />
+                      )}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Flip camera"
+                    onClick={() =>
+                      setFacingMode((prev) =>
+                        prev === 'user' ? 'environment' : 'user'
+                      )
+                    }
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs hover:bg-white/25 cursor-pointer"
+                  >
+                    <RefreshCw className="h-5 w-5" />
+                  </button>
+                </div>
+
+                {/* Bottom Mode Strip (STORY · VIDEO · CREATE) */}
+                <div className="flex items-center justify-center gap-6 pt-0.5 text-xs font-extrabold uppercase tracking-wider">
+                  <button
+                    type="button"
+                    onClick={() => setCameraMode('story')}
+                    className={`cursor-pointer ${
+                      cameraMode === 'story' ? 'text-white' : 'text-white/45'
+                    }`}
+                  >
+                    Story
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCameraMode('video')}
+                    className={`cursor-pointer ${
+                      cameraMode === 'video' ? 'text-white' : 'text-white/45'
+                    }`}
+                  >
+                    Video 30s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCameraTracks();
+                      setCreatorView('create');
+                    }}
+                    className="text-white/45 hover:text-white cursor-pointer"
+                  >
+                    Create
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ---------- VIEW 3: "Aa Create" Text Card Story Maker ---------- */}
+          {creatorView === 'create' && (
+            <div className="mx-auto flex h-full w-full max-w-md flex-col p-4 safe-pt safe-pb">
+              <div className="flex items-center justify-between pb-3">
+                <button
+                  type="button"
+                  aria-label="Back to Add to story"
+                  onClick={() => setCreatorView('picker')}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <span className="text-sm font-extrabold">Create Story</span>
+                <button
+                  type="button"
+                  onClick={() => void handlePrepareTextCard()}
+                  className="rounded-full bg-white px-4 py-2 text-xs font-extrabold text-black cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+
+              <div
+                className="flex flex-1 flex-col items-center justify-center rounded-3xl border border-white/15 p-6 shadow-2xl"
+                style={{
+                  background: `linear-gradient(135deg, ${activeTextTheme.bgStart}, ${activeTextTheme.bgEnd})`,
+                }}
+              >
+                <textarea
+                  value={createText}
+                  onChange={(e) => setCreateText(e.target.value)}
+                  maxLength={220}
+                  rows={5}
+                  placeholder="Type a thought for your story…"
+                  style={{ color: activeTextTheme.textColor }}
+                  className="w-full resize-none bg-transparent text-center text-2xl font-extrabold placeholder:opacity-45 outline-none"
+                />
+              </div>
+
+              {formError && (
+                <p className="mt-2.5 text-center text-xs font-semibold text-rose-300">
+                  {formError}
+                </p>
+              )}
+
+              <div className="mt-4 flex items-center justify-center gap-2.5 overflow-x-auto pb-1">
+                {TEXT_CARD_THEMES.map((t) => {
+                  const active = t.id === textThemeId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTextThemeId(t.id)}
+                      className={`flex shrink-0 flex-col items-center gap-1 cursor-pointer`}
+                    >
+                      <span
+                        className={`h-9 w-9 rounded-full border-2 ${
+                          active ? 'border-white scale-110' : 'border-white/30'
+                        }`}
+                        style={{
+                          background: `linear-gradient(135deg, ${t.bgStart}, ${t.bgEnd})`,
+                        }}
+                      />
+                      <span className="text-[10px] font-bold text-white/75">
+                        {t.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ---------- VIEW 4: Preview & Share Story ---------- */}
+          {creatorView === 'preview' && capturedPreviewUrl && (
+            <form
+              onSubmit={(e) => void handlePublishStory(e)}
+              className="mx-auto flex h-full w-full max-w-md flex-col p-4 safe-pt safe-pb"
+            >
+              <div className="flex items-center justify-between pb-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearCapturedPreview();
+                    setCreatorView('picker');
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-white/10 px-3 text-xs font-bold text-white cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>Retake</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTargetVisibility((prev) =>
+                      prev === 'public' ? 'private' : 'public'
+                    )
+                  }
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/20 bg-[#14181d] px-3 text-xs font-bold text-white cursor-pointer"
+                >
+                  {targetVisibility === 'private' ? (
+                    <>
+                      <Lock className="h-3 w-3" />
+                      <span>Friends Only</span>
+                    </>
+                  ) : (
+                    <>
+                      <Globe className="h-3 w-3" />
+                      <span>Public</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-3xl border border-white/15 bg-black">
+                {capturedMime === 'video' ? (
+                  <video
+                    src={capturedPreviewUrl}
+                    controls
+                    playsInline
+                    loop={cameraMode === 'boomerang'}
+                    className="h-full max-h-[62dvh] w-full object-contain"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={capturedPreviewUrl}
+                    alt="Story preview"
+                    className="h-full max-h-[62dvh] w-full object-contain"
+                  />
+                )}
+              </div>
+
+              <div className="mt-3 space-y-2.5">
                 <input
                   type="text"
                   value={caption}
-                  maxLength={120}
                   onChange={(e) => setCaption(e.target.value)}
-                  placeholder="Add a short caption (optional)…"
-                  className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                  maxLength={140}
+                  placeholder="Add a short caption… (optional)"
+                  className="min-h-[44px] w-full rounded-2xl border border-white/15 bg-[#14181d] px-4 text-sm text-white placeholder:text-white/45 outline-none focus:border-white/50"
                 />
+
+                {formError && (
+                  <p className="rounded-xl border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-200">
+                    {formError}
+                  </p>
+                )}
 
                 <button
                   type="submit"
                   disabled={publishing}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-[var(--accent-contrast)] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-white px-4 text-sm font-extrabold text-black transition hover:opacity-90 disabled:opacity-55 cursor-pointer"
                 >
                   {publishing ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Publishing Story…</span>
+                      <span>Sharing Story…</span>
                     </>
                   ) : (
-                    <span>Publish Story</span>
+                    <>
+                      {targetVisibility === 'private' ? (
+                        <Users className="h-4 w-4" />
+                      ) : (
+                        <Globe className="h-4 w-4" />
+                      )}
+                      <span>
+                        {targetVisibility === 'private'
+                          ? 'Share to Friends Story'
+                          : 'Share to Public Story'}
+                      </span>
+                    </>
                   )}
                 </button>
-              </form>
-            ) : createTab === 'upload' ? (
-              <div className="space-y-3">
-                <input
-                  ref={uploadInputRef}
-                  type="file"
-                  accept="image/*,video/*"
-                  onChange={handleFileChosen}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => uploadInputRef.current?.click()}
-                  className="flex min-h-[170px] w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface-2)]/70 p-6 text-center transition hover:border-[var(--accent)] cursor-pointer"
-                >
-                  <ImageIcon className="h-8 w-8 text-[var(--accent-text)]" />
-                  <span className="text-sm font-bold text-[var(--text)]">
-                    Choose a Photo or Video (max 30s)
-                  </span>
-                  <span className="text-xs text-[var(--text-muted)]">
-                    Up to 10 MB photos &middot; 25 MB videos &middot; Expires in
-                    24h
-                  </span>
-                </button>
               </div>
-            ) : (
-              <div className="space-y-3">
-                {cameraError ? (
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-5 text-center space-y-3">
-                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                      {cameraError}
+            </form>
+          )}
+
+          {/* ---------- Camera Settings Overlay (matching reference video!) ---------- */}
+          {settingsOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Camera settings"
+              className="fixed inset-0 z-[60] flex flex-col bg-[#0c1014] text-white"
+            >
+              <div className="mx-auto flex h-full w-full max-w-md flex-col">
+                <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5 safe-pt">
+                  <button
+                    type="button"
+                    aria-label="Close camera settings"
+                    onClick={() => setSettingsOpen(false)}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                  <h3 className="text-base font-extrabold">Camera settings</h3>
+                  <button
+                    type="button"
+                    aria-label="Save camera settings"
+                    onClick={() => setSettingsOpen(false)}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-black cursor-pointer"
+                  >
+                    <Check className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-6 p-5">
+                  <div className="space-y-3">
+                    <p className="text-xs font-bold uppercase tracking-wide text-white/55">
+                      Controls
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setCreateTab('upload')}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-                    >
-                      <ImageIcon className="h-3.5 w-3.5" />
-                      <span>Switch to Upload Media</span>
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-black aspect-[3/4] max-h-72 w-full">
-                      <video
-                        ref={liveVideoRef}
-                        muted
-                        playsInline
-                        autoPlay
-                        className="h-full w-full object-cover"
+                    <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#14181d] p-4 cursor-pointer">
+                      <span className="text-sm font-semibold">
+                        Default to front camera
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={camPrefs.defaultFrontCamera}
+                        onChange={(e) =>
+                          updateCamPrefs({
+                            ...camPrefs,
+                            defaultFrontCamera: e.target.checked,
+                          })
+                        }
+                        className="h-5 w-5 accent-white"
                       />
+                    </label>
+                  </div>
 
-                      {/* 30s Live Recording Countdown Pill */}
-                      <div className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white">
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            recordingVideo
-                              ? 'animate-pulse bg-rose-500'
-                              : 'bg-emerald-400'
-                          }`}
-                        />
-                        <span>
-                          {recordingVideo
-                            ? `Recording · ${secondsLeft}s left`
-                            : 'Max 30s video'}
-                        </span>
-                      </div>
-
-                      {!recordingVideo && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFacingMode((prev) =>
-                              prev === 'user' ? 'environment' : 'user'
-                            )
-                          }
-                          className="absolute right-3 top-3 inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-black/70 px-2.5 text-xs font-semibold text-white cursor-pointer"
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          <span>Flip</span>
-                        </button>
-                      )}
+                  <div className="space-y-3">
+                    <div>
+                      <p className="text-sm font-bold">Camera tools</p>
+                      <p className="text-xs text-white/55">
+                        Choose which side of the screen your camera toolbar sits
+                        on.
+                      </p>
                     </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        disabled={!cameraReady || recordingVideo}
-                        onClick={handleSnapPhoto}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] disabled:opacity-50 cursor-pointer"
-                      >
-                        <Camera className="h-4 w-4 text-[var(--accent-text)]" />
-                        <span>Snap Photo</span>
-                      </button>
-
-                      {recordingVideo ? (
-                        <button
-                          type="button"
-                          onClick={handleStopVideoRecording}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
+                    <div className="space-y-2">
+                      {(['left', 'right'] as const).map((side) => (
+                        <label
+                          key={side}
+                          className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#14181d] px-4 py-3.5 cursor-pointer"
                         >
-                          <Square className="h-3.5 w-3.5" />
-                          <span>Stop ({secondsLeft}s)</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!cameraReady}
-                          onClick={handleStartVideoRecording}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
-                        >
-                          <Video className="h-4 w-4" />
-                          <span>Record 30s Video</span>
-                        </button>
-                      )}
+                          <span className="text-sm font-semibold">
+                            {side === 'left'
+                              ? 'Left-hand side'
+                              : 'Right-hand side'}
+                          </span>
+                          <input
+                            type="radio"
+                            name="hc-cam-toolbar-side"
+                            checked={camPrefs.toolbarSide === side}
+                            onChange={() =>
+                              updateCamPrefs({ ...camPrefs, toolbarSide: side })
+                            }
+                            className="h-4 w-4 accent-white"
+                          />
+                        </label>
+                      ))}
                     </div>
-                  </>
-                )}
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Full-Screen Story Viewer Modal (`max-h-[90dvh]`) */}
+      {/* Full-Screen Story Viewer Modal */}
       {currentStory && viewerAuthorId && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Story viewer"
           onClick={() => setViewerAuthorId(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-3 sm:p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/15 bg-neutral-950 text-white shadow-2xl"
+            className="relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0c1014] text-white shadow-2xl"
           >
             {/* Multi-segment progress bar */}
             <div className="flex gap-1 px-3 pt-3">
@@ -1022,7 +2042,7 @@ export default function MomentsBar({
               ))}
             </div>
 
-            {/* Viewer Header: Author @username + timestamp + Delete/Report/Close */}
+            {/* Viewer Header: Author @username + Scope badge + timestamp + Delete/Report/Close */}
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
               <button
                 type="button"
@@ -1040,13 +2060,21 @@ export default function MomentsBar({
                   size="sm"
                 />
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-bold hover:underline">
-                    @
-                    {profilesById[currentStory.author_id]?.username ||
-                      (currentStory.author_id === currentUserId
-                        ? currentUsername
-                        : 'member')}
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-xs font-bold hover:underline">
+                      @
+                      {profilesById[currentStory.author_id]?.username ||
+                        (currentStory.author_id === currentUserId
+                          ? currentUsername
+                          : 'member')}
+                    </p>
+                    {(currentStory.visibility ?? 'public') === 'private' && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-bold">
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>Friends</span>
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-white/70">
                     {formatRelativeTime(currentStory.created_at, nowMs)}
                   </p>
@@ -1152,7 +2180,7 @@ export default function MomentsBar({
             </div>
 
             {currentStory.caption && (
-              <div className="border-t border-white/10 bg-neutral-900/90 px-4 py-3 text-center text-xs font-medium text-white">
+              <div className="border-t border-white/10 bg-[#14181d] px-4 py-3 text-center text-xs font-medium text-white">
                 {currentStory.caption}
               </div>
             )}
@@ -1161,13 +2189,13 @@ export default function MomentsBar({
             {reportOpenForId === currentStory.id && (
               <form
                 onSubmit={(e) => void handleReportStory(e, currentStory)}
-                className="border-t border-white/15 bg-neutral-900 p-3.5 space-y-2.5"
+                className="border-t border-white/15 bg-[#14181d] p-3.5 space-y-2.5"
               >
                 <p className="text-xs font-bold">Report this story</p>
                 <select
                   value={reportReason}
                   onChange={(e) => setReportReason(e.target.value)}
-                  className="min-h-[38px] w-full rounded-xl border border-white/20 bg-neutral-800 px-3 text-xs text-white"
+                  className="min-h-[38px] w-full rounded-xl border border-white/20 bg-[#25292e] px-3 text-xs text-white"
                 >
                   {STORY_REPORT_REASONS.map((r) => (
                     <option key={r} value={r}>
@@ -1185,7 +2213,7 @@ export default function MomentsBar({
                   </button>
                   <button
                     type="submit"
-                    className="min-h-[36px] rounded-xl bg-amber-500 px-3.5 text-xs font-bold text-black cursor-pointer"
+                    className="min-h-[36px] rounded-xl bg-white px-3.5 text-xs font-bold text-black cursor-pointer"
                   >
                     Submit Report
                   </button>

@@ -145,12 +145,24 @@ export const LOCAL_PREVIEW_STORIES: Story[] = [
   {
     id: 'local-seed-story-1',
     author_id: '00000000-0000-0000-0000-000000000002',
+    visibility: 'public',
     caption: 'Fresh chai break before shipping v2 ☕',
     media_url: STARTER_GIFS[2].url,
     media_type: 'image',
     duration_sec: 8,
     expires_at: '2027-01-05T12:00:00.000Z',
     created_at: '2026-12-26T11:50:00.000Z',
+  },
+  {
+    id: 'local-seed-story-private-1',
+    author_id: '00000000-0000-0000-0000-000000000003',
+    visibility: 'private',
+    caption: 'Friends-only weekend plan check!',
+    media_url: STARTER_GIFS[0].url,
+    media_type: 'image',
+    duration_sec: 8,
+    expires_at: '2027-01-05T12:00:00.000Z',
+    created_at: '2026-12-26T11:55:00.000Z',
   },
 ];
 

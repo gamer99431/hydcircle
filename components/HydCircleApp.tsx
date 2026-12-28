@@ -682,9 +682,10 @@ export default function HydCircleApp({
       <main className="mx-auto w-full max-w-2xl flex-1 px-3 sm:px-4 pt-4 pb-24 lg:pb-12 space-y-4">
         {activeTab === 'public' && (
           <>
-            {/* 24h Public Stories Bar (Upload Media + Live Camera 30s Auto-Stop) */}
+            {/* 24h Public Stories Bar (Instagram-style tray + full-screen camera) */}
             <MomentsBar
               stories={stories}
+              visibility="public"
               currentUserId={profile.id}
               currentUsername={profile.username}
               currentUserAvatarUrl={profile.avatar_url}
@@ -974,6 +975,30 @@ export default function HydCircleApp({
 
         {activeTab === 'private' && (
           <>
+            {/* 24h Friends-Only Private Stories Bar */}
+            <MomentsBar
+              stories={stories}
+              visibility="private"
+              acceptedFriendIds={acceptedFriendIds}
+              currentUserId={profile.id}
+              currentUsername={profile.username}
+              currentUserAvatarUrl={profile.avatar_url}
+              currentUserAvatarIcon={profile.avatar_icon}
+              currentUserRole={profile.role}
+              profilesById={profilesById}
+              blockedIds={blockedSet}
+              nowMs={nowMs}
+              isLocalPreview={isLocalPreview}
+              onStoryCreated={(created) =>
+                setStories((prev) => [...prev, created])
+              }
+              onStoryDeleted={(storyId) =>
+                setStories((prev) => prev.filter((s) => s.id !== storyId))
+              }
+              onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
+              onNotify={notify}
+            />
+
             {/* Private Feed opens directly into Rich-Media Composer (strictly NO friends list at top) */}
             <Composer
               userId={profile.id}

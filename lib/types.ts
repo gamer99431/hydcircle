@@ -146,6 +146,7 @@ export interface Comment {
 export interface Story {
   id: string;
   author_id: string;
+  visibility?: PostVisibility;
   caption: string;
   media_url: string;
   media_type: 'image' | 'video';

@@ -151,10 +151,12 @@ create trigger trg_comments_updated_at
   before update on public.comments
   for each row execute function public.set_updated_at();
 
--- PUBLIC STORIES (24h Photo & 30s Video Stories)
+-- PUBLIC & PRIVATE (FRIENDS-ONLY) STORIES (24h Photo & 30s Video Stories)
 create table if not exists public.stories (
   id uuid primary key default gen_random_uuid(),
   author_id uuid not null references public.profiles(id) on delete cascade,
+  visibility text not null default 'public'
+    check (visibility in ('public', 'private')),
   caption text not null default '',
   media_url text not null,
   media_type text not null check (media_type in ('image', 'video')),
@@ -163,7 +165,14 @@ create table if not exists public.stories (
   created_at timestamptz not null default now()
 );
 
+-- Safe idempotent migration for existing databases created before private stories
+alter table public.stories
+  add column if not exists visibility text not null default 'public'
+  check (visibility in ('public', 'private'));
+
 create index if not exists stories_expires_at_idx on public.stories (expires_at desc);
+create index if not exists stories_visibility_expires_idx
+  on public.stories (visibility, expires_at desc);
 
 -- FRIENDSHIPS
 create table if not exists public.friendships (
@@ -756,7 +765,7 @@ create policy "comments_delete_own_or_staff"
   on public.comments for delete
   using (auth.uid() = author_id or public.is_staff(auth.uid()));
 
--- STORIES POLICIES
+-- STORIES POLICIES (Public visible to all; Private visible strictly to author & accepted Friends)
 drop policy if exists "stories_select_public" on public.stories;
 create policy "stories_select_public"
   on public.stories for select
@@ -765,6 +774,11 @@ create policy "stories_select_public"
     or (
       expires_at > now()
       and (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
+      and (
+        visibility = 'public'
+        or author_id = auth.uid()
+        or (auth.uid() is not null and public.are_friends(auth.uid(), author_id))
+      )
     )
   );
 
