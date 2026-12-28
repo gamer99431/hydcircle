@@ -1,18 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { Download, X } from 'lucide-react';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
+import { usePwaInstallPrompt } from '@/lib/pwa';
 
 const DISMISS_KEY = 'hydcircle_pwa_install_dismissed';
 
 export default function PwaRegistrar() {
-  const [deferredPrompt, setDeferredPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
+  const pathname = usePathname();
+  const { canInstall, promptInstall } = usePwaInstallPrompt();
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
@@ -39,32 +36,10 @@ export default function PwaRegistrar() {
         .register('/sw.js', { scope: '/', updateViaCache: 'none' })
         .catch(() => {});
     }
-
-    function onBeforeInstallPrompt(e: Event) {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    }
-
-    function onAppInstalled() {
-      setDeferredPrompt(null);
-    }
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
-    window.addEventListener('appinstalled', onAppInstalled);
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', onAppInstalled);
-    };
   }, []);
 
-  if (!deferredPrompt || dismissed) return null;
-
   async function handleInstall() {
-    if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    await deferredPrompt.userChoice.catch(() => {});
-    setDeferredPrompt(null);
+    await promptInstall();
   }
 
   function handleDismiss() {
@@ -75,6 +50,11 @@ export default function PwaRegistrar() {
       // ignore
     }
   }
+
+  // The About & Install landing pages have their own primary install action.
+  const hasDedicatedInstallUi = pathname === '/' || pathname === '/signup';
+
+  if (!canInstall || dismissed || hasDedicatedInstallUi) return null;
 
   return (
     <div className="fixed bottom-20 lg:bottom-5 left-4 z-40 flex items-center gap-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface)]/95 px-3.5 py-2.5 shadow-xl backdrop-blur-md">

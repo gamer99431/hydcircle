@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
+import InstallLanding from '@/components/InstallLanding';
 import ThemeToggle from '@/components/ThemeToggle';
 import HydCircleApp from './components/HydCircleApp';
 import { DEFAULT_CHANNELS, INTERESTS } from '@/lib/constants';
@@ -24,11 +25,13 @@ import {
   LOCAL_PREVIEW_PROFILE,
   LOCAL_PREVIEW_USER,
 } from '@/lib/preview-fixtures';
+import { isStandalonePwa, usePwaInstallGate } from '@/lib/pwa';
 import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/types';
 
 export default function HomePage() {
   const router = useRouter();
+  const pwaGate = usePwaInstallGate();
 
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [sessionUser, setSessionUser] = useState<User | null>(null);
@@ -39,6 +42,8 @@ export default function HomePage() {
   );
 
   useEffect(() => {
+    if (pwaGate !== 'app') return;
+
     let active = true;
 
     const wantsPreview = isPreviewShellAllowed(
@@ -64,6 +69,9 @@ export default function HomePage() {
           setSessionUser(null);
           setProfile(null);
           setCheckingAuth(false);
+          if (isStandalonePwa()) {
+            router.replace('/signup');
+          }
         }
         return;
       }
@@ -102,7 +110,7 @@ export default function HomePage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [router]);
+  }, [pwaGate, router]);
 
   useEffect(() => {
     if (!legalModal) return;
@@ -112,6 +120,14 @@ export default function HomePage() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [legalModal]);
+
+  if (pwaGate === 'loading') {
+    return <div className="min-h-screen bg-[#000000]" aria-hidden="true" />;
+  }
+
+  if (pwaGate === 'install') {
+    return <InstallLanding />;
+  }
 
   if (localPreviewActive) {
     return (
@@ -125,6 +141,17 @@ export default function HomePage() {
 
   if (sessionUser && profile) {
     return <HydCircleApp user={sessionUser} initialProfile={profile} />;
+  }
+
+  if (isStandalonePwa()) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#000000] text-white">
+        <Loader2 className="h-7 w-7 animate-spin text-white/80" />
+        <p className="mt-3 text-xs font-medium text-zinc-500">
+          Opening HydCircle…
+        </p>
+      </div>
+    );
   }
 
   return (

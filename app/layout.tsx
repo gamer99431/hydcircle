@@ -65,6 +65,8 @@ export const viewport: Viewport = {
 
 const PRE_HYDRATION_THEME_SCRIPT = `(function(){try{var p=localStorage.getItem('hydcircle_palette_v2');var m=localStorage.getItem('hydcircle_mode');var vp={mono:1,violet:1,coral:1,gold:1,mint:1};var palette=(p&&vp[p])?p:'mono';var mode=(m==='light'||m==='dark')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.palette=palette;document.documentElement.dataset.mode=mode;}catch(e){document.documentElement.dataset.palette='mono';document.documentElement.dataset.mode='light';}})();`;
 
+const PRE_HYDRATION_PWA_PROMPT_SCRIPT = `(function(){window.__hydcircleInstallPrompt=null;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__hydcircleInstallPrompt=e;});window.addEventListener('appinstalled',function(){window.__hydcircleInstallPrompt=null;});})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -81,6 +83,9 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{ __html: PRE_HYDRATION_THEME_SCRIPT }}
+        />
+        <script
+          dangerouslySetInnerHTML={{ __html: PRE_HYDRATION_PWA_PROMPT_SCRIPT }}
         />
       </head>
       <body className="min-h-full flex flex-col bg-[var(--bg)] text-[var(--text)]">

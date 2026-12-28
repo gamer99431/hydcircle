@@ -16,6 +16,7 @@ import {
   Phone,
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
+import InstallLanding from '@/components/InstallLanding';
 import ThemeToggle from '@/components/ThemeToggle';
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons';
 import FirebasePhoneAuth from '@/components/auth/FirebasePhoneAuth';
@@ -29,12 +30,14 @@ import {
   sanitizeUsername,
   validateUsername,
 } from '@/lib/auth-providers';
+import { usePwaInstallGate } from '@/lib/pwa';
 import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/types';
 
 function SignupContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const pwaGate = usePwaInstallGate();
 
   const [modeOverride, setModeOverride] = useState<'login' | 'signup' | null>(
     null
@@ -86,6 +89,8 @@ function SignupContent() {
   );
 
   useEffect(() => {
+    if (pwaGate !== 'app') return;
+
     let active = true;
 
     async function loadUserAndProfile(user: User | null) {
@@ -124,7 +129,7 @@ function SignupContent() {
       active = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [pwaGate]);
 
   function clearFeedback() {
     setFormError('');
@@ -313,6 +318,16 @@ function SignupContent() {
     setSubmitting(false);
     setSuccessNotice(
       `Check your email (${cleanEmail}) and click the confirmation link to activate @${usernameCheck.username}.`
+    );
+  }
+
+  if (pwaGate === 'loading') {
+    return <div className="min-h-screen bg-[#000000]" aria-hidden="true" />;
+  }
+
+  if (pwaGate === 'install') {
+    return (
+      <InstallLanding notice="Install HydCircle to your Home Screen to sign up or log in" />
     );
   }
 
@@ -862,8 +877,8 @@ export default function SignupPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] text-[var(--text)]">
-          <Loader2 className="h-8 w-8 animate-spin text-[var(--accent-text)]" />
+        <div className="flex min-h-screen items-center justify-center bg-[#000000] text-white">
+          <Loader2 className="h-8 w-8 animate-spin text-white/80" />
         </div>
       }
     >
