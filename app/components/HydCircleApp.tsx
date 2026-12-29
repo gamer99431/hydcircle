@@ -48,8 +48,9 @@ import { FeedSkeleton } from '@/components/Skeletons';
 import { DEFAULT_CHANNELS, DEFAULT_CITY } from '@/lib/constants';
 import { isProfileComplete } from '@/lib/auth-providers';
 import { scorePostForYou } from '@/lib/feed-utils';
+import { canViewAuthorContent, deriveFollowSets } from '@/lib/follows';
 import {
-  LOCAL_PREVIEW_FRIENDSHIPS,
+  LOCAL_PREVIEW_FOLLOWS,
   LOCAL_PREVIEW_MESSAGES,
   LOCAL_PREVIEW_PEERS,
   LOCAL_PREVIEW_POSTS,
@@ -62,7 +63,7 @@ import type {
   Channel,
   City,
   Comment,
-  Friendship,
+  Follow,
   MeetupRsvp,
   Message,
   PollVote,
@@ -201,8 +202,8 @@ export default function HydCircleApp({
   const [pollVotes, setPollVotes] = useState<PollVote[]>([]);
   const [meetupRsvps, setMeetupRsvps] = useState<MeetupRsvp[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
-  const [friendships, setFriendships] = useState<Friendship[]>(() =>
-    isLocalPreview ? LOCAL_PREVIEW_FRIENDSHIPS : []
+  const [follows, setFollows] = useState<Follow[]>(() =>
+    isLocalPreview ? LOCAL_PREVIEW_FOLLOWS : []
   );
   const [messages, setMessages] = useState<Message[]>(() =>
     isLocalPreview ? LOCAL_PREVIEW_MESSAGES : []
@@ -287,7 +288,7 @@ export default function HydCircleApp({
       votesRes,
       rsvpsRes,
       commentsRes,
-      friendsRes,
+      followsRes,
       messagesRes,
       blocksRes,
     ] = await Promise.all([
@@ -315,9 +316,9 @@ export default function HydCircleApp({
         .select('*')
         .order('created_at', { ascending: true }),
       supabase
-        .from('friendships')
+        .from('follows')
         .select('*')
-        .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`),
+        .or(`follower_id.eq.${user.id},following_id.eq.${user.id}`),
       supabase
         .from('messages')
         .select('*')
@@ -346,7 +347,7 @@ export default function HydCircleApp({
     if (votesRes.data) setPollVotes(votesRes.data as PollVote[]);
     if (rsvpsRes.data) setMeetupRsvps(rsvpsRes.data as MeetupRsvp[]);
     if (commentsRes.data) setComments(commentsRes.data as Comment[]);
-    if (friendsRes.data) setFriendships(friendsRes.data as Friendship[]);
+    if (followsRes.data) setFollows(followsRes.data as Follow[]);
     if (messagesRes.data) setMessages(messagesRes.data as Message[]);
     if (blocksRes.data) {
       setBlockedIds(
@@ -400,7 +401,7 @@ export default function HydCircleApp({
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'friendships' },
+        { event: '*', schema: 'public', table: 'follows' },
         () => void fetchCommunityData()
       )
       .on(
@@ -602,27 +603,56 @@ export default function HydCircleApp({
     profilesById,
   ]);
 
-  const acceptedFriendIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const f of friendships) {
-      if (f.status === 'accepted') {
-        const other =
-          f.requester_id === user.id ? f.addressee_id : f.requester_id;
-        if (!blockedSet.has(other)) ids.add(other);
-      }
-    }
-    return ids;
-  }, [blockedSet, friendships, user.id]);
+  const { acceptedFollowingIds, incomingFollowRequests } = useMemo(
+    () => deriveFollowSets(follows, user.id, blockedSet),
+    [blockedSet, follows, user.id]
+  );
 
-  const incomingFriendRequests = useMemo(
-    () =>
-      friendships.filter(
-        (f) =>
-          f.status === 'pending' &&
-          f.addressee_id === user.id &&
-          !blockedSet.has(f.requester_id)
-      ),
-    [blockedSet, friendships, user.id]
+  const handleFollowUpserted = useCallback(
+    (row: Follow) => {
+      setFollows((prev) => {
+        const idx = prev.findIndex(
+          (item) =>
+            item.id === row.id ||
+            (item.follower_id === row.follower_id &&
+              item.following_id === row.following_id)
+        );
+        if (idx === -1) return [...prev, row];
+        return prev.map((item, i) => (i === idx ? row : item));
+      });
+      if (row.status === 'accepted') {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.sender_id === row.following_id &&
+            m.recipient_id === row.follower_id &&
+            m.is_request
+              ? { ...m, is_request: false }
+              : m
+          )
+        );
+      }
+    },
+    []
+  );
+
+  const handleFollowRemoved = useCallback((followId: string) => {
+    setFollows((prev) => prev.filter((f) => f.id !== followId));
+  }, []);
+
+  const handleUserBlockedWithPurge = useCallback(
+    (blockedUserId: string, blockedUsername: string) => {
+      setBlockedIds((prev) =>
+        prev.includes(blockedUserId) ? prev : [...prev, blockedUserId]
+      );
+      setFollows((prev) =>
+        prev.filter(
+          (f) =>
+            f.follower_id !== blockedUserId && f.following_id !== blockedUserId
+        )
+      );
+      notify(`Blocked @${blockedUsername}.`, 'info');
+    },
+    [notify]
   );
 
   const [mutedPartners] = useLocalIds('muted_dms', user.id);
@@ -682,7 +712,18 @@ export default function HydCircleApp({
     const q = searchQuery.trim().toLowerCase();
     const filtered = posts.filter((p) => {
       if (!inFeed(p, 'public', activeCity)) return false;
-      if (blockedSet.has(p.author_id)) return false;
+      if (
+        !canViewAuthorContent({
+          authorId: p.author_id,
+          authorIsPrivate: profilesById[p.author_id]?.is_private,
+          visibility: 'public',
+          viewerId: user.id,
+          acceptedFollowingIds,
+          blockedSet,
+        })
+      ) {
+        return false;
+      }
       if (activeChannel && !p.hashtags.includes(activeChannel)) return false;
       if (q) {
         const authorHandle =
@@ -722,6 +763,7 @@ export default function HydCircleApp({
       return scoreB - scoreA;
     });
   }, [
+    acceptedFollowingIds,
     activeChannel,
     blockedSet,
     cityChannels,
@@ -734,18 +776,24 @@ export default function HydCircleApp({
     profile.interests,
     profilesById,
     searchQuery,
+    user.id,
   ]);
 
-  const visibleFriendsPosts = useMemo(() => {
+  const visibleFollowingPosts = useMemo(() => {
     return posts
       .filter(
         (p) =>
           p.visibility === 'private' &&
-          !blockedSet.has(p.author_id) &&
-          (p.author_id === user.id || acceptedFriendIds.has(p.author_id))
+          canViewAuthorContent({
+            authorId: p.author_id,
+            visibility: 'private',
+            viewerId: user.id,
+            acceptedFollowingIds,
+            blockedSet,
+          })
       )
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  }, [acceptedFriendIds, blockedSet, posts, user.id]);
+  }, [acceptedFollowingIds, blockedSet, posts, user.id]);
 
   if (profile.is_suspended) {
     return (
@@ -844,7 +892,7 @@ export default function HydCircleApp({
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
-                Friends
+                Following
                 {activeTab === 'private' && (
                   <span className="absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-[var(--text)]" />
                 )}
@@ -873,7 +921,7 @@ export default function HydCircleApp({
               className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--surface-2)] transition cursor-pointer"
             >
               <Bell className="h-5 w-5" />
-              {incomingFriendRequests.length > 0 && (
+              {incomingFollowRequests.length > 0 && (
                 <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500" />
               )}
             </button>
@@ -982,10 +1030,10 @@ export default function HydCircleApp({
                 className="flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-left hover:border-[var(--accent)] cursor-pointer"
               >
                 <span className="text-[var(--text)]">
-                  Friend requests pending
+                  Follow requests pending
                 </span>
                 <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-bold text-[var(--accent-text)]">
-                  {incomingFriendRequests.length}
+                  {incomingFollowRequests.length}
                 </span>
               </button>
 
@@ -1014,7 +1062,7 @@ export default function HydCircleApp({
             stories={stories}
             key={`${activeCity}:${activeTab}`}
             activeCity={activeCity}
-            acceptedFriendIds={acceptedFriendIds}
+            acceptedFollowingIds={acceptedFollowingIds}
             visibility={activeTab === 'private' ? 'private' : 'public'}
             openCreatorRequest={storyCreatorRequest}
             onOpenCreatorRequestHandled={() => setStoryCreatorRequest(null)}
@@ -1243,14 +1291,7 @@ export default function HydCircleApp({
                         prev.filter((c) => c.id !== commentId)
                       )
                     }
-                    onUserBlocked={(blockedUserId, blockedUsername) => {
-                      setBlockedIds((prev) =>
-                        prev.includes(blockedUserId)
-                          ? prev
-                          : [...prev, blockedUserId]
-                      );
-                      notify(`Blocked @${blockedUsername}.`, 'info');
-                    }}
+                    onUserBlocked={handleUserBlockedWithPurge}
                     onNotify={notify}
                   />
                 ))}
@@ -1261,14 +1302,14 @@ export default function HydCircleApp({
 
         {activeTab === 'private' && (
           <>
-            {visibleFriendsPosts.length === 0 ? (
+            {visibleFollowingPosts.length === 0 ? (
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-3">
                 <p className="text-base font-bold">
-                  Quiet in your Friends circle
+                  Quiet in your Following feed
                 </p>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Tap the <strong>+</strong> button below to share a photo,
-                  poll, or weekend plan—only your Friends can see posts here.
+                  Follow people in Discover People or tap <strong>+</strong> to
+                  share a post or 24h story with your followers.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button
@@ -1277,7 +1318,7 @@ export default function HydCircleApp({
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--text)] px-4 text-xs font-bold text-[var(--bg)] cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>New Friends Post</span>
+                    <span>New Following Post</span>
                   </button>
                   <button
                     type="button"
@@ -1291,7 +1332,7 @@ export default function HydCircleApp({
               </div>
             ) : (
               <div className="space-y-4">
-                {visibleFriendsPosts.map((post) => (
+                {visibleFollowingPosts.map((post) => (
                   <PostCard
                     key={post.id}
                     post={post}
@@ -1390,14 +1431,7 @@ export default function HydCircleApp({
                         prev.filter((c) => c.id !== commentId)
                       )
                     }
-                    onUserBlocked={(blockedUserId, blockedUsername) => {
-                      setBlockedIds((prev) =>
-                        prev.includes(blockedUserId)
-                          ? prev
-                          : [...prev, blockedUserId]
-                      );
-                      notify(`Blocked @${blockedUsername}.`, 'info');
-                    }}
+                    onUserBlocked={handleUserBlockedWithPurge}
                     onNotify={notify}
                   />
                 ))}
@@ -1463,24 +1497,15 @@ export default function HydCircleApp({
             currentPresence={profile.presence}
             currentStatusText={profile.status_text}
             profilesById={profilesById}
-            friendships={friendships}
+            follows={follows}
             blockedIds={blockedIds}
             isLocalPreview={isLocalPreview}
             onPresenceChange={(next) => void handlePresenceChange(next)}
             onStatusTextSaved={(nextText) =>
               setProfile((prev) => ({ ...prev, status_text: nextText }))
             }
-            onFriendshipAdded={(created) =>
-              setFriendships((prev) => [...prev, created])
-            }
-            onFriendshipUpdated={(updated) =>
-              setFriendships((prev) =>
-                prev.map((f) => (f.id === updated.id ? updated : f))
-              )
-            }
-            onFriendshipRemoved={(id) =>
-              setFriendships((prev) => prev.filter((f) => f.id !== id))
-            }
+            onFollowUpserted={handleFollowUpserted}
+            onFollowRemoved={handleFollowRemoved}
             onUserUnblocked={(uid) =>
               setBlockedIds((prev) => prev.filter((item) => item !== uid))
             }
@@ -1496,7 +1521,7 @@ export default function HydCircleApp({
             currentUsername={profile.username}
             profilesById={profilesById}
             messages={messages}
-            friendships={friendships}
+            follows={follows}
             blockedIds={blockedIds}
             initialPartnerId={selectedDmPartnerId}
             nowMs={nowMs}
@@ -1514,12 +1539,7 @@ export default function HydCircleApp({
                 )
               )
             }
-            onUserBlocked={(blockedUserId, blockedUsername) => {
-              setBlockedIds((prev) =>
-                prev.includes(blockedUserId) ? prev : [...prev, blockedUserId]
-              );
-              notify(`Blocked @${blockedUsername}.`, 'info');
-            }}
+            onUserBlocked={handleUserBlockedWithPurge}
             onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
             onFindFriends={() => setActiveTab('people')}
             onNotify={notify}
@@ -1530,6 +1550,7 @@ export default function HydCircleApp({
           <ProfileView
             profile={profile}
             posts={posts}
+            follows={follows}
             nowMs={nowMs}
             isLocalPreview={isLocalPreview}
             blockedIds={blockedIds}
@@ -1538,12 +1559,26 @@ export default function HydCircleApp({
               setBlockedIds((prev) => prev.filter((item) => item !== uid))
             }
             onProfileUpdated={(updatedProfile) => {
+              const flippedToPublic =
+                profile.is_private === true &&
+                updatedProfile.is_private === false;
               setProfile(updatedProfile);
               setPublicProfiles((prev) =>
                 prev.map((p) =>
                   p.id === updatedProfile.id ? updatedProfile : p
                 )
               );
+              if (flippedToPublic) {
+                const nowIso = new Date().toISOString();
+                setFollows((prev) =>
+                  prev.map((f) =>
+                    f.following_id === updatedProfile.id &&
+                    f.status === 'pending'
+                      ? { ...f, status: 'accepted', updated_at: nowIso }
+                      : f
+                  )
+                );
+              }
             }}
             onPresenceChange={(next) => void handlePresenceChange(next)}
             onPostUpdated={(updated) =>
@@ -1554,6 +1589,9 @@ export default function HydCircleApp({
             onPostDeleted={(postId) =>
               setPosts((prev) => prev.filter((p) => p.id !== postId))
             }
+            onFollowUpserted={handleFollowUpserted}
+            onFollowRemoved={handleFollowRemoved}
+            onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
             onNotify={notify}
           />
         )}
@@ -1697,8 +1735,8 @@ export default function HydCircleApp({
                   <button
                     type="button"
                     onClick={() => setCreateVisibility('both')}
-                    aria-label="Both Public and Friends"
-                    title="Post to both Public & Friends"
+                    aria-label="Both Public and Following"
+                    title="Post to both Public & Following"
                     aria-pressed={createVisibility === 'both'}
                     className={`inline-flex min-h-[34px] min-w-[38px] items-center justify-center rounded-full px-2.5 text-xs font-bold transition cursor-pointer ${
                       createVisibility === 'both'
@@ -1718,7 +1756,7 @@ export default function HydCircleApp({
                         : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                     }`}
                   >
-                    Friends
+                    Following
                   </button>
                 </div>
                 <button
@@ -1732,7 +1770,7 @@ export default function HydCircleApp({
               </div>
               {createVisibility === 'both' && (
                 <p className="text-center text-[11px] leading-tight text-[var(--text-muted)]">
-                  Posts to both Public & Friends feeds
+                  Posts to both Public & Following feeds
                 </p>
               )}
             </div>
@@ -1775,9 +1813,9 @@ export default function HydCircleApp({
                 <h2 className="text-sm font-extrabold text-[var(--text)]">
                   Create{' '}
                   {createVisibility === 'private'
-                    ? 'Friends'
+                    ? 'Following'
                     : createVisibility === 'both'
-                      ? 'Public + Friends'
+                      ? 'Public + Following'
                       : 'Public'}{' '}
                   Post
                 </h2>
@@ -1825,25 +1863,17 @@ export default function HydCircleApp({
           targetUser={popupTargetUser}
           currentUserId={profile.id}
           posts={posts}
-          friendships={friendships}
+          follows={follows}
+          profilesById={profilesById}
+          blockedIds={blockedSet}
           nowMs={nowMs}
           isLocalPreview={isLocalPreview}
           onClose={() => setSelectedPopupUserId(null)}
-          onFriendshipAdded={(created) =>
-            setFriendships((prev) => [...prev, created])
-          }
-          onFriendshipUpdated={(updated) =>
-            setFriendships((prev) =>
-              prev.map((f) => (f.id === updated.id ? updated : f))
-            )
-          }
+          onFollowUpserted={handleFollowUpserted}
+          onFollowRemoved={handleFollowRemoved}
+          onSelectPopupUser={(uid) => setSelectedPopupUserId(uid)}
           onMessageUser={handleMessageUser}
-          onUserBlocked={(blockedUserId, blockedUsername) => {
-            setBlockedIds((prev) =>
-              prev.includes(blockedUserId) ? prev : [...prev, blockedUserId]
-            );
-            notify(`Blocked @${blockedUsername}.`, 'info');
-          }}
+          onUserBlocked={handleUserBlockedWithPurge}
           onOpenOwnProfileTab={() => setActiveTab('profile')}
           onNotify={notify}
         />

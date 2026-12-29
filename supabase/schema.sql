@@ -174,7 +174,7 @@ create index if not exists stories_expires_at_idx on public.stories (expires_at 
 create index if not exists stories_visibility_expires_idx
   on public.stories (visibility, expires_at desc);
 
--- FRIENDSHIPS
+-- FRIENDSHIPS (Legacy backup table — preserved untouched during migration to directional `public.follows`)
 create table if not exists public.friendships (
   id uuid primary key default gen_random_uuid(),
   requester_id uuid not null references public.profiles(id) on delete cascade,
@@ -196,6 +196,55 @@ drop trigger if exists trg_friendships_updated_at on public.friendships;
 create trigger trg_friendships_updated_at
   before update on public.friendships
   for each row execute function public.set_updated_at();
+
+-- DIRECTIONAL FOLLOWS (Instagram-style Followers / Following & Private Account Follow Requests)
+create table if not exists public.follows (
+  id uuid primary key default gen_random_uuid(),
+  follower_id uuid not null references public.profiles(id) on delete cascade,
+  following_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null check (status in ('pending', 'accepted')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint follows_no_self_follow check (follower_id <> following_id),
+  constraint follows_unique_pair unique (follower_id, following_id)
+);
+
+create index if not exists idx_follows_following_status
+  on public.follows (following_id, status, created_at desc);
+
+create index if not exists idx_follows_follower_status
+  on public.follows (follower_id, status, created_at desc);
+
+drop trigger if exists trg_follows_updated_at on public.follows;
+create trigger trg_follows_updated_at
+  before update on public.follows
+  for each row execute function public.set_updated_at();
+
+-- Drop `trg_follows_enforce_status` temporarily during idempotent friendship migration
+-- so accepted friendships with private accounts stay `accepted` when re-running schema.sql.
+drop trigger if exists trg_follows_enforce_status on public.follows;
+
+-- Idempotent Migration: Accepted symmetric friendships -> bidirectional accepted follows
+insert into public.follows (follower_id, following_id, status, created_at, updated_at)
+select requester_id, addressee_id, 'accepted', created_at, updated_at
+from public.friendships
+where status = 'accepted' and requester_id <> addressee_id
+on conflict (follower_id, following_id) do update
+  set status = 'accepted', updated_at = excluded.updated_at;
+
+insert into public.follows (follower_id, following_id, status, created_at, updated_at)
+select addressee_id, requester_id, 'accepted', created_at, updated_at
+from public.friendships
+where status = 'accepted' and requester_id <> addressee_id
+on conflict (follower_id, following_id) do update
+  set status = 'accepted', updated_at = excluded.updated_at;
+
+-- Idempotent Migration: Pending friend requests -> one-way pending follow requests
+insert into public.follows (follower_id, following_id, status, created_at, updated_at)
+select requester_id, addressee_id, 'pending', created_at, updated_at
+from public.friendships
+where status = 'pending' and requester_id <> addressee_id
+on conflict (follower_id, following_id) do nothing;
 
 -- BLOCKS
 create table if not exists public.blocks (
@@ -446,21 +495,6 @@ as $$
   );
 $$;
 
-create or replace function public.are_friends(a uuid, b uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from public.friendships f
-    where f.status = 'accepted'
-      and ((f.requester_id = a and f.addressee_id = b)
-        or (f.requester_id = b and f.addressee_id = a))
-  );
-$$;
-
 create or replace function public.is_blocked(a uuid, b uuid)
 returns boolean
 language sql
@@ -474,6 +508,323 @@ as $$
        or (bl.blocker_id = b and bl.blocked_id = a)
   );
 $$;
+
+create or replace function public.is_following(viewer_id uuid, target_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    viewer_id is not null
+    and target_id is not null
+    and exists (
+      select 1 from public.follows f
+      where f.follower_id = viewer_id
+        and f.following_id = target_id
+        and f.status = 'accepted'
+    ),
+    false
+  );
+$$;
+
+create or replace function public.is_mutual_follow(u1 uuid, u2 uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.is_following(u1, u2) and public.is_following(u2, u1);
+$$;
+
+create or replace function public.are_friends(a uuid, b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.is_mutual_follow(a, b);
+$$;
+
+create or replace function public.has_accepted_dm_thread(u1 uuid, u2 uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    u1 is not null
+    and u2 is not null
+    and exists (
+      select 1 from public.messages m
+      where ((m.sender_id = u1 and m.recipient_id = u2)
+          or (m.sender_id = u2 and m.recipient_id = u1))
+        and m.is_request = false
+    ),
+    false
+  );
+$$;
+
+create or replace function public.can_view_private_content(viewer_id uuid, author_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    viewer_id is not null
+    and author_id is not null
+    and (
+      viewer_id = author_id
+      or (
+        not public.is_blocked(viewer_id, author_id)
+        and public.is_following(viewer_id, author_id)
+      )
+    ),
+    false
+  );
+$$;
+
+create or replace function public.get_profile_counts(target_uid uuid)
+returns table(posts_count bigint, followers_count bigint, following_count bigint)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    (
+      select count(*)
+      from public.posts p
+      where p.author_id = target_uid
+        and (
+          p.visibility = 'public'
+          or target_uid = auth.uid()
+          or public.can_view_private_content(auth.uid(), target_uid)
+        )
+    ) as posts_count,
+    (
+      select count(*)
+      from public.follows f
+      join public.profiles pr on pr.id = f.follower_id
+      where f.following_id = target_uid
+        and f.status = 'accepted'
+        and not pr.is_suspended
+    ) as followers_count,
+    (
+      select count(*)
+      from public.follows f
+      join public.profiles pr on pr.id = f.following_id
+      where f.follower_id = target_uid
+        and f.status = 'accepted'
+        and not pr.is_suspended
+    ) as following_count;
+$$;
+revoke all on function public.get_profile_counts(uuid) from public;
+grant execute on function public.get_profile_counts(uuid) to anon, authenticated;
+
+-- Server-Side Follow & DM Request Enforcement Triggers
+create or replace function public.enforce_follow_status()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  target_private boolean;
+  target_suspended boolean;
+begin
+  if new.follower_id = new.following_id then
+    raise exception 'You cannot follow yourself.';
+  end if;
+
+  if public.is_blocked(new.follower_id, new.following_id) then
+    raise exception 'Cannot follow this account.';
+  end if;
+
+  select p.is_private, p.is_suspended
+    into target_private, target_suspended
+  from public.profiles p
+  where p.id = new.following_id;
+
+  if not found or coalesce(target_suspended, false) then
+    raise exception 'Target account is unavailable.';
+  end if;
+
+  new.status := case when coalesce(target_private, false) then 'pending' else 'accepted' end;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_follows_enforce_status on public.follows;
+create trigger trg_follows_enforce_status
+  before insert on public.follows
+  for each row execute function public.enforce_follow_status();
+
+create or replace function public.guard_follow_update()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.follower_id <> old.follower_id or new.following_id <> old.following_id then
+    raise exception 'Cannot reassign follow participants.';
+  end if;
+  if old.status = 'accepted' and new.status = 'pending' then
+    raise exception 'Cannot revert an accepted follow to pending.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_follows_guard_update on public.follows;
+create trigger trg_follows_guard_update
+  before update on public.follows
+  for each row execute function public.guard_follow_update();
+
+create or replace function public.sync_dm_requests_on_follow_accept()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.status = 'accepted' then
+    update public.messages
+    set is_request = false
+    where sender_id = new.following_id
+      and recipient_id = new.follower_id
+      and is_request = true;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_follows_sync_dm_requests on public.follows;
+create trigger trg_follows_sync_dm_requests
+  after insert or update of status on public.follows
+  for each row execute function public.sync_dm_requests_on_follow_accept();
+
+create or replace function public.auto_accept_pending_follows_on_public()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if old.is_private = true and new.is_private = false then
+    update public.follows
+    set status = 'accepted', updated_at = now()
+    where following_id = new.id
+      and status = 'pending';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_profiles_auto_accept_follows on public.profiles;
+create trigger trg_profiles_auto_accept_follows
+  after update of is_private on public.profiles
+  for each row execute function public.auto_accept_pending_follows_on_public();
+
+create or replace function public.purge_follows_on_block()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.follows
+  where (follower_id = new.blocker_id and following_id = new.blocked_id)
+     or (follower_id = new.blocked_id and following_id = new.blocker_id);
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_blocks_purge_follows on public.blocks;
+create trigger trg_blocks_purge_follows
+  after insert on public.blocks
+  for each row execute function public.purge_follows_on_block();
+
+create or replace function public.enforce_dm_request_rules()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  recipient_follows_sender boolean;
+  thread_accepted boolean;
+  mutual_follow boolean;
+  pending_invite_count integer;
+begin
+  if new.sender_id = new.recipient_id then
+    raise exception 'Cannot message yourself.';
+  end if;
+
+  if public.is_blocked(new.sender_id, new.recipient_id) then
+    raise exception 'Cannot message this account.';
+  end if;
+
+  recipient_follows_sender := public.is_following(new.recipient_id, new.sender_id);
+  thread_accepted := public.has_accepted_dm_thread(new.sender_id, new.recipient_id);
+  mutual_follow := public.is_mutual_follow(new.sender_id, new.recipient_id);
+
+  if not recipient_follows_sender and not thread_accepted then
+    new.is_request := true;
+    new.read_at := null;
+
+    if new.media_url is not null then
+      raise exception 'Attachments unlock once your message request is accepted.';
+    end if;
+
+    select count(*)
+      into pending_invite_count
+    from public.messages m
+    where m.sender_id = new.sender_id
+      and m.recipient_id = new.recipient_id
+      and m.is_request = true;
+
+    if pending_invite_count >= 1 then
+      raise exception 'You can send 1 message invite until the recipient accepts.';
+    end if;
+  else
+    new.is_request := false;
+
+    if new.media_url is not null and not (mutual_follow or thread_accepted) then
+      raise exception 'Attachments unlock once you follow each other or the chat is accepted.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_messages_enforce_dm_request on public.messages;
+create trigger trg_messages_enforce_dm_request
+  before insert on public.messages
+  for each row execute function public.enforce_dm_request_rules();
+
+create or replace function public.prevent_request_read_leak()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.is_request = true then
+    new.read_at := null;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_messages_prevent_request_read_leak on public.messages;
+create trigger trg_messages_prevent_request_read_leak
+  before update on public.messages
+  for each row execute function public.prevent_request_read_leak();
 
 -- Apply these in addition to the existing block/friend/visibility policies.
 -- Staff retain their cross-city moderation queue and owners retain their profile history.
@@ -498,12 +849,20 @@ drop policy if exists channels_no_anonymous_feed on public.channels;
 create policy channels_no_anonymous_feed on public.channels as restrictive for select to anon using (false);
 
 -- The global @username sheet is author-scoped rather than a second city feed.
--- Never expose private posts here: those still go through the usual friend RLS.
+-- Respects account-level privacy (`is_private`): unfollowed private profiles do not expose posts.
 create or replace function public.profile_public_posts(author uuid) returns setof public.posts
 language sql stable security definer set search_path = '' as $$
-  select p.* from public.posts p where (select auth.uid()) is not null
-    and p.author_id = author and p.visibility = 'public'
+  select p.* from public.posts p
+  join public.profiles pr on pr.id = p.author_id
+  where (select auth.uid()) is not null
+    and p.author_id = author
+    and p.visibility = 'public'
     and not public.is_blocked((select auth.uid()), author)
+    and (
+      pr.is_private = false
+      or public.can_view_private_content((select auth.uid()), author)
+      or public.is_staff((select auth.uid()))
+    )
   order by p.created_at desc limit 120
 $$;
 revoke all on function public.profile_public_posts(uuid) from public, anon;
@@ -718,6 +1077,7 @@ alter table public.meetup_rsvps enable row level security;
 alter table public.comments enable row level security;
 alter table public.stories enable row level security;
 alter table public.friendships enable row level security;
+alter table public.follows enable row level security;
 alter table public.blocks enable row level security;
 alter table public.messages enable row level security;
 alter table public.reports enable row level security;
@@ -776,19 +1136,23 @@ drop policy if exists "channels_delete_staff" on public.channels;
 create policy "channels_delete_staff"
   on public.channels for delete using (public.is_staff(auth.uid()));
 
--- POSTS POLICIES
+-- POSTS POLICIES (Public visible unless blocked/private-locked; Following (`private`) visible to accepted followers)
 drop policy if exists "posts_select_visible" on public.posts;
 create policy "posts_select_visible"
   on public.posts for select
   using (
     public.is_staff(auth.uid())
     or (
-      (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
+      visibility = 'public'
+      and (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
       and (
-        visibility = 'public'
-        or author_id = auth.uid()
-        or (auth.uid() is not null and public.are_friends(auth.uid(), author_id))
+        exists (select 1 from public.profiles pr where pr.id = author_id and pr.is_private = false)
+        or public.can_view_private_content(auth.uid(), author_id)
       )
+    )
+    or (
+      visibility = 'private'
+      and public.can_view_private_content(auth.uid(), author_id)
     )
   );
 
@@ -891,12 +1255,12 @@ create policy "comments_select_visible"
       (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
       and exists (
         select 1 from public.posts p
+        join public.profiles pr on pr.id = p.author_id
         where p.id = comments.post_id
           and (auth.uid() is null or not public.is_blocked(auth.uid(), p.author_id))
           and (
-            p.visibility = 'public'
-            or p.author_id = auth.uid()
-            or (auth.uid() is not null and public.are_friends(auth.uid(), p.author_id))
+            (p.visibility = 'public' and (pr.is_private = false or public.can_view_private_content(auth.uid(), p.author_id)))
+            or public.can_view_private_content(auth.uid(), p.author_id)
           )
       )
     )
@@ -910,12 +1274,12 @@ create policy "comments_insert_own"
     and public.is_not_suspended(auth.uid())
     and exists (
       select 1 from public.posts p
+      join public.profiles pr on pr.id = p.author_id
       where p.id = comments.post_id
         and not public.is_blocked(auth.uid(), p.author_id)
         and (
-          p.visibility = 'public'
-          or p.author_id = auth.uid()
-          or public.are_friends(auth.uid(), p.author_id)
+          (p.visibility = 'public' and (pr.is_private = false or public.can_view_private_content(auth.uid(), p.author_id)))
+          or public.can_view_private_content(auth.uid(), p.author_id)
         )
     )
   );
@@ -931,7 +1295,7 @@ create policy "comments_delete_own_or_staff"
   on public.comments for delete
   using (auth.uid() = author_id or public.is_staff(auth.uid()));
 
--- STORIES POLICIES (Public visible to all; Private visible strictly to author & accepted Friends)
+-- STORIES POLICIES (Public visible unless blocked/private-locked; Following (`private`) visible strictly to author & accepted followers)
 drop policy if exists "stories_select_public" on public.stories;
 create policy "stories_select_public"
   on public.stories for select
@@ -939,11 +1303,19 @@ create policy "stories_select_public"
     public.is_staff(auth.uid())
     or (
       expires_at > now()
-      and (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
       and (
-        visibility = 'public'
-        or author_id = auth.uid()
-        or (auth.uid() is not null and public.are_friends(auth.uid(), author_id))
+        (
+          visibility = 'public'
+          and (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
+          and (
+            exists (select 1 from public.profiles pr where pr.id = author_id and pr.is_private = false)
+            or public.can_view_private_content(auth.uid(), author_id)
+          )
+        )
+        or (
+          visibility = 'private'
+          and public.can_view_private_content(auth.uid(), author_id)
+        )
       )
     )
   );
@@ -1000,6 +1372,58 @@ drop policy if exists "friendships_delete_participants" on public.friendships;
 create policy "friendships_delete_participants"
   on public.friendships for delete
   using (auth.uid() = requester_id or auth.uid() = addressee_id);
+
+-- FOLLOWS POLICIES (Instagram-style directional follows & private request approvals)
+drop policy if exists "follows_select_visible" on public.follows;
+create policy "follows_select_visible"
+  on public.follows for select
+  using (
+    auth.uid() = follower_id
+    or auth.uid() = following_id
+    or public.is_staff(auth.uid())
+    or (
+      status = 'accepted'
+      and auth.uid() is not null
+      and not public.is_blocked(auth.uid(), follower_id)
+      and not public.is_blocked(auth.uid(), following_id)
+      and (
+        exists (select 1 from public.profiles p where p.id = following_id and p.is_private = false)
+        or public.is_following(auth.uid(), following_id)
+        or exists (select 1 from public.profiles p where p.id = follower_id and p.is_private = false)
+        or public.is_following(auth.uid(), follower_id)
+      )
+    )
+  );
+
+drop policy if exists "follows_insert_own" on public.follows;
+create policy "follows_insert_own"
+  on public.follows for insert
+  with check (
+    auth.uid() = follower_id
+    and follower_id <> following_id
+    and public.is_not_suspended(auth.uid())
+    and not public.is_blocked(follower_id, following_id)
+  );
+
+drop policy if exists "follows_update_target_confirm" on public.follows;
+create policy "follows_update_target_confirm"
+  on public.follows for update
+  using (
+    auth.uid() = following_id
+    and status = 'pending'
+    and public.is_not_suspended(auth.uid())
+  )
+  with check (
+    auth.uid() = following_id
+    and status = 'accepted'
+    and public.is_not_suspended(auth.uid())
+    and not public.is_blocked(follower_id, following_id)
+  );
+
+drop policy if exists "follows_delete_participants" on public.follows;
+create policy "follows_delete_participants"
+  on public.follows for delete
+  using (auth.uid() = follower_id or auth.uid() = following_id);
 
 -- BLOCKS POLICIES
 drop policy if exists "blocks_manage_own" on public.blocks;
@@ -1156,6 +1580,7 @@ begin
     'stories',
     'messages',
     'friendships',
+    'follows',
     'profiles',
     'reports',
     'admin_audit_logs'

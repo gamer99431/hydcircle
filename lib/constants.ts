@@ -170,12 +170,14 @@ export const DM_POLICY_OPTIONS: readonly {
   {
     id: 'request',
     label: 'Request DM',
-    description: 'Non-friends land in your Requests tab until you accept.',
+    description:
+      "Messages from people you don't follow land in your Requests tab (1 text invite limit) until you accept.",
   },
   {
     id: 'everyone',
     label: 'Everyone',
-    description: 'Any signed-in HydCircle member can message your Inbox directly.',
+    description:
+      'Followers reach your Inbox directly; non-followers still start as a safe Message Request.',
   },
 ] as const;
 

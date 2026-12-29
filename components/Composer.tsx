@@ -561,9 +561,9 @@ export default function Composer({
       localPosts.forEach((post) => onPostCreated(post));
       onNotify(
         audience === 'both'
-          ? 'Posted to both Public & Friends feeds!'
+          ? 'Posted to both Public & Following feeds!'
           : audience === 'private'
-            ? 'Posted to Friends!'
+            ? 'Posted to Following!'
             : 'Published to Public Feed!',
         'success'
       );
@@ -609,9 +609,9 @@ export default function Composer({
     createdPosts.forEach((created) => onPostCreated(created));
     onNotify(
       audience === 'both'
-        ? 'Posted to both Public & Friends feeds!'
+        ? 'Posted to both Public & Following feeds!'
         : audience === 'private'
-          ? 'Posted to Friends!'
+          ? 'Posted to Following!'
           : 'Published to Public Feed!',
       'success'
     );
@@ -657,8 +657,8 @@ export default function Composer({
             <button
               type="button"
               onClick={() => handleAudienceChange('both')}
-              aria-label="Both Public and Friends"
-              title="Post to both Public & Friends"
+              aria-label="Both Public and Following"
+              title="Post to both Public & Following"
               aria-pressed={audience === 'both'}
               className={`inline-flex min-h-[30px] min-w-[32px] items-center justify-center rounded-full px-2 text-xs font-bold transition cursor-pointer ${
                 audience === 'both'
@@ -678,14 +678,14 @@ export default function Composer({
                   : 'text-[var(--text-muted)] hover:text-[var(--text)]'
               }`}
             >
-              Friends
+              Following
             </button>
           </div>
         </div>
 
         {audience === 'both' && (
           <p className="text-right text-[11px] font-medium text-[var(--text-muted)]">
-            Posts to both Public & Friends feeds
+            Posts to both Public & Following feeds
           </p>
         )}
       </div>
@@ -721,9 +721,9 @@ export default function Composer({
           rows={3}
           placeholder={
             audience === 'private'
-              ? 'Share an update, photo, poll, or weekend plan with your Friends… (use @username to mention)'
+              ? 'Share an update, photo, poll, or weekend plan with your followers… (use @username to mention)'
               : audience === 'both'
-                ? 'Share with both Public & Friends… (use @username to mention)'
+                ? 'Share with both Public & Following… (use @username to mention)'
                 : "What's happening in your city? Type #channel or @username inline…"
           }
           className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 text-base sm:text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
@@ -1408,7 +1408,7 @@ export default function Composer({
               <Send className="h-3.5 w-3.5" />
               <span>
                 {audience === 'private'
-                  ? 'Post to Friends'
+                  ? 'Post to Following'
                   : audience === 'both'
                     ? 'Post to Both'
                     : 'Post'}

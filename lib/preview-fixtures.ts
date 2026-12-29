@@ -5,6 +5,7 @@ import {
 } from './avatar-studio';
 import { STARTER_GIFS } from './feed-utils';
 import type {
+  Follow,
   Friendship,
   Message,
   Post,
@@ -105,6 +106,24 @@ export const LOCAL_PREVIEW_PEERS: PublicProfile[] = [
     last_seen_at: '2026-12-26T11:30:00.000Z',
     created_at: '2026-12-26T09:30:00.000Z',
   },
+  {
+    id: '00000000-0000-0000-0000-000000000004',
+    username: 'meera_ux',
+    avatar_url: '/avatars/anime/female-creator.jpg',
+    avatar_icon: '🦉',
+    bio: 'Design systems & private film photography circle',
+    interests: ['arts', 'cafes', 'ai'],
+    socials: { instagram: 'meera_frames' },
+    is_private: true,
+    dm_policy: 'request',
+    presence: 'online',
+    status_text: 'Editing weekend film roll 🎞️',
+    role: 'member',
+    is_suspended: false,
+    profile_completed: true,
+    last_seen_at: '2026-12-26T11:50:00.000Z',
+    created_at: '2026-12-26T09:15:00.000Z',
+  },
 ];
 
 export const LOCAL_PREVIEW_POSTS: Post[] = [
@@ -174,6 +193,33 @@ export const LOCAL_PREVIEW_FRIENDSHIPS: Friendship[] = [
     status: 'accepted',
     created_at: '2026-12-26T09:45:00.000Z',
     updated_at: '2026-12-26T09:50:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_FOLLOWS: Follow[] = [
+  {
+    id: 'local-seed-follow-1',
+    follower_id: '00000000-0000-0000-0000-000000000001',
+    following_id: '00000000-0000-0000-0000-000000000003',
+    status: 'accepted',
+    created_at: '2026-12-26T09:45:00.000Z',
+    updated_at: '2026-12-26T09:50:00.000Z',
+  },
+  {
+    id: 'local-seed-follow-2',
+    follower_id: '00000000-0000-0000-0000-000000000003',
+    following_id: '00000000-0000-0000-0000-000000000001',
+    status: 'accepted',
+    created_at: '2026-12-26T09:46:00.000Z',
+    updated_at: '2026-12-26T09:50:00.000Z',
+  },
+  {
+    id: 'local-seed-follow-req-1',
+    follower_id: '00000000-0000-0000-0000-000000000004',
+    following_id: '00000000-0000-0000-0000-000000000001',
+    status: 'pending',
+    created_at: '2026-12-26T11:58:00.000Z',
+    updated_at: '2026-12-26T11:58:00.000Z',
   },
 ];
 

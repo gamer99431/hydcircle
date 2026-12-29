@@ -11,14 +11,14 @@ import { MessagesSkeleton } from '@/components/Skeletons';
 import { isProfileComplete } from '@/lib/auth-providers';
 import {
   isPreviewShellAllowed,
-  LOCAL_PREVIEW_FRIENDSHIPS,
+  LOCAL_PREVIEW_FOLLOWS,
   LOCAL_PREVIEW_MESSAGES,
   LOCAL_PREVIEW_PEERS,
   LOCAL_PREVIEW_PROFILE,
 } from '@/lib/preview-fixtures';
 import { supabase } from '@/lib/supabase';
 import type {
-  Friendship,
+  Follow,
   Message,
   Profile,
   PublicProfile,
@@ -38,7 +38,7 @@ export default function StandaloneMessagesPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [publicProfiles, setPublicProfiles] = useState<PublicProfile[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [friendships, setFriendships] = useState<Friendship[]>([]);
+  const [follows, setFollows] = useState<Follow[]>([]);
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
   const [nowMs, setNowMs] = useState(() => 1798300000000);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -65,7 +65,7 @@ export default function StandaloneMessagesPage() {
   }, []);
 
   const loadMessagesData = useCallback(async (uid: string) => {
-    const [meRes, profilesRes, msgsRes, friendsRes, blocksRes] =
+    const [meRes, profilesRes, msgsRes, followsRes, blocksRes] =
       await Promise.all([
         supabase.from('profiles').select('*').eq('id', uid).maybeSingle(),
         supabase.from('public_profiles').select('*'),
@@ -75,9 +75,9 @@ export default function StandaloneMessagesPage() {
           .or(`sender_id.eq.${uid},recipient_id.eq.${uid}`)
           .order('created_at', { ascending: true }),
         supabase
-          .from('friendships')
+          .from('follows')
           .select('*')
-          .or(`requester_id.eq.${uid},addressee_id.eq.${uid}`),
+          .or(`follower_id.eq.${uid},following_id.eq.${uid}`),
         supabase.from('blocks').select('*').eq('blocker_id', uid),
       ]);
 
@@ -98,8 +98,8 @@ export default function StandaloneMessagesPage() {
     if (msgsRes.data) {
       setMessages(msgsRes.data as Message[]);
     }
-    if (friendsRes.data) {
-      setFriendships(friendsRes.data as Friendship[]);
+    if (followsRes.data) {
+      setFollows(followsRes.data as Follow[]);
     }
     if (blocksRes.data) {
       setBlockedIds(
@@ -122,7 +122,7 @@ export default function StandaloneMessagesPage() {
         setIsLocalPreview(true);
         setProfile(LOCAL_PREVIEW_PROFILE);
         setPublicProfiles([LOCAL_PREVIEW_PROFILE, ...LOCAL_PREVIEW_PEERS]);
-        setFriendships(LOCAL_PREVIEW_FRIENDSHIPS);
+        setFollows(LOCAL_PREVIEW_FOLLOWS);
         setMessages(LOCAL_PREVIEW_MESSAGES);
         setLoading(false);
       }, 0);
@@ -158,7 +158,7 @@ export default function StandaloneMessagesPage() {
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'friendships' },
+        { event: '*', schema: 'public', table: 'follows' },
         () => void loadMessagesData(uid)
       )
       .subscribe();
@@ -204,7 +204,7 @@ export default function StandaloneMessagesPage() {
             currentUsername={profile.username}
             profilesById={profilesById}
             messages={messages}
-            friendships={friendships}
+            follows={follows}
             blockedIds={blockedIds}
             nowMs={nowMs}
             isLocalPreview={isLocalPreview}
@@ -228,6 +228,13 @@ export default function StandaloneMessagesPage() {
             }
             onUserBlocked={(blockedUserId, blockedUsername) => {
               setBlockedIds((prev) => [...prev, blockedUserId]);
+              setFollows((prev) =>
+                prev.filter(
+                  (f) =>
+                    f.follower_id !== blockedUserId &&
+                    f.following_id !== blockedUserId
+                )
+              );
               notify(`Blocked @${blockedUsername}.`, 'info');
             }}
             onNotify={notify}

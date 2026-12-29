@@ -5,6 +5,7 @@ import EditProfileView from '@/components/profile/EditProfileView';
 import ProfileOverview from '@/components/profile/ProfileOverview';
 import ProfileSettingsView from '@/components/profile/ProfileSettingsView';
 import type {
+  Follow,
   Post,
   PresenceStatus,
   Profile,
@@ -16,6 +17,7 @@ type ProfileViewMode = 'profile' | 'edit' | 'settings';
 interface ProfileViewProps {
   profile: Profile;
   posts: Post[];
+  follows: Follow[];
   nowMs: number;
   isLocalPreview?: boolean;
   blockedIds?: string[];
@@ -24,6 +26,9 @@ interface ProfileViewProps {
   onPresenceChange: (next: PresenceStatus) => void;
   onPostUpdated: (updated: Post) => void;
   onPostDeleted: (postId: string) => void;
+  onFollowUpserted: (follow: Follow) => void;
+  onFollowRemoved: (followId: string) => void;
+  onOpenUserPopup?: (userId: string) => void;
   onUserUnblocked?: (userId: string) => void;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -49,6 +54,7 @@ const PROFILE_OLED_THEME = {
 export default function ProfileView({
   profile,
   posts,
+  follows,
   nowMs,
   isLocalPreview = false,
   blockedIds = [],
@@ -57,6 +63,9 @@ export default function ProfileView({
   onPresenceChange,
   onPostUpdated,
   onPostDeleted,
+  onFollowUpserted,
+  onFollowRemoved,
+  onOpenUserPopup,
   onUserUnblocked,
   onNotify,
 }: ProfileViewProps) {
@@ -71,12 +80,18 @@ export default function ProfileView({
         <ProfileOverview
           profile={profile}
           posts={posts}
+          follows={follows}
+          blockedIds={blockedIds}
+          profilesById={profilesById}
           nowMs={nowMs}
           isLocalPreview={isLocalPreview}
           onEditProfile={() => setView('edit')}
           onOpenSettings={() => setView('settings')}
           onPostUpdated={onPostUpdated}
           onPostDeleted={onPostDeleted}
+          onFollowUpserted={onFollowUpserted}
+          onFollowRemoved={onFollowRemoved}
+          onOpenUserPopup={onOpenUserPopup}
           onNotify={onNotify}
         />
       )}

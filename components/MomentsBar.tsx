@@ -52,7 +52,7 @@ interface MomentsBarProps {
   visibility?: PostVisibility;
   openCreatorRequest?: { id: string; audience: PostAudience } | null;
   onOpenCreatorRequestHandled?: () => void;
-  acceptedFriendIds?: Set<string>;
+  acceptedFollowingIds?: Set<string>;
   currentUserId: string;
   currentUsername: string;
   currentUserAvatarUrl: string | null;
@@ -292,7 +292,7 @@ async function renderTextStoryToBlob(params: {
   ctx.font =
     '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText(
-    `@${username} · ${isPrivate ? 'Friends Only' : 'HydCircle'}`,
+    `@${username} · ${isPrivate ? 'Followers Only' : 'HydCircle'}`,
     width / 2,
     height - 110
   );
@@ -314,7 +314,7 @@ export default function MomentsBar({
   visibility = 'public',
   openCreatorRequest = null,
   onOpenCreatorRequestHandled,
-  acceptedFriendIds,
+  acceptedFollowingIds,
   currentUserId,
   currentUsername,
   currentUserAvatarUrl,
@@ -673,16 +673,17 @@ export default function MomentsBar({
     }
   }
 
-  // Active non-expired stories matching THIS feed's visibility (public vs private friends)
+  // Active non-expired stories matching THIS feed's visibility (public vs private following)
   const activeStories = useMemo(() => {
     return stories
       .filter((s) => {
         if (!inFeed(s, visibility, activeCity)) return false;
         if (blockedIds.has(s.author_id)) return false;
+        const authorIsPrivate = Boolean(profilesById[s.author_id]?.is_private);
         if (
-          visibility === 'private' &&
           s.author_id !== currentUserId &&
-          !acceptedFriendIds?.has(s.author_id)
+          (visibility === 'private' || authorIsPrivate) &&
+          !acceptedFollowingIds?.has(s.author_id)
         ) {
           return false;
         }
@@ -690,7 +691,16 @@ export default function MomentsBar({
         return Number.isNaN(exp) ? true : exp > nowMs;
       })
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  }, [activeCity, acceptedFriendIds, blockedIds, currentUserId, nowMs, stories, visibility]);
+  }, [
+    acceptedFollowingIds,
+    activeCity,
+    blockedIds,
+    currentUserId,
+    nowMs,
+    profilesById,
+    stories,
+    visibility,
+  ]);
 
   const storiesByAuthor = useMemo(() => {
     const map = new Map<string, Story[]>();
@@ -1118,9 +1128,9 @@ export default function MomentsBar({
         localStories.forEach((story) => onStoryCreated(story));
         onNotify(
           targetVisibility === 'both'
-            ? 'Story shared to both Public & Friends!'
+            ? 'Story shared to both Public & Following!'
             : targetVisibility === 'private'
-              ? 'Private story shared with Friends for 24h!'
+              ? 'Story shared with your followers for 24h!'
               : 'Public story shared for 24 hours!',
           'success'
         );
@@ -1158,9 +1168,9 @@ export default function MomentsBar({
       createdStories.forEach((story) => onStoryCreated(story));
       onNotify(
         targetVisibility === 'both'
-          ? 'Story shared to both Public & Friends!'
+          ? 'Story shared to both Public & Following!'
           : targetVisibility === 'private'
-            ? 'Private story shared with Friends for 24h!'
+            ? 'Story shared with your followers for 24h!'
             : 'Public story shared for 24 hours!',
         'success'
       );
@@ -1238,7 +1248,7 @@ export default function MomentsBar({
       {/* Option G Vertical Rounded 24h Story Preview Cards */}
       <section
         aria-label={
-          isPrivateTray ? '24h Friends Stories' : '24h Public Stories'
+          isPrivateTray ? '24h Following Stories' : '24h Public Stories'
         }
         className="w-full"
       >
@@ -1418,7 +1428,7 @@ export default function MomentsBar({
               </span>
               <span className="leading-snug">
                 {isPrivateTray
-                  ? 'Share first Friends story'
+                  ? 'Share first Followers story'
                   : 'Add first 24h story'}
               </span>
             </button>
@@ -1498,8 +1508,8 @@ export default function MomentsBar({
                   <button
                     type="button"
                     onClick={() => setTargetVisibility('both')}
-                    aria-label="Both Public and Friends"
-                    title="Post to both Public & Friends"
+                    aria-label="Both Public and Following"
+                    title="Post to both Public & Following"
                     aria-pressed={targetVisibility === 'both'}
                     className={`inline-flex min-h-[38px] items-center justify-center rounded-xl text-xs font-bold transition cursor-pointer ${
                       targetVisibility === 'both'
@@ -1520,12 +1530,12 @@ export default function MomentsBar({
                     }`}
                   >
                     <Lock className="h-3.5 w-3.5" />
-                    <span>Friends</span>
+                    <span>Following</span>
                   </button>
                 </div>
                 {targetVisibility === 'both' && (
                   <p className="mt-1.5 text-center text-[11px] font-medium text-white/55">
-                    Posts to both Public & Friends stories
+                    Posts to both Public & Following stories
                   </p>
                 )}
               </div>
@@ -1715,12 +1725,12 @@ export default function MomentsBar({
                   {targetVisibility === 'private' ? (
                     <>
                       <Lock className="h-3 w-3" />
-                      <span>Friends Only</span>
+                      <span>Followers Only</span>
                     </>
                   ) : targetVisibility === 'both' ? (
                     <>
                       <InfinityIcon className="h-3.5 w-3.5" />
-                      <span>Public &amp; Friends</span>
+                      <span>Public &amp; Following</span>
                     </>
                   ) : (
                     <>
@@ -2103,12 +2113,12 @@ export default function MomentsBar({
                   {targetVisibility === 'private' ? (
                     <>
                       <Lock className="h-3 w-3" />
-                      <span>Friends Only</span>
+                      <span>Followers Only</span>
                     </>
                   ) : targetVisibility === 'both' ? (
                     <>
                       <InfinityIcon className="h-3.5 w-3.5" />
-                      <span>Public &amp; Friends</span>
+                      <span>Public &amp; Following</span>
                     </>
                   ) : (
                     <>
@@ -2175,7 +2185,7 @@ export default function MomentsBar({
                       )}
                       <span>
                         {targetVisibility === 'private'
-                          ? 'Share to Friends Story'
+                          ? 'Share to Followers Story'
                           : targetVisibility === 'both'
                             ? 'Share to Both Stories'
                             : 'Share to Public Story'}
@@ -2336,7 +2346,7 @@ export default function MomentsBar({
                     {(currentStory.visibility ?? 'public') === 'private' && (
                       <span className="inline-flex items-center gap-0.5 rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-bold">
                         <Lock className="h-2.5 w-2.5" />
-                        <span>Friends</span>
+                        <span>Followers</span>
                       </span>
                     )}
                   </div>

@@ -31,20 +31,25 @@ import UserAvatar from '@/components/UserAvatar';
 import { PRESENCE_OPTIONS } from '@/lib/constants';
 import { formatRelativeTime } from '@/lib/feed-utils';
 import {
+  computeDmThreadAccess,
+  deriveFollowSets,
+  type DmThreadAccess,
+} from '@/lib/follows';
+import {
   isSafePersistedMediaUrl,
   normalizeContentType,
   uploadHydCircleMedia,
 } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { useLocalIds } from '@/lib/use-local-ids';
-import type { Friendship, Message, PublicProfile } from '@/lib/types';
+import type { Follow, Message, PublicProfile } from '@/lib/types';
 
 interface MessagesViewProps {
   currentUserId: string;
   currentUsername: string;
   profilesById: Record<string, PublicProfile>;
   messages: Message[];
-  friendships: Friendship[];
+  follows: Follow[];
   blockedIds: string[];
   initialPartnerId?: string | null;
   nowMs: number;
@@ -63,7 +68,7 @@ interface ThreadSummary {
   partner: PublicProfile | undefined;
   messages: Message[];
   lastMessage: Message | null;
-  isFriend: boolean;
+  access: DmThreadAccess;
   isIncomingRequest: boolean;
   unreadCount: number;
 }
@@ -73,7 +78,7 @@ export default function MessagesView({
   currentUsername,
   profilesById,
   messages,
-  friendships,
+  follows,
   blockedIds,
   initialPartnerId = null,
   nowMs,
@@ -149,17 +154,10 @@ export default function MessagesView({
 
   const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
 
-  const acceptedFriendIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const f of friendships) {
-      if (f.status === 'accepted') {
-        const other =
-          f.requester_id === currentUserId ? f.addressee_id : f.requester_id;
-        if (!blockedSet.has(other)) set.add(other);
-      }
-    }
-    return set;
-  }, [blockedSet, currentUserId, friendships]);
+  const { acceptedFollowingIds, acceptedFollowerIds } = useMemo(
+    () => deriveFollowSets(follows, currentUserId, blockedSet),
+    [blockedSet, currentUserId, follows]
+  );
 
   // Sync external `initialPartnerId` selection
   const [lastSyncedInitialId, setLastSyncedInitialId] = useState<string | null>(
@@ -169,6 +167,20 @@ export default function MessagesView({
     setLastSyncedInitialId(initialPartnerId);
     setSelectedPartnerId(initialPartnerId);
     setMobileShowThread(true);
+    const partnerMsgs = messages.filter(
+      (m) =>
+        (m.sender_id === currentUserId &&
+          m.recipient_id === initialPartnerId) ||
+        (m.sender_id === initialPartnerId && m.recipient_id === currentUserId)
+    );
+    const accessForInitial = computeDmThreadAccess({
+      currentUserId,
+      partnerId: initialPartnerId,
+      threadMessages: partnerMsgs,
+      acceptedFollowingIds,
+      acceptedFollowerIds,
+    });
+    setSubTab(accessForInitial.isIncomingRequest ? 'requests' : 'inbox');
   }
 
   const threads = useMemo(() => {
@@ -200,12 +212,13 @@ export default function MessagesView({
       const sorted = [...list].sort(
         (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
       );
-      const isFriend = acceptedFriendIds.has(partnerId);
-      const hasUnacceptedIncomingRequest =
-        !isFriend &&
-        sorted.some(
-          (m) => m.recipient_id === currentUserId && m.is_request === true
-        );
+      const access = computeDmThreadAccess({
+        currentUserId,
+        partnerId,
+        threadMessages: sorted,
+        acceptedFollowingIds,
+        acceptedFollowerIds,
+      });
       const unreadCount = sorted.filter(
         (m) => m.recipient_id === currentUserId && !m.read_at
       ).length;
@@ -215,8 +228,8 @@ export default function MessagesView({
         partner: profilesById[partnerId],
         messages: sorted,
         lastMessage: sorted[sorted.length - 1] ?? null,
-        isFriend,
-        isIncomingRequest: hasUnacceptedIncomingRequest,
+        access,
+        isIncomingRequest: access.isIncomingRequest,
         unreadCount,
       });
     }
@@ -229,7 +242,8 @@ export default function MessagesView({
 
     return summaries;
   }, [
-    acceptedFriendIds,
+    acceptedFollowerIds,
+    acceptedFollowingIds,
     blockedSet,
     currentUserId,
     messages,
@@ -259,9 +273,7 @@ export default function MessagesView({
   const activePartner = activePartnerId
     ? profilesById[activePartnerId]
     : undefined;
-  const isFriendThread = activePartnerId
-    ? acceptedFriendIds.has(activePartnerId)
-    : false;
+  const canSendRichMedia = Boolean(activeThread?.access.canSendRichMedia);
 
   // Mark unread incoming messages as read when viewing thread in Inbox
   useEffect(() => {
@@ -415,12 +427,30 @@ export default function MessagesView({
     mediaUrl?: string | null;
     mediaType?: string | null;
   }) {
-    if (!activePartnerId) return;
+    if (!activePartnerId || !activeThread) return;
+    if (activeThread.isIncomingRequest) {
+      onNotify('Accept this message request first to reply.', 'info');
+      return;
+    }
+    if (activeThread.access.outgoingInvitePending) {
+      onNotify(
+        'You can send 1 message invite until the recipient accepts.',
+        'info'
+      );
+      return;
+    }
+    if (params.mediaUrl && !activeThread.access.canSendRichMedia) {
+      onNotify(
+        'Attachments unlock once your message request is accepted.',
+        'error'
+      );
+      return;
+    }
+
     const cleanText = params.text.trim();
     if (!cleanText && !params.mediaUrl) return;
 
-    const partnerPolicy = activePartner?.dm_policy ?? 'request';
-    const shouldBeRequest = !isFriendThread && partnerPolicy === 'request';
+    const shouldBeRequest = activeThread.access.shouldSendAsRequest;
     const nowIso = new Date().toISOString();
 
     if (isLocalPreview) {
@@ -437,6 +467,12 @@ export default function MessagesView({
       };
       onMessageSent(localMsg);
       setDraft('');
+      if (shouldBeRequest) {
+        onNotify(
+          `Message request sent to @${activePartner?.username || 'member'}.`,
+          'info'
+        );
+      }
       return;
     }
 
@@ -460,8 +496,15 @@ export default function MessagesView({
       return;
     }
 
-    onMessageSent(data as Message);
+    const created = data as Message;
+    onMessageSent(created);
     setDraft('');
+    if (created.is_request) {
+      onNotify(
+        `Message request sent to @${activePartner?.username || 'member'}.`,
+        'info'
+      );
+    }
   }
 
   async function handleAttachmentUpload(
@@ -469,7 +512,7 @@ export default function MessagesView({
   ) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !activePartnerId || !isFriendThread) return;
+    if (!file || !activePartnerId || !canSendRichMedia) return;
 
     setUploadingMedia(true);
     try {
@@ -516,7 +559,7 @@ export default function MessagesView({
   }
 
   async function startAudioNote() {
-    if (!isFriendThread || !activePartnerId) return;
+    if (!canSendRichMedia || !activePartnerId) return;
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices?.getUserMedia ||
@@ -752,12 +795,12 @@ export default function MessagesView({
                 <p className="text-xs font-bold text-[var(--text)]">
                   {subTab === 'inbox'
                     ? 'Your Inbox is empty'
-                    : 'No pending DM Requests'}
+                    : 'No pending Message Requests'}
                 </p>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   {subTab === 'inbox'
-                    ? 'Tap Message on any member in People to start chatting.'
-                    : 'New messages from non-friends appear here first.'}
+                    ? 'Tap Message on any member in Discover People to start chatting.'
+                    : "Messages from people you don't follow appear here first."}
                 </p>
                 {subTab === 'inbox' && onFindFriends && (
                   <button
@@ -766,7 +809,7 @@ export default function MessagesView({
                     className="mt-1 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
                   >
                     <Users className="h-3.5 w-3.5" />
-                    <span>Find Friends</span>
+                    <span>Discover People</span>
                   </button>
                 )}
               </div>
@@ -853,9 +896,9 @@ export default function MessagesView({
                 Select a conversation
               </p>
               <p className="max-w-xs text-xs text-[var(--text-muted)]">
-                Friends can exchange photos, files, voice notes, and calls.
-                Messages from non-friends stay safely in Requests until you
-                accept.
+                Mutual followers and accepted chats unlock photos, files, voice
+                notes, and calls. Messages from people you don&apos;t follow
+                land safely in Requests until you accept.
               </p>
               {onFindFriends && (
                 <button
@@ -864,7 +907,7 @@ export default function MessagesView({
                   className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-4 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
                 >
                   <Users className="h-3.5 w-3.5" />
-                  <span>Find Friends</span>
+                  <span>Discover People</span>
                 </button>
               )}
             </div>
@@ -900,15 +943,21 @@ export default function MessagesView({
                         @{activePartner?.username || 'member'}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        {isFriendThread ? 'Friends · Rich media & calls' : 'Text-only'}
+                        {activeThread.access.isMutualFollow
+                          ? 'Mutuals · Media, voice & calls'
+                          : canSendRichMedia
+                            ? 'Accepted chat · Media, voice & calls'
+                            : activeThread.isIncomingRequest
+                              ? "Message request · You don't follow each other"
+                              : 'Text invite'}
                       </p>
                     </div>
                   </button>
                 </div>
 
-                {/* Friend Call Controls + Block */}
+                {/* Call Controls + Details + Block */}
                 <div className="flex items-center gap-1.5">
-                  {isFriendThread && activePartner && (
+                  {canSendRichMedia && activePartner && (
                     <>
                       <button
                         type="button"
@@ -973,52 +1022,34 @@ export default function MessagesView({
                 </div>
               </div>
 
-              {/* DM Request Banner (Accept / Decline / Block) */}
+              {/* Incoming Request Context Pill */}
               {activeThread.isIncomingRequest && (
-                <div className="border-b border-[var(--border)] bg-[var(--accent-soft)]/50 px-4 py-3 space-y-2">
-                  <p className="text-xs font-semibold text-[var(--text)]">
-                    <strong>@{activePartner?.username || 'member'}</strong> sent
-                    you a message request. Accept to move this chat to your
-                    Inbox.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleAcceptRequest(activeThread)}
-                      className="min-h-[36px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-                    >
-                      Accept Request
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeclineRequest(activeThread)}
-                      className="min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--text)] cursor-pointer"
-                    >
-                      Decline
-                    </button>
-                    {activePartner && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmBlockPartner(activePartner)}
-                        className="min-h-[36px] rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 text-xs font-bold text-[var(--danger)] cursor-pointer"
-                      >
-                        Block
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Non-Friend Text-Only Notice */}
-              {!isFriendThread && !activeThread.isIncomingRequest && (
-                <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/65 px-4 py-2 text-[11px] text-[var(--text-muted)]">
+                <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/70 px-4 py-2.5 text-[11px] text-[var(--text-muted)]">
                   <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
                   <span>
-                    Text-only chat — add @{activePartner?.username || 'member'}{' '}
-                    as a Friend to unlock media, voice notes, and calls.
+                    Message request from{' '}
+                    <strong className="text-[var(--text)]">
+                      @{activePartner?.username || 'member'}
+                    </strong>{' '}
+                    — they won&apos;t see Seen receipts until you tap{' '}
+                    <strong className="text-[var(--text)]">Accept</strong>.
                   </span>
                 </div>
               )}
+
+              {/* Outgoing 1-Message Invite Info Banner (before sending first invite) */}
+              {!activeThread.isIncomingRequest &&
+                activeThread.access.shouldSendAsRequest &&
+                !activeThread.access.outgoingInvitePending && (
+                  <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/65 px-4 py-2 text-[11px] text-[var(--text-muted)]">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span>
+                      @{activePartner?.username || 'member'} doesn&apos;t follow
+                      you yet — you can send 1 text message invite until they
+                      accept.
+                    </span>
+                  </div>
+                )}
 
               {/* Message Bubbles */}
               <div
@@ -1110,7 +1141,7 @@ export default function MessagesView({
                           </button>
                           <span>{formatRelativeTime(m.created_at, nowMs)}</span>
                           {mine &&
-                            (m.read_at ? (
+                            (!m.is_request && m.read_at ? (
                               <span className="inline-flex items-center gap-0.5 text-blue-400">
                                 <CheckCheck className="h-3 w-3" />
                                 <span>Read</span>
@@ -1118,7 +1149,9 @@ export default function MessagesView({
                             ) : (
                               <span className="inline-flex items-center gap-0.5">
                                 <Check className="h-3 w-3" />
-                                <span>Sent</span>
+                                <span>
+                                  {m.is_request ? 'Invite sent' : 'Sent'}
+                                </span>
                               </span>
                             ))}
                         </div>
@@ -1128,72 +1161,128 @@ export default function MessagesView({
                 )}
               </div>
 
-              {/* Chat Composer */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendDirectMessage({ text: draft });
-                }}
-                className="border-t border-[var(--border)] bg-[var(--surface)] p-3 flex items-center gap-2"
-              >
-                {isFriendThread && (
-                  <>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      onChange={(e) => void handleAttachmentUpload(e)}
-                      className="hidden"
-                    />
+              {/* Bottom Bar: Incoming Request Actions | Outgoing 1-Invite Notice | Chat Composer */}
+              {activeThread.isIncomingRequest ? (
+                <div
+                  data-testid="dm-request-action-bar"
+                  className="border-t border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5"
+                >
+                  <p className="text-center text-[11px] text-[var(--text-muted)]">
+                    Accept message request from{' '}
+                    <strong className="text-[var(--text)]">
+                      @{activePartner?.username || 'member'}
+                    </strong>
+                    ? They won&apos;t see Seen receipts until you accept.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
-                      aria-label="Attach photo, video, or file"
-                      disabled={uploadingMedia || recordingAudio}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
+                      onClick={() => {
+                        if (activePartner) {
+                          setConfirmBlockPartner(activePartner);
+                        }
+                      }}
+                      className="min-h-[40px] rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-xs font-extrabold text-[var(--danger)] transition hover:bg-rose-500/15 cursor-pointer"
                     >
-                      <Paperclip className="h-4 w-4" />
+                      Block
                     </button>
-
-                    {recordingAudio ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeclineRequest(activeThread)}
+                      className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] transition hover:border-[var(--text)]/35 cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleAcceptRequest(activeThread)}
+                      className="min-h-[40px] rounded-xl bg-[var(--accent)] px-3 text-xs font-extrabold text-[var(--accent-contrast)] transition hover:opacity-95 cursor-pointer"
+                    >
+                      Accept
+                    </button>
+                  </div>
+                </div>
+              ) : activeThread.access.outgoingInvitePending ? (
+                <div
+                  data-testid="dm-invite-pending-notice"
+                  className="border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center"
+                >
+                  <p className="text-xs font-semibold text-[var(--text-muted)]">
+                    Message request sent — you can chat freely once @
+                    {activePartner?.username || 'member'} accepts.
+                  </p>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendDirectMessage({ text: draft });
+                  }}
+                  className="border-t border-[var(--border)] bg-[var(--surface)] p-3 flex items-center gap-2"
+                >
+                  {canSendRichMedia && (
+                    <>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        onChange={(e) => void handleAttachmentUpload(e)}
+                        className="hidden"
+                      />
                       <button
                         type="button"
-                        onClick={stopAudioNote}
-                        className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
-                      >
-                        <Square className="h-3.5 w-3.5" />
-                        <span>{audioSeconds}s</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label="Record voice message"
-                        disabled={uploadingMedia}
-                        onClick={() => void startAudioNote()}
+                        aria-label="Attach photo, video, or file"
+                        disabled={uploadingMedia || recordingAudio}
+                        onClick={() => fileInputRef.current?.click()}
                         className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
                       >
-                        <Mic className="h-4 w-4" />
+                        <Paperclip className="h-4 w-4" />
                       </button>
-                    )}
-                  </>
-                )}
 
-                <input
-                  type="text"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder={`Message @${activePartner?.username || 'member'}…`}
-                  className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                />
+                      {recordingAudio ? (
+                        <button
+                          type="button"
+                          onClick={stopAudioNote}
+                          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Square className="h-3.5 w-3.5" />
+                          <span>{audioSeconds}s</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="Record voice message"
+                          disabled={uploadingMedia}
+                          onClick={() => void startAudioNote()}
+                          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
+                        >
+                          <Mic className="h-4 w-4" />
+                        </button>
+                      )}
+                    </>
+                  )}
 
-                <button
-                  type="submit"
-                  disabled={sending || uploadingMedia || !draft.trim()}
-                  aria-label="Send message"
-                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={
+                      activeThread.access.shouldSendAsRequest
+                        ? `Send 1 message invite to @${activePartner?.username || 'member'}…`
+                        : `Message @${activePartner?.username || 'member'}…`
+                    }
+                    className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={sending || uploadingMedia || !draft.trim()}
+                    aria-label="Send message"
+                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </form>
+              )}
             </>
           )}
         </div>
@@ -1214,7 +1303,7 @@ export default function MessagesView({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-[var(--text)]">
-                Friend Details
+                Chat Details
               </h3>
               <button
                 type="button"
@@ -1247,7 +1336,7 @@ export default function MessagesView({
 
             {/* Quick Actions: Call, Video, Mute */}
             <div className="grid grid-cols-3 gap-2">
-              {isFriendThread && (
+              {canSendRichMedia && (
                 <>
                   <button
                     type="button"
@@ -1279,7 +1368,7 @@ export default function MessagesView({
                   toggleMutePartner(activePartner.id, activePartner.username)
                 }
                 className={`flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] py-3 text-xs font-bold hover:border-[var(--accent)] cursor-pointer ${
-                  !isFriendThread ? 'col-span-3' : ''
+                  !canSendRichMedia ? 'col-span-3' : ''
                 } ${
                   mutedPartners.has(activePartner.id)
                     ? 'text-[var(--accent-text)]'

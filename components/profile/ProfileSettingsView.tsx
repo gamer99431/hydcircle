@@ -993,8 +993,8 @@ export default function ProfileSettingsView({
                 <p className="text-sm font-bold text-white">Account Privacy</p>
                 <p className="text-xs text-zinc-500">
                   {profile.is_private
-                    ? 'Only your Friends can see your posts.'
-                    : 'Anyone on HydCircle can see your public posts.'}
+                    ? 'New followers must be approved before seeing your posts & stories.'
+                    : 'Anyone on HydCircle can follow you and see your public posts.'}
                 </p>
               </div>
             </div>

@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Edit3, Pin, Settings, Sparkles, Trash2 } from 'lucide-react';
+import { Edit3, Lock, Pin, Settings, Sparkles, Trash2 } from 'lucide-react';
+import FollowListModal from '@/components/FollowListModal';
 import UserAvatar from '@/components/UserAvatar';
 import { INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
 import {
@@ -9,48 +10,81 @@ import {
   extractMentions,
   formatRelativeTime,
 } from '@/lib/feed-utils';
+import { deriveFollowSets } from '@/lib/follows';
 import { supabase } from '@/lib/supabase';
-import type { Post, PostVisibility, Profile } from '@/lib/types';
+import type {
+  Follow,
+  Post,
+  PostVisibility,
+  Profile,
+  PublicProfile,
+} from '@/lib/types';
 
 type PostsFilter = 'all' | 'public' | 'private' | 'pinned';
 
 interface ProfileOverviewProps {
   profile: Profile;
   posts: Post[];
+  follows: Follow[];
+  blockedIds?: string[];
+  profilesById?: Record<string, PublicProfile>;
   nowMs: number;
   isLocalPreview?: boolean;
   onEditProfile: () => void;
   onOpenSettings: () => void;
   onPostUpdated: (updated: Post) => void;
   onPostDeleted: (postId: string) => void;
+  onFollowUpserted: (follow: Follow) => void;
+  onFollowRemoved: (followId: string) => void;
+  onOpenUserPopup?: (userId: string) => void;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
 const POST_FILTERS: readonly { id: PostsFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'public', label: 'Public' },
-  { id: 'private', label: 'Friends' },
+  { id: 'private', label: 'Following' },
   { id: 'pinned', label: 'Pinned' },
 ];
 
 export default function ProfileOverview({
   profile,
   posts,
+  follows,
+  blockedIds = [],
+  profilesById = {},
   nowMs,
   isLocalPreview = false,
   onEditProfile,
   onOpenSettings,
   onPostUpdated,
   onPostDeleted,
+  onFollowUpserted,
+  onFollowRemoved,
+  onOpenUserPopup,
   onNotify,
 }: ProfileOverviewProps) {
   const [postsFilter, setPostsFilter] = useState<PostsFilter>('all');
+  const [listModalMode, setListModalMode] = useState<
+    'followers' | 'following' | null
+  >(null);
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [editVisibility, setEditVisibility] =
     useState<PostVisibility>('public');
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(
     null
+  );
+
+  const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
+  const { acceptedFollowerIds, acceptedFollowingIds } = useMemo(
+    () => deriveFollowSets(follows, profile.id, blockedSet),
+    [blockedSet, follows, profile.id]
+  );
+
+  const totalOwnPostsCount = useMemo(
+    () => posts.filter((post) => post.author_id === profile.id).length,
+    [posts, profile.id]
   );
 
   const presenceOption =
@@ -159,9 +193,17 @@ export default function ProfileOverview({
     <div className="space-y-5">
       {/* Top Bar */}
       <header className="flex items-center justify-between gap-3">
-        <h1 className="truncate text-lg font-extrabold tracking-tight text-white">
-          @{profile.username}
-        </h1>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h1 className="truncate text-lg font-extrabold tracking-tight text-white">
+            @{profile.username}
+          </h1>
+          {profile.is_private && (
+            <Lock
+              aria-label="Private account"
+              className="h-4 w-4 shrink-0 text-zinc-400"
+            />
+          )}
+        </div>
         <button
           type="button"
           aria-label="Open settings"
@@ -172,7 +214,7 @@ export default function ProfileOverview({
         </button>
       </header>
 
-      {/* Identity & About */}
+      {/* Identity, Instagram Counters & About */}
       <section className="flex flex-col items-center text-center">
         <div className="relative">
           <UserAvatar
@@ -198,6 +240,40 @@ export default function ProfileOverview({
             />
             <span>{presenceOption.label}</span>
           </span>
+        </div>
+
+        {/* Instagram 3-Column Counters: Posts · Followers · Following */}
+        <div className="mt-4 grid w-full max-w-xs grid-cols-3 divide-x divide-white/10 rounded-2xl border border-white/10 bg-[#060606] py-2.5">
+          <div className="flex flex-col items-center px-2">
+            <span className="text-base font-extrabold text-white">
+              {totalOwnPostsCount}
+            </span>
+            <span className="text-[11px] font-medium text-zinc-400">posts</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setListModalMode('followers')}
+            className="flex flex-col items-center px-2 transition hover:opacity-80 cursor-pointer"
+          >
+            <span className="text-base font-extrabold text-white">
+              {acceptedFollowerIds.size}
+            </span>
+            <span className="text-[11px] font-medium text-zinc-400">
+              followers
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setListModalMode('following')}
+            className="flex flex-col items-center px-2 transition hover:opacity-80 cursor-pointer"
+          >
+            <span className="text-base font-extrabold text-white">
+              {acceptedFollowingIds.size}
+            </span>
+            <span className="text-[11px] font-medium text-zinc-400">
+              following
+            </span>
+          </button>
         </div>
 
         <div className="mt-2.5 max-w-sm">
@@ -294,7 +370,7 @@ export default function ProfileOverview({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-bold text-white">
-                        {post.visibility === 'private' ? 'Friends' : 'Public'}
+                        {post.visibility === 'private' ? 'Following' : 'Public'}
                       </span>
                       {post.is_pinned && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black px-2 py-0.5 font-bold text-white">
@@ -371,7 +447,7 @@ export default function ProfileOverview({
                                 : 'text-zinc-400 hover:text-white'
                             }`}
                           >
-                            Friends
+                            Following
                           </button>
                         </div>
 
@@ -404,6 +480,23 @@ export default function ProfileOverview({
           </div>
         )}
       </section>
+
+      {listModalMode && (
+        <FollowListModal
+          mode={listModalMode}
+          targetUser={profile}
+          currentUserId={profile.id}
+          follows={follows}
+          profilesById={profilesById}
+          blockedIds={blockedSet}
+          isLocalPreview={isLocalPreview}
+          onClose={() => setListModalMode(null)}
+          onFollowUpserted={onFollowUpserted}
+          onFollowRemoved={onFollowRemoved}
+          onOpenUserPopup={onOpenUserPopup}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* In-Page Confirm Delete Own Post Modal */}
       {confirmDeletePostId && (

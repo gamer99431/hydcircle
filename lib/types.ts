@@ -178,6 +178,23 @@ export interface Channel {
   created_at: string;
 }
 
+export type FollowStatus = 'pending' | 'accepted';
+
+export interface Follow {
+  id: string;
+  follower_id: string;
+  following_id: string;
+  status: FollowStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfileCounts {
+  posts_count: number;
+  followers_count: number;
+  following_count: number;
+}
+
 export interface Friendship {
   id: string;
   requester_id: string;

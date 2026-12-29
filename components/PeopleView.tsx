@@ -1,27 +1,23 @@
 'use client';
 
-import { joinedCities } from '@/lib/cities';
 import { useMemo, useState } from 'react';
 import {
   Check,
+  Lock,
   MessageCircle,
   Search,
   ShieldBan,
   Sparkles,
-  UserCheck,
-  UserMinus,
-  UserPlus,
   X,
 } from 'lucide-react';
+import { FollowActionButton } from '@/components/FollowListModal';
 import UserAvatar from '@/components/UserAvatar';
+import { joinedCities } from '@/lib/cities';
 import { DEFAULT_CITY, INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
+import { deriveFollowSets } from '@/lib/follows';
 import { getRoleMeta, isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
-import type {
-  Friendship,
-  PresenceStatus,
-  PublicProfile,
-} from '@/lib/types';
+import type { Follow, PresenceStatus, PublicProfile } from '@/lib/types';
 
 interface PeopleViewProps {
   activeCity?: string;
@@ -29,14 +25,13 @@ interface PeopleViewProps {
   currentPresence: PresenceStatus;
   currentStatusText: string;
   profilesById: Record<string, PublicProfile>;
-  friendships: Friendship[];
+  follows: Follow[];
   blockedIds: string[];
   isLocalPreview?: boolean;
   onPresenceChange: (next: PresenceStatus) => void;
   onStatusTextSaved: (nextStatusText: string) => void;
-  onFriendshipAdded: (friendship: Friendship) => void;
-  onFriendshipUpdated: (friendship: Friendship) => void;
-  onFriendshipRemoved: (friendshipId: string) => void;
+  onFollowUpserted: (follow: Follow) => void;
+  onFollowRemoved: (followId: string) => void;
   onUserUnblocked: (userId: string) => void;
   onOpenUserPopup: (userId: string) => void;
   onMessageUser: (userId: string) => void;
@@ -49,14 +44,13 @@ export default function PeopleView({
   currentPresence,
   currentStatusText,
   profilesById,
-  friendships,
+  follows,
   blockedIds,
   isLocalPreview = false,
   onPresenceChange,
   onStatusTextSaved,
-  onFriendshipAdded,
-  onFriendshipUpdated,
-  onFriendshipRemoved,
+  onFollowUpserted,
+  onFollowRemoved,
   onUserUnblocked,
   onOpenUserPopup,
   onMessageUser,
@@ -67,38 +61,46 @@ export default function PeopleView({
   const [interestFilter, setInterestFilter] = useState<string>('all');
   const [statusDraft, setStatusDraft] = useState(currentStatusText);
   const [savingStatus, setSavingStatus] = useState(false);
-  const [confirmUnfriendId, setConfirmUnfriendId] = useState<string | null>(
-    null
-  );
+  const [respondingId, setRespondingId] = useState<string | null>(null);
+  const [recentlyConfirmedUserIds, setRecentlyConfirmedUserIds] = useState<
+    string[]
+  >([]);
 
   const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
 
-  const friendshipByOtherUser = useMemo(() => {
-    const map = new Map<string, Friendship>();
-    for (const f of friendships) {
-      const other =
-        f.requester_id === currentUserId ? f.addressee_id : f.requester_id;
-      map.set(other, f);
-    }
-    return map;
-  }, [currentUserId, friendships]);
+  const {
+    acceptedFollowingIds,
+    acceptedFollowerIds,
+    mutualFollowIds,
+    incomingFollowRequests,
+  } = useMemo(
+    () => deriveFollowSets(follows, currentUserId, blockedSet),
+    [blockedSet, currentUserId, follows]
+  );
 
-  const incomingRequests = useMemo(
+  const visibleRecentlyConfirmedIds = useMemo(
     () =>
-      friendships.filter(
-        (f) =>
-          f.status === 'pending' &&
-          f.addressee_id === currentUserId &&
-          !blockedSet.has(f.requester_id)
+      recentlyConfirmedUserIds.filter(
+        (uid) =>
+          !blockedSet.has(uid) &&
+          acceptedFollowerIds.has(uid) &&
+          !incomingFollowRequests.some((r) => r.follower_id === uid)
       ),
-    [blockedSet, currentUserId, friendships]
+    [
+      acceptedFollowerIds,
+      blockedSet,
+      incomingFollowRequests,
+      recentlyConfirmedUserIds,
+    ]
   );
 
   const discoverMembers = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^@/, '');
     return Object.values(profilesById)
       .filter((p) => {
-        if (p.id === currentUserId || !joinedCities(p).includes(activeCity)) return false;
+        if (p.id === currentUserId || !joinedCities(p).includes(activeCity)) {
+          return false;
+        }
         if (blockedSet.has(p.id) || p.is_suspended) return false;
         if (
           interestFilter !== 'all' &&
@@ -122,7 +124,14 @@ export default function PeopleView({
         };
         return order[a.presence] - order[b.presence];
       });
-  }, [activeCity, blockedSet, currentUserId, interestFilter, profilesById, query]);
+  }, [
+    activeCity,
+    blockedSet,
+    currentUserId,
+    interestFilter,
+    profilesById,
+    query,
+  ]);
 
   async function handleSaveStatusText(e: React.FormEvent) {
     e.preventDefault();
@@ -156,136 +165,75 @@ export default function PeopleView({
     );
   }
 
-  async function handleSendRequest(targetUserId: string, targetHandle: string) {
-    const existing = friendshipByOtherUser.get(targetUserId);
-    if (existing && existing.status !== 'declined') return;
+  async function handleRespondFollowRequest(
+    requestRow: Follow,
+    action: 'confirm' | 'delete'
+  ) {
+    const senderHandle =
+      profilesById[requestRow.follower_id]?.username || 'member';
+    setRespondingId(requestRow.id);
+
+    if (action === 'delete') {
+      if (!isLocalPreview) {
+        const { error } = await supabase
+          .from('follows')
+          .delete()
+          .eq('id', requestRow.id);
+        if (error) {
+          setRespondingId(null);
+          onNotify(error.message, 'error');
+          return;
+        }
+      }
+      setRespondingId(null);
+      onFollowRemoved(requestRow.id);
+      onNotify(`Deleted follow request from @${senderHandle}.`, 'info');
+      return;
+    }
 
     const nowIso = new Date().toISOString();
     if (isLocalPreview) {
-      if (existing) {
-        const revived: Friendship = {
-          ...existing,
-          requester_id: currentUserId,
-          addressee_id: targetUserId,
-          status: 'pending',
-          updated_at: nowIso,
-        };
-        onFriendshipUpdated(revived);
-      } else {
-        onFriendshipAdded({
-          id: `local-fr-${crypto.randomUUID()}`,
-          requester_id: currentUserId,
-          addressee_id: targetUserId,
-          status: 'pending',
-          created_at: nowIso,
-          updated_at: nowIso,
-        });
-      }
-      onNotify(`Friend request sent to @${targetHandle}!`, 'success');
-      return;
-    }
-
-    if (existing) {
-      const { data, error } = await supabase
-        .from('friendships')
-        .update({
-          requester_id: currentUserId,
-          addressee_id: targetUserId,
-          status: 'pending',
-        })
-        .eq('id', existing.id)
-        .select('*')
-        .single();
-      if (error || !data) {
-        onNotify(error?.message || 'Could not send request.', 'error');
-        return;
-      }
-      onFriendshipUpdated(data as Friendship);
-    } else {
-      const { data, error } = await supabase
-        .from('friendships')
-        .insert({
-          requester_id: currentUserId,
-          addressee_id: targetUserId,
-          status: 'pending',
-        })
-        .select('*')
-        .single();
-      if (error || !data) {
-        onNotify(error?.message || 'Could not send request.', 'error');
-        return;
-      }
-      onFriendshipAdded(data as Friendship);
-    }
-    onNotify(`Friend request sent to @${targetHandle}!`, 'success');
-  }
-
-  async function handleRespondRequest(
-    friendship: Friendship,
-    nextStatus: 'accepted' | 'declined'
-  ) {
-    if (isLocalPreview) {
-      if (nextStatus === 'declined') {
-        onFriendshipRemoved(friendship.id);
-        onNotify('Friend request declined.', 'info');
-      } else {
-        onFriendshipUpdated({
-          ...friendship,
-          status: 'accepted',
-          updated_at: new Date().toISOString(),
-        });
-        onNotify('Friend request accepted!', 'success');
-      }
-      return;
-    }
-
-    if (nextStatus === 'declined') {
-      const { error } = await supabase
-        .from('friendships')
-        .delete()
-        .eq('id', friendship.id);
-      if (error) {
-        onNotify(error.message, 'error');
-        return;
-      }
-      onFriendshipRemoved(friendship.id);
-      onNotify('Friend request declined.', 'info');
+      onFollowUpserted({
+        ...requestRow,
+        status: 'accepted',
+        updated_at: nowIso,
+      });
+      setRespondingId(null);
+      setRecentlyConfirmedUserIds((prev) =>
+        prev.includes(requestRow.follower_id)
+          ? prev
+          : [requestRow.follower_id, ...prev]
+      );
+      onNotify(
+        `Confirmed @${senderHandle} — follow them back to see their private posts!`,
+        'success'
+      );
       return;
     }
 
     const { data, error } = await supabase
-      .from('friendships')
+      .from('follows')
       .update({ status: 'accepted' })
-      .eq('id', friendship.id)
+      .eq('id', requestRow.id)
       .select('*')
       .single();
+    setRespondingId(null);
 
     if (error || !data) {
-      onNotify(error?.message || 'Could not accept request.', 'error');
+      onNotify(error?.message || 'Could not confirm follow request.', 'error');
       return;
     }
 
-    onFriendshipUpdated(data as Friendship);
-    onNotify('Friend request accepted!', 'success');
-  }
-
-  async function handleRemoveFriendship(
-    friendship: Friendship,
-    label: string
-  ) {
-    if (!isLocalPreview) {
-      const { error } = await supabase
-        .from('friendships')
-        .delete()
-        .eq('id', friendship.id);
-      if (error) {
-        onNotify(error.message, 'error');
-        return;
-      }
-    }
-    setConfirmUnfriendId(null);
-    onFriendshipRemoved(friendship.id);
-    onNotify(label, 'info');
+    onFollowUpserted(data as Follow);
+    setRecentlyConfirmedUserIds((prev) =>
+      prev.includes(requestRow.follower_id)
+        ? prev
+        : [requestRow.follower_id, ...prev]
+    );
+    onNotify(
+      `Confirmed @${senderHandle} — follow them back to see their private posts!`,
+      'success'
+    );
   }
 
   async function handleUnblock(userId: string, handle: string) {
@@ -316,12 +264,9 @@ export default function PeopleView({
   }
 
   function renderMemberCard(member: PublicProfile) {
-    const rel = friendshipByOtherUser.get(member.id);
-    const isFriend = rel?.status === 'accepted';
-    const isOutgoing =
-      rel?.status === 'pending' && rel.requester_id === currentUserId;
-    const isIncoming =
-      rel?.status === 'pending' && rel.addressee_id === currentUserId;
+    const isMutual = mutualFollowIds.has(member.id);
+    const followsMe = acceptedFollowerIds.has(member.id);
+    const iFollow = acceptedFollowingIds.has(member.id);
     const roleMeta = isStaffRole(member.role) ? getRoleMeta(member.role) : null;
 
     return (
@@ -352,6 +297,12 @@ export default function PeopleView({
                 <span className="truncate text-sm font-extrabold text-[var(--text)] hover:text-[var(--accent-text)]">
                   @{member.username}
                 </span>
+                {member.is_private && (
+                  <Lock
+                    aria-label="Private account"
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                  />
+                )}
                 {roleMeta && (
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${roleMeta.badgeClass}`}
@@ -360,12 +311,15 @@ export default function PeopleView({
                     <span>{roleMeta.label}</span>
                   </span>
                 )}
-                {isFriend && (
+                {isMutual ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-[var(--success)]">
-                    <UserCheck className="h-2.5 w-2.5" />
-                    <span>Friends</span>
+                    <span>Mutuals</span>
                   </span>
-                )}
+                ) : followsMe && !iFollow ? (
+                  <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
+                    Follows you
+                  </span>
+                ) : null}
               </div>
 
               <p className="mt-0.5 text-xs capitalize text-[var(--text-muted)]">
@@ -375,82 +329,27 @@ export default function PeopleView({
             </div>
           </button>
 
-          {/* Relationship + Message Actions */}
+          {/* Follow + Message Actions */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <FollowActionButton
+              currentUserId={currentUserId}
+              targetUser={member}
+              follows={follows}
+              isLocalPreview={isLocalPreview}
+              size="sm"
+              onFollowUpserted={onFollowUpserted}
+              onFollowRemoved={onFollowRemoved}
+              onNotify={onNotify}
+            />
+
             <button
               type="button"
               onClick={() => onMessageUser(member.id)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
             >
               <MessageCircle className="h-3.5 w-3.5 text-[var(--accent-text)]" />
               <span>Message</span>
             </button>
-
-            {isFriend && rel ? (
-              confirmUnfriendId === rel.id ? (
-                <span className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleRemoveFriendship(
-                        rel,
-                        `Removed @${member.username} from Friends.`
-                      )
-                    }
-                    className="min-h-[38px] rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
-                  >
-                    Confirm Unfriend
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmUnfriendId(null)}
-                    className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmUnfriendId(rel.id)}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-                >
-                  <UserMinus className="h-3.5 w-3.5" />
-                  <span>Unfriend</span>
-                </button>
-              )
-            ) : isIncoming && rel ? (
-              <button
-                type="button"
-                onClick={() => void handleRespondRequest(rel, 'accepted')}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>Accept</span>
-              </button>
-            ) : isOutgoing && rel ? (
-              <button
-                type="button"
-                onClick={() =>
-                  void handleRemoveFriendship(rel, 'Friend request cancelled.')
-                }
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Requested</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() =>
-                  void handleSendRequest(member.id, member.username)
-                }
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95 cursor-pointer"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                <span>Add Friend</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -485,7 +384,7 @@ export default function PeopleView({
 
   return (
     <section className="space-y-4">
-      {/* Option G Discover People Header + Presence + Status + Search */}
+      {/* Discover People Header + Presence + Status + Search */}
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -493,7 +392,8 @@ export default function PeopleView({
               Discover People
             </h1>
             <p className="text-xs text-[var(--text-muted)]">
-              Find members in your city by @username, status, or shared interests.
+              Follow members in your city by @username, status, or shared
+              interests.
             </p>
           </div>
 
@@ -587,15 +487,25 @@ export default function PeopleView({
         </div>
       </div>
 
-      {/* Compact Incoming Friend Requests Strip (only when pending requests exist) */}
-      {incomingRequests.length > 0 && (
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
+      {/* Incoming Follow Requests + Recently Confirmed Follow-Back Strip */}
+      {(incomingFollowRequests.length > 0 ||
+        visibleRecentlyConfirmedIds.length > 0) && (
+        <div
+          data-testid="follow-requests-card"
+          className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5"
+        >
           <h2 className="text-xs font-extrabold uppercase tracking-wide text-[var(--accent-text)]">
-            Friend Requests ({incomingRequests.length})
+            Follow Requests
+            {incomingFollowRequests.length > 0
+              ? ` (${incomingFollowRequests.length})`
+              : ''}
           </h2>
-          {incomingRequests.map((req) => {
-            const sender = profilesById[req.requester_id];
+
+          {incomingFollowRequests.map((req) => {
+            const sender = profilesById[req.follower_id];
             const handle = sender?.username || 'member';
+            const busy = respondingId === req.id;
+
             return (
               <div
                 key={req.id}
@@ -603,7 +513,7 @@ export default function PeopleView({
               >
                 <button
                   type="button"
-                  onClick={() => onOpenUserPopup(req.requester_id)}
+                  onClick={() => onOpenUserPopup(req.follower_id)}
                   className="flex items-center gap-2.5 text-left cursor-pointer"
                 >
                   <UserAvatar
@@ -612,26 +522,94 @@ export default function PeopleView({
                     username={handle}
                     size="sm"
                   />
-                  <span className="text-sm font-bold text-[var(--text)] hover:text-[var(--accent-text)]">
-                    @{handle}
-                  </span>
+                  <div>
+                    <span className="block text-sm font-bold text-[var(--text)] hover:text-[var(--accent-text)]">
+                      @{handle}
+                    </span>
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      Requested to follow you
+                    </span>
+                  </div>
                 </button>
 
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleRespondRequest(req, 'accepted')}
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
+                    disabled={busy}
+                    onClick={() =>
+                      void handleRespondFollowRequest(req, 'confirm')
+                    }
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-extrabold text-[var(--accent-contrast)] disabled:opacity-60 cursor-pointer"
                   >
                     <Check className="h-3.5 w-3.5" />
-                    <span>Accept</span>
+                    <span>Confirm</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleRespondRequest(req, 'declined')}
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
+                    disabled={busy}
+                    onClick={() =>
+                      void handleRespondFollowRequest(req, 'delete')
+                    }
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-60 cursor-pointer"
                   >
-                    <span>Decline</span>
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {visibleRecentlyConfirmedIds.map((uid) => {
+            const sender = profilesById[uid];
+            if (!sender) return null;
+            return (
+              <div
+                key={`confirmed-${uid}`}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/80 p-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenUserPopup(uid)}
+                  className="flex items-center gap-2.5 text-left cursor-pointer"
+                >
+                  <UserAvatar
+                    avatarUrl={sender.avatar_url}
+                    avatarIcon={sender.avatar_icon}
+                    username={sender.username}
+                    size="sm"
+                  />
+                  <div>
+                    <span className="block text-sm font-bold text-[var(--text)]">
+                      @{sender.username}
+                    </span>
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      Started following you
+                    </span>
+                  </div>
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <FollowActionButton
+                    currentUserId={currentUserId}
+                    targetUser={sender}
+                    follows={follows}
+                    isLocalPreview={isLocalPreview}
+                    size="sm"
+                    onFollowUpserted={onFollowUpserted}
+                    onFollowRemoved={onFollowRemoved}
+                    onNotify={onNotify}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Dismiss"
+                    onClick={() =>
+                      setRecentlyConfirmedUserIds((prev) =>
+                        prev.filter((item) => item !== uid)
+                      )
+                    }
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -651,7 +629,7 @@ export default function PeopleView({
         )}
       </div>
 
-      {/* Discreet Blocked Accounts Manager (only when user has blocked someone) */}
+      {/* Discreet Blocked Accounts Manager */}
       {blockedIds.length > 0 && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
           <button
