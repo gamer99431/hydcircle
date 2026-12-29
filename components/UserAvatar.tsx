@@ -2,7 +2,15 @@
 
 import { useState } from 'react';
 
-export type UserAvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'hero';
+export type UserAvatarSize =
+  | 'xs'
+  | 'sm'
+  | 'md'
+  | 'lg'
+  | 'xl'
+  | '2xl'
+  | '3xl'
+  | 'hero';
 
 interface UserAvatarProps {
   avatarUrl?: string | null;
@@ -20,6 +28,7 @@ const SIZE_MAP: Record<UserAvatarSize, { box: string; text: string }> = {
   lg: { box: 'h-12 w-12', text: 'text-xl' },
   xl: { box: 'h-16 w-16', text: 'text-3xl' },
   '2xl': { box: 'h-20 w-20', text: 'text-4xl' },
+  '3xl': { box: 'h-14 w-14', text: 'text-2xl' },
   hero: { box: 'h-56 w-56', text: 'text-7xl' },
 };
 

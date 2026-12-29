@@ -835,7 +835,11 @@ export default function HydCircleApp({
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
       {/* Option G Top Header: For You | Friends underline tabs + Search & Bell */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px">
+      <header
+        className={`sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px ${
+          activeTab === 'messages' ? 'hidden md:block' : ''
+        }`}
+      >
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-1 px-2 py-2.5 sm:gap-2 sm:px-4">
           <div className="flex min-w-0 items-center gap-1 sm:gap-3">
             <button type="button" aria-label={`Switch city server: ${cityName}`} aria-haspopup="dialog"
@@ -1056,7 +1060,13 @@ export default function HydCircleApp({
       )}
 
       {/* Main Content Container */}
-      <main className="mx-auto w-full max-w-2xl flex-1 px-3 sm:px-4 pt-3 pb-24 lg:pb-12 space-y-4">
+      <main
+        className={`mx-auto w-full flex-1 space-y-4 ${
+          activeTab === 'messages'
+            ? 'max-w-none px-0 pt-0 pb-20 md:max-w-2xl md:px-4 md:pt-3 md:pb-24 lg:pb-12'
+            : 'max-w-2xl px-3 sm:px-4 pt-3 pb-24 lg:pb-12'
+        }`}
+      >
         {isFeedTab && (activeTab === 'private' || city?.is_live) && (
           <MomentsBar
             stories={stories}

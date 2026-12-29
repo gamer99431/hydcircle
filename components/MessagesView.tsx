@@ -27,6 +27,7 @@ import {
   VideoOff,
   X,
 } from 'lucide-react';
+import GifPickerSheet from '@/components/GifPickerSheet';
 import UserAvatar from '@/components/UserAvatar';
 import { PRESENCE_OPTIONS } from '@/lib/constants';
 import { formatRelativeTime } from '@/lib/feed-utils';
@@ -105,6 +106,8 @@ export default function MessagesView({
   const [mobileShowThread, setMobileShowThread] = useState<boolean>(
     Boolean(initialPartnerId)
   );
+  const [inboxSearch, setInboxSearch] = useState('');
+  const [gifPickerOpen, setGifPickerOpen] = useState(false);
 
   // Composer state
   const [draft, setDraft] = useState('');
@@ -262,6 +265,15 @@ export default function MessagesView({
   );
 
   const visibleList = subTab === 'inbox' ? inboxThreads : requestThreads;
+  const searchedList = useMemo(() => {
+    const query = inboxSearch.trim().toLowerCase().replace(/^@/, '');
+    if (!query) return visibleList;
+    return visibleList.filter((t) => {
+      const handle = (t.partner?.username ?? '').toLowerCase();
+      const preview = (t.lastMessage?.content ?? '').toLowerCase();
+      return handle.includes(query) || preview.includes(query);
+    });
+  }, [inboxSearch, visibleList]);
 
   const activePartnerId =
     selectedPartnerId && !blockedSet.has(selectedPartnerId)
@@ -426,29 +438,29 @@ export default function MessagesView({
     text: string;
     mediaUrl?: string | null;
     mediaType?: string | null;
-  }) {
-    if (!activePartnerId || !activeThread) return;
+  }): Promise<boolean> {
+    if (!activePartnerId || !activeThread) return false;
     if (activeThread.isIncomingRequest) {
       onNotify('Accept this message request first to reply.', 'info');
-      return;
+      return false;
     }
     if (activeThread.access.outgoingInvitePending) {
       onNotify(
         'You can send 1 message invite until the recipient accepts.',
         'info'
       );
-      return;
+      return false;
     }
     if (params.mediaUrl && !activeThread.access.canSendRichMedia) {
       onNotify(
         'Attachments unlock once your message request is accepted.',
         'error'
       );
-      return;
+      return false;
     }
 
     const cleanText = params.text.trim();
-    if (!cleanText && !params.mediaUrl) return;
+    if (!cleanText && !params.mediaUrl) return false;
 
     const shouldBeRequest = activeThread.access.shouldSendAsRequest;
     const nowIso = new Date().toISOString();
@@ -473,7 +485,7 @@ export default function MessagesView({
           'info'
         );
       }
-      return;
+      return true;
     }
 
     setSending(true);
@@ -493,7 +505,7 @@ export default function MessagesView({
 
     if (error || !data) {
       onNotify(error?.message || 'Failed to send message.', 'error');
-      return;
+      return false;
     }
 
     const created = data as Message;
@@ -504,6 +516,27 @@ export default function MessagesView({
         `Message request sent to @${activePartner?.username || 'member'}.`,
         'info'
       );
+    }
+    return true;
+  }
+
+  async function handleSelectGif(gifUrl: string) {
+    if (!activePartnerId || !activeThread) return;
+    if (!canSendRichMedia) {
+      onNotify(
+        'GIFs unlock once your message request is accepted.',
+        'error'
+      );
+      return;
+    }
+    const sent = await sendDirectMessage({
+      text: '',
+      mediaUrl: gifUrl,
+      mediaType: 'image/gif',
+    });
+    if (sent) {
+      setGifPickerOpen(false);
+      onNotify('GIF sent!', 'success');
     }
   }
 
@@ -542,12 +575,12 @@ export default function MessagesView({
         throw new Error('Attachment URL invalid.');
       }
 
-      await sendDirectMessage({
+      const sent = await sendDirectMessage({
         text: draft || file.name,
         mediaUrl: persistedUrl,
         mediaType: cleanMime,
       });
-      onNotify('Sent attachment!', 'success');
+      if (sent) onNotify('Sent attachment!', 'success');
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Failed to send attachment.',
@@ -615,12 +648,12 @@ export default function MessagesView({
             });
             url = uploaded.url;
           }
-          await sendDirectMessage({
+          const sent = await sendDirectMessage({
             text: 'Voice message',
             mediaUrl: url,
             mediaType: cleanMime,
           });
-          onNotify('Voice message sent!', 'success');
+          if (sent) onNotify('Voice message sent!', 'success');
         } catch (err) {
           onNotify(
             err instanceof Error ? err.message : 'Failed to send voice note.',
@@ -729,29 +762,39 @@ export default function MessagesView({
   }
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xs">
-      <div className="grid min-h-[540px] grid-cols-1 md:grid-cols-[260px_1fr]">
-        {/* Left Pane: Inbox / Requests Sub-Tabs + Conversation List */}
+    <section className="flex h-[calc(100dvh-5rem)] w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)] md:h-[calc(100dvh-9.5rem)] md:min-h-[540px] md:max-h-[780px] md:rounded-2xl md:border md:border-[var(--border)] md:bg-[var(--surface)] md:shadow-xs">
+      <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_1fr]">
+        {/* Left Pane: Full-Screen Instagram-style Inbox / Requests */}
         <div
-          className={`border-b md:border-b-0 md:border-r border-[var(--border)] flex flex-col ${
+          className={`min-h-0 flex-col overflow-hidden md:border-r md:border-[var(--border)] ${
             mobileShowThread ? 'hidden md:flex' : 'flex'
           }`}
         >
-          <div className="p-3.5 border-b border-[var(--border)] space-y-3">
-            <div className="flex items-center justify-between">
-              <h1 className="text-base font-extrabold text-[var(--text)]">
-                Direct Messages
-              </h1>
-              <span className="text-xs text-[var(--text-muted)]">
+          <div className="shrink-0 border-b border-[var(--border)] bg-[var(--bg)] px-4 pt-[env(safe-area-inset-top)] md:bg-transparent">
+            <div className="flex items-center justify-between gap-2 pb-2.5 pt-3">
+              <h1 className="truncate text-xl font-extrabold tracking-tight text-[var(--text)]">
                 @{currentUsername}
-              </span>
+              </h1>
             </div>
 
-            {/* Clean Inbox / Requests Sub-Tabs */}
+            {/* Dark rounded pill search bar */}
+            <div className="relative mb-3">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="search"
+                value={inboxSearch}
+                onChange={(e) => setInboxSearch(e.target.value)}
+                placeholder="Search messages..."
+                aria-label="Search messages"
+                className="min-h-[42px] w-full rounded-full border border-[var(--border)] bg-[var(--surface-2)] pl-10 pr-4 text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none transition focus:border-[var(--accent)] sm:text-sm"
+              />
+            </div>
+
+            {/* Clean underline Inbox | Requests tabs */}
             <div
               role="tablist"
               aria-label="Direct message folders"
-              className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
+              className="flex items-center gap-6"
             >
               <button
                 type="button"
@@ -761,13 +804,16 @@ export default function MessagesView({
                   setSubTab('inbox');
                   setSelectedPartnerId(inboxThreads[0]?.partnerId ?? null);
                 }}
-                className={`min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`relative min-h-[40px] pb-0.5 text-sm font-bold transition cursor-pointer ${
                   subTab === 'inbox'
-                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    ? 'text-[var(--text)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
                 Inbox ({inboxThreads.length})
+                {subTab === 'inbox' && (
+                  <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--text)]" />
+                )}
               </button>
               <button
                 type="button"
@@ -777,36 +823,43 @@ export default function MessagesView({
                   setSubTab('requests');
                   setSelectedPartnerId(requestThreads[0]?.partnerId ?? null);
                 }}
-                className={`min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`relative min-h-[40px] pb-0.5 text-sm font-bold transition cursor-pointer ${
                   subTab === 'requests'
-                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    ? 'text-[var(--text)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
                 Requests ({requestThreads.length})
+                {subTab === 'requests' && (
+                  <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--text)]" />
+                )}
               </button>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-[var(--border)]">
-            {visibleList.length === 0 ? (
-              <div className="p-6 text-center space-y-2">
+          <div className="flex-1 overflow-y-auto divide-y divide-[var(--border)] bg-[var(--bg)] md:bg-transparent">
+            {searchedList.length === 0 ? (
+              <div className="space-y-2 p-6 text-center">
                 <MessageCircle className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
-                <p className="text-xs font-bold text-[var(--text)]">
-                  {subTab === 'inbox'
-                    ? 'Your Inbox is empty'
-                    : 'No pending Message Requests'}
+                <p className="text-sm font-bold text-[var(--text)]">
+                  {inboxSearch.trim()
+                    ? 'No conversations found'
+                    : subTab === 'inbox'
+                      ? 'Your Inbox is empty'
+                      : 'No pending Message Requests'}
                 </p>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  {subTab === 'inbox'
-                    ? 'Tap Message on any member in Discover People to start chatting.'
-                    : "Messages from people you don't follow appear here first."}
+                <p className="text-xs text-[var(--text-muted)]">
+                  {inboxSearch.trim()
+                    ? 'Try a different @username or keyword.'
+                    : subTab === 'inbox'
+                      ? 'Tap Message on any member in Discover People to start chatting.'
+                      : "Messages from people you don't follow appear here first."}
                 </p>
-                {subTab === 'inbox' && onFindFriends && (
+                {!inboxSearch.trim() && subTab === 'inbox' && onFindFriends && (
                   <button
                     type="button"
                     onClick={onFindFriends}
-                    className="mt-1 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+                    className="mt-1 inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
                   >
                     <Users className="h-3.5 w-3.5" />
                     <span>Discover People</span>
@@ -814,12 +867,19 @@ export default function MessagesView({
                 )}
               </div>
             ) : (
-              visibleList.map((t) => {
+              searchedList.map((t) => {
                 const handle = t.partner?.username || 'member';
                 const active = t.partnerId === activePartnerId;
                 const presenceOpt =
                   PRESENCE_OPTIONS.find((p) => p.id === t.partner?.presence) ??
                   PRESENCE_OPTIONS[2];
+                const previewText =
+                  t.lastMessage?.media_type === 'image/gif'
+                    ? t.lastMessage.content || 'GIF'
+                    : t.lastMessage?.content ||
+                      (t.lastMessage?.media_url
+                        ? 'Sent an attachment'
+                        : 'Start conversation');
 
                 return (
                   <button
@@ -828,10 +888,11 @@ export default function MessagesView({
                     onClick={() => {
                       setSelectedPartnerId(t.partnerId);
                       setMobileShowThread(true);
+                      setGifPickerOpen(false);
                     }}
-                    className={`flex w-full items-center gap-3 p-3.5 text-left transition cursor-pointer ${
+                    className={`flex w-full items-center gap-3 px-4 py-3 text-left transition cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-soft)]/70'
+                        ? 'bg-[var(--accent-soft)]/60'
                         : 'hover:bg-[var(--surface-2)]/70'
                     }`}
                   >
@@ -840,42 +901,43 @@ export default function MessagesView({
                         avatarUrl={t.partner?.avatar_url}
                         avatarIcon={t.partner?.avatar_icon}
                         username={handle}
-                        size="md"
+                        size="3xl"
                       />
                       <span
-                        className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--surface)] ${presenceOpt.dotClass}`}
+                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full ring-2 ring-[var(--bg)] md:ring-[var(--surface)] ${presenceOpt.dotClass}`}
                       />
                     </span>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-xs font-extrabold text-[var(--text)]">
-                          @{handle}
-                        </span>
-                        {t.lastMessage && (
-                          <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
-                            {formatRelativeTime(
-                              t.lastMessage.created_at,
-                              nowMs
-                            )}
-                          </span>
-                        )}
-                      </div>
-                      <p className="truncate text-xs text-[var(--text-muted)]">
-                        {t.lastMessage?.content ||
-                          (t.lastMessage?.media_url
-                            ? 'Sent an attachment'
-                            : 'Start conversation')}
+                      <p className="truncate text-sm font-extrabold text-[var(--text)]">
+                        @{handle}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                        {previewText}
                       </p>
                     </div>
 
-                    {mutedPartners.has(t.partnerId) ? (
-                      <BellOff aria-label="Muted" className="h-4 w-4 text-[var(--text-muted)]" />
-                    ) : t.unreadCount > 0 && (
-                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-[var(--accent-contrast)]">
-                        {t.unreadCount}
-                      </span>
-                    )}
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      {t.lastMessage && (
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          {formatRelativeTime(t.lastMessage.created_at, nowMs)}
+                        </span>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        {mutedPartners.has(t.partnerId) && (
+                          <BellOff
+                            aria-label="Muted"
+                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                          />
+                        )}
+                        {t.unreadCount > 0 && (
+                          <span
+                            aria-label={`${t.unreadCount} unread`}
+                            className="h-2.5 w-2.5 rounded-full bg-blue-500"
+                          />
+                        )}
+                      </div>
+                    </div>
                   </button>
                 );
               })
@@ -883,10 +945,12 @@ export default function MessagesView({
           </div>
         </div>
 
-        {/* Right Pane: Active Conversation Thread */}
+        {/* Right Pane: Full-Screen Active Conversation Thread */}
         <div
-          className={`min-w-0 flex-col ${
-            mobileShowThread ? 'flex' : 'hidden md:flex'
+          className={`min-w-0 ${
+            mobileShowThread
+              ? 'fixed inset-0 z-50 flex h-[100dvh] flex-col bg-[var(--bg)] md:static md:h-auto md:z-auto'
+              : 'hidden flex-col md:flex'
           }`}
         >
           {!activePartnerId || !activeThread ? (
@@ -913,16 +977,19 @@ export default function MessagesView({
             </div>
           ) : (
             <>
-              {/* Thread Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-3">
-                <div className="flex items-center gap-2 min-w-0">
+              {/* Sticky Thread Header */}
+              <div className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)]/95 px-3 pb-2.5 pt-[env(safe-area-inset-top)] backdrop-blur-md md:bg-[var(--surface)]/95 md:px-4">
+                <div className="flex min-w-0 items-center gap-2">
                   <button
                     type="button"
                     aria-label="Back to conversations"
-                    onClick={() => setMobileShowThread(false)}
-                    className="md:hidden inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] cursor-pointer"
+                    onClick={() => {
+                      setMobileShowThread(false);
+                      setGifPickerOpen(false);
+                    }}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text)] transition hover:bg-[var(--surface-2)] md:hidden cursor-pointer"
                   >
-                    <ArrowLeft className="h-4 w-4" />
+                    <ArrowLeft className="h-5 w-5" />
                   </button>
 
                   <button
@@ -930,64 +997,78 @@ export default function MessagesView({
                     onClick={() =>
                       activePartner && onOpenUserPopup?.(activePartner.id)
                     }
-                    className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                    className="flex min-w-0 items-center gap-2.5 text-left cursor-pointer"
                   >
-                    <UserAvatar
-                      avatarUrl={activePartner?.avatar_url}
-                      avatarIcon={activePartner?.avatar_icon}
-                      username={activePartner?.username}
-                      size="sm"
-                    />
+                    <span className="relative shrink-0">
+                      <UserAvatar
+                        avatarUrl={activePartner?.avatar_url}
+                        avatarIcon={activePartner?.avatar_icon}
+                        username={activePartner?.username}
+                        size="md"
+                      />
+                      <span
+                        className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--bg)] md:ring-[var(--surface)] ${
+                          (PRESENCE_OPTIONS.find(
+                            (p) => p.id === activePartner?.presence
+                          ) ?? PRESENCE_OPTIONS[2]).dotClass
+                        }`}
+                      />
+                    </span>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-extrabold text-[var(--text)]">
                         @{activePartner?.username || 'member'}
                       </p>
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        {activeThread.access.isMutualFollow
-                          ? 'Mutuals · Media, voice & calls'
-                          : canSendRichMedia
-                            ? 'Accepted chat · Media, voice & calls'
-                            : activeThread.isIncomingRequest
-                              ? "Message request · You don't follow each other"
-                              : 'Text invite'}
+                      <p
+                        className={`truncate text-[11px] ${
+                          activePartner?.presence === 'online'
+                            ? 'font-semibold text-emerald-400'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {activePartner?.presence === 'online'
+                          ? 'Active now'
+                          : activePartner?.presence
+                            ? activePartner.presence.charAt(0).toUpperCase() +
+                              activePartner.presence.slice(1)
+                            : 'Offline'}
                       </p>
                     </div>
                   </button>
                 </div>
 
-                {/* Call Controls + Details + Block */}
-                <div className="flex items-center gap-1.5">
+                {/* Right-aligned Call, Video, Info (i) */}
+                <div className="flex shrink-0 items-center gap-1">
                   {canSendRichMedia && activePartner && (
                     <>
                       <button
                         type="button"
                         aria-label="Start voice call"
-                        title="Voice Call"
+                        title="Call"
                         onClick={() =>
                           setActiveCall({
                             mode: 'voice',
                             partner: activePartner,
                           })
                         }
-                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                        className="inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
                       >
-                        <Phone className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <Phone className="h-4 w-4" />
                         <span className="hidden sm:inline">Call</span>
                       </button>
 
                       <button
                         type="button"
                         aria-label="Start video call"
-                        title="Video Call"
+                        title="Video"
                         onClick={() =>
                           setActiveCall({
                             mode: 'video',
                             partner: activePartner,
                           })
                         }
-                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+                        className="inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
                       >
-                        <Video className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                        <Video className="h-4 w-4" />
                         <span className="hidden sm:inline">Video</span>
                       </button>
                     </>
@@ -997,26 +1078,14 @@ export default function MessagesView({
                     <button
                       type="button"
                       aria-label="Conversation details"
-                      title="Friend Details"
+                      title="Info"
                       onClick={() => {
                         setThreadSearch('');
                         setDetailsOpen(true);
                       }}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
                     >
                       <Info className="h-4 w-4" />
-                    </button>
-                  )}
-
-                  {activePartner && (
-                    <button
-                      type="button"
-                      aria-label={`Block @${activePartner.username}`}
-                      title={`Block @${activePartner.username}`}
-                      onClick={() => setConfirmBlockPartner(activePartner)}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-                    >
-                      <ShieldBan className="h-4 w-4" />
                     </button>
                   )}
                 </div>
@@ -1054,7 +1123,7 @@ export default function MessagesView({
               {/* Message Bubbles */}
               <div
                 ref={messageListRef}
-                className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[420px]"
+                className="flex-1 overflow-y-auto px-3.5 py-4 space-y-2.5"
               >
                 {activeThread.messages.length === 0 ? (
                   <p className="py-10 text-center text-xs text-[var(--text-muted)]">
@@ -1064,6 +1133,14 @@ export default function MessagesView({
                   activeThread.messages.map((m) => {
                     const mine = m.sender_id === currentUserId;
                     const isStarred = starredMessageIds.has(m.id);
+                    const isGifMessage = Boolean(
+                      m.media_url &&
+                        (m.media_type === 'image/gif' ||
+                          /\.gif(?:[?#]|$)/i.test(m.media_url))
+                    );
+                    const bubbleTone = mine
+                      ? 'rounded-br-md bg-blue-600 text-white'
+                      : 'rounded-bl-md border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]';
                     return (
                       <div
                         key={m.id}
@@ -1071,60 +1148,78 @@ export default function MessagesView({
                           mine ? 'items-end' : 'items-start'
                         }`}
                       >
-                        <div
-                          className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 ${
-                            mine
-                              ? 'rounded-br-md bg-blue-600 text-white'
-                              : 'rounded-bl-md border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
-                          }`}
-                        >
-                          {m.content && (
+                        {m.content && (
+                          <div
+                            className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm ${bubbleTone}`}
+                          >
                             <p className="whitespace-pre-wrap break-words leading-relaxed">
                               {m.content}
                             </p>
-                          )}
+                          </div>
+                        )}
 
-                          {m.media_url && m.media_type?.startsWith('image/') && (
-                            // eslint-disable-next-line @next/next/no-img-element
+                        {m.media_url && isGifMessage && (
+                          <div
+                            className={`overflow-hidden rounded-2xl border ${
+                              mine
+                                ? 'border-blue-500/40'
+                                : 'border-[var(--border)]'
+                            } ${m.content ? 'mt-2' : ''}`}
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                               src={m.media_url}
-                              alt="Chat attachment"
-                              className="max-h-56 rounded-xl object-contain"
+                              alt="GIF"
+                              className="block h-auto max-h-64 w-auto max-w-full object-contain"
                             />
-                          )}
+                          </div>
+                        )}
 
-                          {m.media_url && m.media_type?.startsWith('video/') && (
-                            <video
-                              src={m.media_url}
-                              controls
-                              playsInline
-                              className="max-h-56 rounded-xl bg-black object-contain"
-                            />
-                          )}
-
-                          {m.media_url && m.media_type?.startsWith('audio/') && (
-                            <audio
-                              controls
-                              src={m.media_url}
-                              className="h-9 w-52 max-w-full"
-                            />
-                          )}
-
-                          {m.media_url &&
-                            !m.media_type?.startsWith('image/') &&
-                            !m.media_type?.startsWith('video/') &&
-                            !m.media_type?.startsWith('audio/') && (
-                              <a
-                                href={m.media_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-black/20 px-2.5 py-1 text-xs font-bold underline"
-                              >
-                                <Download className="h-3.5 w-3.5" />
-                                <span>Open file</span>
-                              </a>
+                        {m.media_url && !isGifMessage && (
+                          <div
+                            className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 ${bubbleTone}`}
+                          >
+                            {m.media_type?.startsWith('image/') && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={m.media_url}
+                                alt="Chat attachment"
+                                className="max-h-56 rounded-xl object-contain"
+                              />
                             )}
-                        </div>
+
+                            {m.media_type?.startsWith('video/') && (
+                              <video
+                                src={m.media_url}
+                                controls
+                                playsInline
+                                className="max-h-56 rounded-xl bg-black object-contain"
+                              />
+                            )}
+
+                            {m.media_type?.startsWith('audio/') && (
+                              <audio
+                                controls
+                                src={m.media_url}
+                                className="h-9 w-52 max-w-full"
+                              />
+                            )}
+
+                            {!m.media_type?.startsWith('image/') &&
+                              !m.media_type?.startsWith('video/') &&
+                              !m.media_type?.startsWith('audio/') && (
+                                <a
+                                  href={m.media_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-black/20 px-2.5 py-1 text-xs font-bold underline"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  <span>Open file</span>
+                                </a>
+                              )}
+                          </div>
+                        )}
 
                         <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
                           <button
@@ -1165,7 +1260,7 @@ export default function MessagesView({
               {activeThread.isIncomingRequest ? (
                 <div
                   data-testid="dm-request-action-bar"
-                  className="border-t border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5"
+                  className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-3.5 pt-3 space-y-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:bg-[var(--surface)]"
                 >
                   <p className="text-center text-[11px] text-[var(--text-muted)]">
                     Accept message request from{' '}
@@ -1205,7 +1300,7 @@ export default function MessagesView({
               ) : activeThread.access.outgoingInvitePending ? (
                 <div
                   data-testid="dm-invite-pending-notice"
-                  className="border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center"
+                  className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3.5 text-center pb-[max(0.875rem,env(safe-area-inset-bottom))] md:bg-[var(--surface)]"
                 >
                   <p className="text-xs font-semibold text-[var(--text-muted)]">
                     Message request sent — you can chat freely once @
@@ -1218,69 +1313,93 @@ export default function MessagesView({
                     e.preventDefault();
                     void sendDirectMessage({ text: draft });
                   }}
-                  className="border-t border-[var(--border)] bg-[var(--surface)] p-3 flex items-center gap-2"
+                  className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:bg-[var(--surface)]"
                 >
-                  {canSendRichMedia && (
-                    <>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        onChange={(e) => void handleAttachmentUpload(e)}
-                        className="hidden"
-                      />
+                  <div className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1.5 shadow-xs">
+                    {canSendRichMedia && (
+                      <>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          onChange={(e) => void handleAttachmentUpload(e)}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          aria-label="Attach photo, video, or file"
+                          disabled={uploadingMedia || recordingAudio}
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--surface)] hover:text-[var(--text)] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Paperclip className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      aria-label={
+                        canSendRichMedia
+                          ? 'Open GIF picker'
+                          : 'GIFs locked until message request is accepted'
+                      }
+                      title={
+                        canSendRichMedia
+                          ? 'Send a GIF'
+                          : 'GIFs unlock once your message request is accepted'
+                      }
+                      disabled={
+                        !canSendRichMedia || uploadingMedia || recordingAudio
+                      }
+                      onClick={() => setGifPickerOpen(true)}
+                      className="inline-flex h-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[11px] font-extrabold tracking-wide text-[var(--text)] transition hover:border-[var(--accent)] disabled:opacity-40 disabled:hover:border-[var(--border)] cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      GIF
+                    </button>
+
+                    <input
+                      type="text"
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      placeholder={
+                        activeThread.access.shouldSendAsRequest
+                          ? `Send 1 message invite to @${activePartner?.username || 'member'}...`
+                          : 'Message...'
+                      }
+                      aria-label="Message"
+                      className="min-h-[38px] min-w-0 flex-1 bg-transparent px-1.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
+                    />
+
+                    {recordingAudio ? (
                       <button
                         type="button"
-                        aria-label="Attach photo, video, or file"
-                        disabled={uploadingMedia || recordingAudio}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
+                        onClick={stopAudioNote}
+                        className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
                       >
-                        <Paperclip className="h-4 w-4" />
+                        <Square className="h-3.5 w-3.5" />
+                        <span>{audioSeconds}s</span>
                       </button>
+                    ) : canSendRichMedia ? (
+                      <button
+                        type="button"
+                        aria-label="Record voice message"
+                        disabled={uploadingMedia}
+                        onClick={() => void startAudioNote()}
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--surface)] hover:text-[var(--text)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Mic className="h-4 w-4" />
+                      </button>
+                    ) : null}
 
-                      {recordingAudio ? (
-                        <button
-                          type="button"
-                          onClick={stopAudioNote}
-                          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer"
-                        >
-                          <Square className="h-3.5 w-3.5" />
-                          <span>{audioSeconds}s</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          aria-label="Record voice message"
-                          disabled={uploadingMedia}
-                          onClick={() => void startAudioNote()}
-                          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
-                        >
-                          <Mic className="h-4 w-4" />
-                        </button>
-                      )}
-                    </>
-                  )}
-
-                  <input
-                    type="text"
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    placeholder={
-                      activeThread.access.shouldSendAsRequest
-                        ? `Send 1 message invite to @${activePartner?.username || 'member'}…`
-                        : `Message @${activePartner?.username || 'member'}…`
-                    }
-                    className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-xs sm:text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                  />
-
-                  <button
-                    type="submit"
-                    disabled={sending || uploadingMedia || !draft.trim()}
-                    aria-label="Send message"
-                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
-                  >
-                    <Send className="h-4 w-4" />
-                  </button>
+                    <button
+                      type="submit"
+                      disabled={sending || uploadingMedia || !draft.trim()}
+                      aria-label="Send message"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white transition hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  </div>
                 </form>
               )}
             </>
@@ -1489,8 +1608,33 @@ export default function MessagesView({
                 );
               })()}
             </div>
+
+            {activePartner && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = activePartner;
+                  setDetailsOpen(false);
+                  setConfirmBlockPartner(target);
+                }}
+                className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 text-xs font-bold text-[var(--danger)] transition hover:bg-rose-500/15 cursor-pointer"
+              >
+                <ShieldBan className="h-4 w-4" />
+                <span>Block @{activePartner.username}</span>
+              </button>
+            )}
           </div>
         </div>
+      )}
+
+      {/* Unified GIPHY GIF Picker Sheet */}
+      {gifPickerOpen && canSendRichMedia && activePartnerId && (
+        <GifPickerSheet
+          open={gifPickerOpen}
+          onClose={() => setGifPickerOpen(false)}
+          onSelectGif={(gifUrl) => void handleSelectGif(gifUrl)}
+          actionLabel="Send"
+        />
       )}
 
       {/* In-Page Block Confirmation Modal */}

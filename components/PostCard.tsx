@@ -19,7 +19,6 @@ import {
   Pin,
   Send,
   ShieldBan,
-  Sparkles,
   Star,
   ThumbsUp,
   Trash2,
@@ -27,12 +26,12 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
+import GifPickerSheet from '@/components/GifPickerSheet';
 import UserAvatar from '@/components/UserAvatar';
 import {
   extractHashtags,
   extractMentions,
   formatRelativeTime,
-  STARTER_GIFS,
   tokenizeRichText,
 } from '@/lib/feed-utils';
 import { formatBytes } from '@/lib/media';
@@ -219,7 +218,6 @@ export default function PostCard({
   const [commentText, setCommentText] = useState('');
   const [commentGifPicker, setCommentGifPicker] = useState(false);
   const [commentGifUrl, setCommentGifUrl] = useState<string | null>(null);
-  const [customCommentGif, setCustomCommentGif] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
 
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
@@ -1362,56 +1360,6 @@ export default function PostCard({
             </div>
           )}
 
-          {/* Comment GIF Picker */}
-          {commentGifPicker && (
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2">
-              <div className="grid grid-cols-3 gap-1.5">
-                {STARTER_GIFS.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => {
-                      setCommentGifUrl(g.url);
-                      setCommentGifPicker(false);
-                    }}
-                    className="overflow-hidden rounded-lg border border-[var(--border)] hover:border-[var(--accent)] cursor-pointer"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={g.url}
-                      alt={g.label}
-                      className="h-14 w-full object-cover"
-                    />
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-1.5">
-                <input
-                  type="url"
-                  value={customCommentGif}
-                  onChange={(e) => setCustomCommentGif(e.target.value)}
-                  placeholder="Or paste https://...gif URL"
-                  className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (customCommentGif.trim().startsWith('https://')) {
-                      setCommentGifUrl(customCommentGif.trim());
-                      setCustomCommentGif('');
-                      setCommentGifPicker(false);
-                    } else {
-                      onNotify('GIF URL must start with https://', 'error');
-                    }
-                  }}
-                  className="min-h-[36px] rounded-lg bg-[var(--accent-soft)] px-2.5 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
-                >
-                  Attach
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* New Comment Form */}
           <form
             onSubmit={(e) => void handleSendComment(e)}
@@ -1421,10 +1369,9 @@ export default function PostCard({
               type="button"
               title="Add GIF"
               aria-label="Add GIF to comment"
-              onClick={() => setCommentGifPicker((prev) => !prev)}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer"
+              onClick={() => setCommentGifPicker(true)}
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[11px] font-extrabold tracking-wide text-[var(--text)] transition hover:border-[var(--accent)] cursor-pointer"
             >
-              <Sparkles className="h-3.5 w-3.5" />
               <span>GIF</span>
             </button>
             <input
@@ -1445,6 +1392,16 @@ export default function PostCard({
           </form>
         </div>
       )}
+
+      <GifPickerSheet
+        open={commentGifPicker}
+        onClose={() => setCommentGifPicker(false)}
+        onSelectGif={(gifUrl) => {
+          setCommentGifUrl(gifUrl);
+          setCommentGifPicker(false);
+        }}
+        actionLabel="Use"
+      />
 
       {/* In-Page Delete Post Modal */}
       {confirmDeleteModal && (

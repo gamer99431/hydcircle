@@ -32,6 +32,11 @@ const nextConfig: NextConfig = {
             key: 'Permissions-Policy',
             value: 'camera=(self), microphone=(self), geolocation=(), payment=()',
           },
+          {
+            key: 'Content-Security-Policy',
+            value:
+              "img-src 'self' data: blob: https: https://*.giphy.com;",
+          },
         ],
       },
       {
