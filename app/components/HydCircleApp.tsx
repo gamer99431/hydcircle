@@ -47,6 +47,7 @@ import ProfileView from '@/components/ProfileView';
 import { FeedSkeleton } from '@/components/Skeletons';
 import { DEFAULT_CHANNELS, DEFAULT_CITY } from '@/lib/constants';
 import { isProfileComplete } from '@/lib/auth-providers';
+import { mergeMessages, upsertMessage } from '@/lib/message-sync';
 import { scorePostForYou } from '@/lib/feed-utils';
 import { canViewAuthorContent, deriveFollowSets } from '@/lib/follows';
 import {
@@ -58,6 +59,7 @@ import {
 } from '@/lib/preview-fixtures';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
+import { useMessageRealtimeSync } from '@/lib/use-message-sync';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type {
   Channel,
@@ -226,6 +228,13 @@ export default function HydCircleApp({
   const [nowMs, setNowMs] = useState(() => 1798300000000);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  useMessageRealtimeSync({
+    userId: user.id,
+    enabled: !isLocalPreview && !profile.is_suspended,
+    pollingActive: activeTab === 'messages',
+    setMessages,
+  });
+
   const notify = useCallback(
     (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -348,7 +357,9 @@ export default function HydCircleApp({
     if (rsvpsRes.data) setMeetupRsvps(rsvpsRes.data as MeetupRsvp[]);
     if (commentsRes.data) setComments(commentsRes.data as Comment[]);
     if (followsRes.data) setFollows(followsRes.data as Follow[]);
-    if (messagesRes.data) setMessages(messagesRes.data as Message[]);
+    if (messagesRes.data) {
+      setMessages((prev) => mergeMessages(prev, messagesRes.data as Message[]));
+    }
     if (blocksRes.data) {
       setBlockedIds(
         (blocksRes.data as { blocked_id: string }[]).map((b) => b.blocked_id)
@@ -402,11 +413,6 @@ export default function HydCircleApp({
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'follows' },
-        () => void fetchCommunityData()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'messages' },
         () => void fetchCommunityData()
       )
       .on(
@@ -1536,11 +1542,12 @@ export default function HydCircleApp({
             initialPartnerId={selectedDmPartnerId}
             nowMs={nowMs}
             isLocalPreview={isLocalPreview}
-            onMessageSent={(msg) => setMessages((prev) => [...prev, msg])}
-            onMessagesUpdated={(updatedList) => {
-              const map = new Map(updatedList.map((u) => [u.id, u]));
-              setMessages((prev) => prev.map((m) => map.get(m.id) ?? m));
-            }}
+            onMessageSent={(msg) =>
+              setMessages((prev) => upsertMessage(prev, msg))
+            }
+            onMessagesUpdated={(updatedList) =>
+              setMessages((prev) => mergeMessages(prev, updatedList))
+            }
             onMessagesRemovedForPartner={(partnerId) =>
               setMessages((prev) =>
                 prev.filter(

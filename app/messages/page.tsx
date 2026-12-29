@@ -9,6 +9,7 @@ import ThemeToggle from '@/components/ThemeToggle';
 import MessagesView from '@/components/MessagesView';
 import { MessagesSkeleton } from '@/components/Skeletons';
 import { isProfileComplete } from '@/lib/auth-providers';
+import { mergeMessages, upsertMessage } from '@/lib/message-sync';
 import {
   isPreviewShellAllowed,
   LOCAL_PREVIEW_FOLLOWS,
@@ -17,6 +18,7 @@ import {
   LOCAL_PREVIEW_PROFILE,
 } from '@/lib/preview-fixtures';
 import { supabase } from '@/lib/supabase';
+import { useMessageRealtimeSync } from '@/lib/use-message-sync';
 import type {
   Follow,
   Message,
@@ -42,6 +44,13 @@ export default function StandaloneMessagesPage() {
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
   const [nowMs, setNowMs] = useState(() => 1798300000000);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  useMessageRealtimeSync({
+    userId: profile?.id ?? '',
+    enabled: Boolean(profile) && !isLocalPreview && !profile?.is_suspended,
+    pollingActive: true,
+    setMessages,
+  });
 
   const notify = useCallback(
     (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
@@ -96,7 +105,7 @@ export default function StandaloneMessagesPage() {
       setPublicProfiles(profilesRes.data as PublicProfile[]);
     }
     if (msgsRes.data) {
-      setMessages(msgsRes.data as Message[]);
+      setMessages((prev) => mergeMessages(prev, msgsRes.data as Message[]));
     }
     if (followsRes.data) {
       setFollows(followsRes.data as Follow[]);
@@ -151,11 +160,6 @@ export default function StandaloneMessagesPage() {
     const uid = profile.id;
     const ch = supabase
       .channel('hydcircle-standalone-messages')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'messages' },
-        () => void loadMessagesData(uid)
-      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'follows' },
@@ -213,11 +217,12 @@ export default function StandaloneMessagesPage() {
                 isLocalPreview ? '/?preview_shell=1&tab=people' : '/?tab=people'
               )
             }
-            onMessageSent={(msg) => setMessages((prev) => [...prev, msg])}
-            onMessagesUpdated={(updatedList) => {
-              const map = new Map(updatedList.map((u) => [u.id, u]));
-              setMessages((prev) => prev.map((m) => map.get(m.id) ?? m));
-            }}
+            onMessageSent={(msg) =>
+              setMessages((prev) => upsertMessage(prev, msg))
+            }
+            onMessagesUpdated={(updatedList) =>
+              setMessages((prev) => mergeMessages(prev, updatedList))
+            }
             onMessagesRemovedForPartner={(partnerId) =>
               setMessages((prev) =>
                 prev.filter(

@@ -1570,6 +1570,10 @@ create policy "Users delete own hydcircle media"
 -- ============================================================================
 -- 6. SUPABASE REALTIME PUBLICATION
 -- ============================================================================
+-- Full replica identity gives UPDATE/DELETE Realtime payloads all columns so
+-- sender_id/recipient_id filters and read receipts work reliably.
+alter table public.messages replica identity full;
+
 do $$
 declare
   tbl text;

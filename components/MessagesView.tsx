@@ -306,16 +306,38 @@ export default function MessagesView({
         void supabase
           .from('messages')
           .update({ read_at: readIso })
-          .in('id', ids);
+          .in('id', ids)
+          .then(({ error }) => {
+            if (error) onNotify(error.message, 'error');
+          });
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeThread, currentUserId, isLocalPreview, mobileShowThread, onMessagesUpdated]);
+  }, [
+    activeThread,
+    currentUserId,
+    isLocalPreview,
+    mobileShowThread,
+    onMessagesUpdated,
+    onNotify,
+  ]);
+
+  const lastThreadMessage =
+    activeThread && activeThread.messages.length > 0
+      ? activeThread.messages[activeThread.messages.length - 1]
+      : null;
+  const lastThreadMessageKey = lastThreadMessage
+    ? `${lastThreadMessage.id}:${lastThreadMessage.created_at}:${lastThreadMessage.media_url ?? ''}`
+    : '';
 
   useEffect(() => {
     const list = messageListRef.current;
-    if (list) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
-  }, [activePartnerId, activeThread?.messages.length, mobileShowThread]);
+    if (!list) return;
+    const frame = window.requestAnimationFrame(() => {
+      list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activePartnerId, lastThreadMessageKey, mobileShowThread]);
 
   useEffect(() => {
     if (!recordingAudio) return;
