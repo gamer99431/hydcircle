@@ -1,8 +1,5 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { BRAND_GLYPHS } from '@/lib/constants';
-
 type BrandSize = 'sm' | 'md' | 'lg';
 
 interface BrandMarkProps {
@@ -15,40 +12,27 @@ interface BrandMarkProps {
 const SIZE_CLASSES: Record<
   BrandSize,
   {
-    orbitBox: string;
-    innerBox: string;
-    textGlyph: string;
-    emojiGlyph: string;
+    box: string;
     wordmark: string;
   }
 > = {
   sm: {
-    orbitBox: 'w-9 h-9',
-    innerBox: 'w-6.5 h-6.5 rounded-lg',
-    textGlyph: 'text-[10px]',
-    emojiGlyph: 'text-[13px]',
+    box: 'w-8 h-8 rounded-[9px]',
     wordmark: 'text-sm',
   },
   md: {
-    orbitBox: 'w-10 h-10',
-    innerBox: 'w-7 h-7 rounded-lg',
-    textGlyph: 'text-[11px]',
-    emojiGlyph: 'text-[14px]',
+    box: 'w-9 h-9 rounded-[10px]',
     wordmark: 'text-base',
   },
   lg: {
-    orbitBox: 'w-12 h-12',
-    innerBox: 'w-8.5 h-8.5 rounded-xl',
-    textGlyph: 'text-xs',
-    emojiGlyph: 'text-base',
+    box: 'w-11 h-11 rounded-[12px]',
     wordmark: 'text-xl',
   },
 };
 
 /**
- * Fixed-dimension animated HydCircle emblem:
- * - Orbiting dashed accent ring with glowing amber dot.
- * - Smoothly cycles through ['HC', '💻', '🍛', '🤝', '☕', '🎮'] with zero layout shift.
+ * Canonical Radar Pulse brand emblem — locked identically on both Dark & Light themes:
+ * solid #000000 rounded square, crisp #FFFFFF concentric arcs, and #2563EB live pulse dot.
  */
 export function BrandMark({
   onClick,
@@ -56,63 +40,46 @@ export function BrandMark({
   showWordmark = true,
   className = '',
 }: BrandMarkProps) {
-  const [glyphIdx, setGlyphIdx] = useState(0);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setGlyphIdx((prev) => (prev + 1) % BRAND_GLYPHS.length);
-    }, 2400);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const glyph = BRAND_GLYPHS[glyphIdx];
-  const isHcText = glyph === 'HC';
   const dims = SIZE_CLASSES[size];
 
   const content = (
     <>
       <span
-        className={`relative ${dims.orbitBox} shrink-0 inline-flex items-center justify-center animate-hc-float`}
+        className={`relative ${dims.box} shrink-0 inline-flex items-center justify-center overflow-hidden bg-[#000000] ring-1 ring-white/15`}
         aria-hidden="true"
       >
-        {/* Rotating dashed orbit ring + amber satellite */}
-        <span
-          className="absolute inset-0 rounded-full border border-dashed animate-hc-orbit pointer-events-none"
-          style={{ borderColor: 'color-mix(in srgb, var(--accent) 60%, transparent)' }}
+        <svg
+          viewBox="0 0 128 128"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className="h-full w-full"
         >
-          <span
-            className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full"
-            style={{
-              backgroundColor: 'var(--accent)',
-              boxShadow:
-                '0 0 8px color-mix(in srgb, var(--accent) 70%, transparent)',
-            }}
+          <rect width="128" height="128" fill="#000000" />
+          <path
+            d="M 103.5 55.2 A 40 40 0 1 1 72.8 24.5"
+            stroke="#FFFFFF"
+            strokeWidth="7.5"
+            strokeLinecap="round"
           />
-        </span>
-
-        {/* Fixed-size inner HC square */}
-        <span
-          className={`relative ${dims.innerBox} shrink-0 inline-flex items-center justify-center text-[var(--accent-contrast)] font-black select-none shadow-xs overflow-hidden`}
-          style={{
-            background:
-              'linear-gradient(135deg, var(--accent), var(--brand-end))',
-          }}
-        >
-          <span
-            key={glyphIdx}
-            data-testid="brand-glyph"
-            className={`animate-hc-glyph-pop leading-none ${
-              isHcText ? `${dims.textGlyph} tracking-tighter` : dims.emojiGlyph
-            }`}
-          >
-            {glyph}
-          </span>
-        </span>
+          <path
+            d="M 90.2 58.6 A 27 27 0 1 1 69.4 37.8"
+            stroke="#FFFFFF"
+            strokeWidth="7.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 77.1 61.9 A 14 14 0 1 1 66.1 50.9"
+            stroke="#FFFFFF"
+            strokeWidth="7.5"
+            strokeLinecap="round"
+          />
+          <circle cx="92" cy="36" r="9.5" fill="#2563EB" />
+        </svg>
       </span>
 
       {showWordmark && (
         <span
-          className={`hc-wordmark-gradient font-extrabold ${dims.wordmark} tracking-tight leading-none select-none`}
+          className={`font-extrabold ${dims.wordmark} tracking-tight leading-none text-[var(--text)] select-none`}
         >
           HydCircle
         </span>

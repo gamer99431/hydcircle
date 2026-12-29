@@ -1,5 +1,7 @@
-const CACHE_NAME = 'hydcircle-v2-static-v1';
+const CACHE_NAME = 'hydcircle-v2-static-v2';
 const PRECACHE_URLS = [
+  '/hydcircle-mark.svg',
+  '/icons/apple-touch-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-512-maskable.png',

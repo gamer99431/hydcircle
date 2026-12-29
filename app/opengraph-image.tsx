@@ -43,21 +43,45 @@ export default function OpenGraphImage() {
           >
             <div
               style={{
-                width: '76px',
-                height: '76px',
-                borderRadius: '22px',
-                background: 'linear-gradient(135deg, #ffffff 0%, #d4d4d8 100%)',
+                width: '78px',
+                height: '78px',
+                borderRadius: '20px',
+                background: '#000000',
+                border: '2px solid rgba(255, 255, 255, 0.16)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '34px',
-                fontWeight: 900,
-                letterSpacing: '-1px',
-                color: '#000000',
-                boxShadow: '0 14px 32px rgba(255, 255, 255, 0.14)',
+                boxShadow: '0 14px 32px rgba(0, 0, 0, 0.5)',
               }}
             >
-              HC
+              <svg
+                width="74"
+                height="74"
+                viewBox="0 0 128 128"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <rect width="128" height="128" rx="22" fill="#000000" />
+                <path
+                  d="M 103.5 55.2 A 40 40 0 1 1 72.8 24.5"
+                  stroke="#FFFFFF"
+                  strokeWidth="7.5"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 90.2 58.6 A 27 27 0 1 1 69.4 37.8"
+                  stroke="#FFFFFF"
+                  strokeWidth="7.5"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 77.1 61.9 A 14 14 0 1 1 66.1 50.9"
+                  stroke="#FFFFFF"
+                  strokeWidth="7.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="92" cy="36" r="9.5" fill="#2563EB" />
+              </svg>
             </div>
             <div
               style={{
