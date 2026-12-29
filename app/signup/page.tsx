@@ -21,9 +21,10 @@ import ThemeToggle from '@/components/ThemeToggle';
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons';
 import FirebasePhoneAuth from '@/components/auth/FirebasePhoneAuth';
 import ProfileOnboarding from '@/components/auth/ProfileOnboarding';
+import StartingCityPicker from '@/components/StartingCityPicker';
 import AvatarPicker from '@/components/AvatarPicker';
 import UserAvatar from '@/components/UserAvatar';
-import { ANIME_AVATARS, GENDER_OPTIONS, INTERESTS } from '@/lib/constants';
+import { ANIME_AVATARS, DEFAULT_CITY, GENDER_OPTIONS, INTERESTS } from '@/lib/constants';
 import {
   isProfileComplete,
   sanitizeInternalRedirect,
@@ -59,6 +60,7 @@ function SignupContent() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [username, setUsername] = useState('');
+  const [startingCity, setStartingCity] = useState(DEFAULT_CITY);
   const [fullName, setFullName] = useState('');
   const [dob, setDob] = useState(''); // Empty default DOB
   const [gender, setGender] = useState<string>(GENDER_OPTIONS[0]);
@@ -245,7 +247,7 @@ function SignupContent() {
     }
 
     if (selectedInterests.length < 1) {
-      setFormError('Pick at least 1 Hyderabad interest.');
+      setFormError('Pick at least 1 interest.');
       return;
     }
 
@@ -260,6 +262,8 @@ function SignupContent() {
           full_name: fullName.trim(),
           dob,
           gender,
+          active_city: startingCity,
+          joined_cities: [startingCity],
           interests: selectedInterests,
           avatar_url: selectedAvatarUrl,
           avatar_icon: selectedAvatarIcon,
@@ -287,6 +291,8 @@ function SignupContent() {
           auth_provider: 'email',
           avatar_url: selectedAvatarUrl,
           avatar_icon: selectedAvatarIcon,
+          active_city: startingCity,
+          joined_cities: [startingCity],
           interests: selectedInterests,
           profile_completed: true,
           presence: 'online',
@@ -410,7 +416,7 @@ function SignupContent() {
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
                 {mode === 'login'
                   ? 'Welcome back to HydCircle'
-                  : 'Join Hyderabad on HydCircle'}
+                  : 'Join your city on HydCircle'}
               </h1>
               <p className="mt-1 text-sm text-[var(--text-muted)]">
                 {mode === 'login'
@@ -658,6 +664,7 @@ function SignupContent() {
                   onSubmit={(e) => void handleEmailSignUp(e)}
                   className="space-y-4"
                 >
+                  <StartingCityPicker value={startingCity} onChange={setStartingCity} />
                   {/* Choose or Customize Male/Female Modern Anime Avatar */}
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
@@ -813,11 +820,11 @@ function SignupContent() {
                     </div>
                   </div>
 
-                  {/* Hyderabad Interests */}
+                  {/* City Interests */}
                   <div>
                     <div className="mb-1.5 flex items-center justify-between">
                       <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                        Hyderabad Interests (pick 1+)
+                        City Interests (pick 1+)
                       </label>
                       <span className="text-xs font-semibold text-[var(--accent-text)]">
                         {selectedInterests.length} picked

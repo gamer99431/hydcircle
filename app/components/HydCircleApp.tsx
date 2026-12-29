@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { User } from '@supabase/supabase-js';
@@ -18,6 +18,8 @@ import {
   Infinity as InfinityIcon,
   LogOut,
   MessageCircle,
+  MapPin,
+  ChevronDown,
   Mic,
   Plus,
   Search,
@@ -29,6 +31,9 @@ import {
   X,
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
+import CitySwitcherModal from '@/components/CitySwitcherModal';
+import { inCity, inFeed, joinedCities } from '@/lib/cities';
+import { useCityDirectory } from '@/lib/use-city-directory';
 import ThemeToggle from '@/components/ThemeToggle';
 import UserAvatar from '@/components/UserAvatar';
 import Composer from '@/components/Composer';
@@ -40,7 +45,7 @@ import UserPopups from '@/components/UserPopups';
 import MessagesView from '@/components/MessagesView';
 import ProfileView from '@/components/ProfileView';
 import { FeedSkeleton } from '@/components/Skeletons';
-import { DEFAULT_CHANNELS } from '@/lib/constants';
+import { DEFAULT_CHANNELS, DEFAULT_CITY } from '@/lib/constants';
 import { isProfileComplete } from '@/lib/auth-providers';
 import { scorePostForYou } from '@/lib/feed-utils';
 import {
@@ -55,6 +60,7 @@ import { supabase } from '@/lib/supabase';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type {
   Channel,
+  City,
   Comment,
   Friendship,
   MeetupRsvp,
@@ -142,7 +148,20 @@ export default function HydCircleApp({
   const [profile, setProfile] = useState<Profile>(initialProfile);
   const [activeTab, setActiveTab] = useState<AppTabId>('public');
   const [feedSort, setFeedSort] = useState<'for_you' | 'latest'>('for_you');
-  const [activeChannel, setActiveChannel] = useState<string | null>(null);
+  const [citySheetOpen, setCitySheetOpen] = useState(false);
+  const [pendingCity, setPendingCity] = useState<string | null>(null);
+  const switchingCity = useRef(false);
+  const feedRequest = useRef(0);
+  const storedCity = profile.active_city ?? DEFAULT_CITY;
+  const activeCity = pendingCity ?? storedCity;
+  const directory = useCityDirectory(isLocalPreview);
+  const city = directory.cities.find(item => item.slug === activeCity);
+  const cityName = city?.name ?? (activeCity === DEFAULT_CITY ? 'Hyderabad' : activeCity);
+  const [channelFilter, setChannelFilter] = useState<{ city: string; slug: string } | null>(null);
+  const activeChannel = channelFilter?.city === activeCity ? channelFilter.slug : null;
+  function setActiveChannel(slug: string | null) {
+    setChannelFilter(slug ? { city: activeCity, slug } : null);
+  }
   const [searchQuery, setSearchQuery] = useState('');
 
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
@@ -156,7 +175,8 @@ export default function HydCircleApp({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [channels, setChannels] = useState<Channel[]>(() =>
-    DEFAULT_CHANNELS.map((c, idx) => ({
+    (isLocalPreview ? DEFAULT_CHANNELS : []).map((c, idx) => ({
+      city_slug: DEFAULT_CITY,
       id: `seed-${idx}`,
       slug: c.slug,
       name: c.name,
@@ -251,13 +271,17 @@ export default function HydCircleApp({
       return;
     }
 
+    if (switchingCity.current) return;
+    const generation = ++feedRequest.current;
     setLoadingFeed(true);
     const nowIso = new Date().toISOString();
     const [
       meRes,
       channelsRes,
       profilesRes,
-      postsRes,
+      publicPostsRes,
+      privatePostsRes,
+      ownPostsRes,
       storiesRes,
       likesRes,
       votesRes,
@@ -268,16 +292,19 @@ export default function HydCircleApp({
       blocksRes,
     ] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
-      supabase.from('channels').select('*').order('slug', { ascending: true }),
+      supabase.from('channels').select('*').eq('city_slug', storedCity).order('slug', { ascending: true }),
       supabase.from('public_profiles').select('*'),
       supabase
         .from('posts')
-        .select('*')
+        .select('*').eq('visibility', 'public').eq('city_slug', storedCity)
         .order('created_at', { ascending: false })
         .limit(120),
+      supabase.from('posts').select('*').eq('visibility', 'private').order('created_at', { ascending: false }).limit(120),
+      supabase.from('posts').select('*').eq('author_id', user.id).order('created_at', { ascending: false }).limit(120),
       supabase
         .from('stories')
         .select('*')
+        .or(`visibility.eq.private,and(visibility.eq.public,city_slug.eq.${storedCity})`)
         .gt('expires_at', nowIso)
         .order('created_at', { ascending: true }),
       supabase.from('post_likes').select('*'),
@@ -299,12 +326,21 @@ export default function HydCircleApp({
       supabase.from('blocks').select('*').eq('blocker_id', user.id),
     ]);
 
-    if (meRes.data) setProfile(meRes.data as Profile);
-    if (channelsRes.data && channelsRes.data.length > 0) {
+    if (generation !== feedRequest.current) return;
+    if (meRes.data) {
+      if (meRes.data.active_city !== storedCity) setChannelFilter(null);
+      setProfile(meRes.data as Profile);
+    }
+    if (channelsRes.data) {
       setChannels(channelsRes.data as Channel[]);
     }
     if (profilesRes.data) setPublicProfiles(profilesRes.data as PublicProfile[]);
-    if (postsRes.data) setPosts(postsRes.data as Post[]);
+    const feedPosts: Post[] = [
+      ...(publicPostsRes.data ?? []),
+      ...(privatePostsRes.data ?? []),
+      ...(ownPostsRes.data ?? []),
+    ];
+    setPosts([...new Map(feedPosts.map(post => [post.id, post])).values()]);
     if (storiesRes.data) setStories(storiesRes.data as Story[]);
     if (likesRes.data) setPostLikes(likesRes.data as PostLike[]);
     if (votesRes.data) setPollVotes(votesRes.data as PollVote[]);
@@ -318,7 +354,7 @@ export default function HydCircleApp({
       );
     }
     setLoadingFeed(false);
-  }, [isLocalPreview, profile.is_suspended, user.id]);
+  }, [isLocalPreview, profile.is_suspended, storedCity, user.id]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -437,6 +473,40 @@ export default function HydCircleApp({
     return () => window.clearTimeout(timer);
   }, [deepLinkChecked, loadingFeed, openUserPopupByUsername]);
 
+  async function switchCity(next: City) {
+    if (!next.is_live || switchingCity.current) return;
+    setCitySheetOpen(false);
+    if (next.slug === storedCity) return;
+    switchingCity.current = true;
+    feedRequest.current++;
+    setPendingCity(next.slug);
+    setActiveChannel(null);
+    setSearchQuery('');
+    setComposerPrefill(null);
+    setStoryCreatorRequest(null);
+    try {
+      if (isLocalPreview) {
+        setProfile(prev => ({
+          ...prev,
+          active_city: next.slug,
+          joined_cities: [...new Set([...joinedCities(prev), next.slug])],
+        }));
+      } else {
+        const { data, error } = await supabase.rpc('switch_city', { target_city: next.slug }).single<Profile>();
+        if (error || !data) throw new Error(error?.message ?? 'Could not switch city.');
+        setProfile(data);
+      }
+      notify(`Switched to ${next.name}`, 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not switch city.', 'error');
+      void directory.refresh();
+    } finally {
+      switchingCity.current = false;
+      setPendingCity(null);
+      setLoadingFeed(false);
+    }
+  }
+
   function handleBrandRefresh() {
     setActiveTab('public');
     setActiveChannel(null);
@@ -447,16 +517,21 @@ export default function HydCircleApp({
   }
 
   function openCreateSheet() {
-    setCreateVisibility(activeTab === 'private' ? 'private' : 'public');
+    if (pendingCity) return;
+    setCreateVisibility(activeTab === 'private' || !city?.is_live ? 'private' : 'public');
     setCreateSheetOpen(true);
   }
 
   function handleSelectCreateAction(
     action: (typeof CREATE_SHEET_ACTIONS)[number]
   ) {
+    if (createVisibility !== 'private' && !city?.is_live) {
+      notify('Choose a live city before sharing publicly.', 'info');
+      return;
+    }
     setCreateSheetOpen(false);
     if (action.id === 'story') {
-      setActiveTab('public');
+      setActiveTab(createVisibility === 'private' ? 'private' : 'public');
       setStoryCreatorRequest({
         id: crypto.randomUUID(),
         audience: createVisibility,
@@ -467,7 +542,7 @@ export default function HydCircleApp({
     if (action.prefill) {
       setComposerPrefill({
         id: crypto.randomUUID(),
-        text: action.prefill,
+        text: action.prefill.replace('Hyderabad', cityName),
       });
     } else {
       setComposerPrefill(null);
@@ -600,10 +675,13 @@ export default function HydCircleApp({
     return map;
   }, [blockedSet, comments]);
 
+  const cityChannels = useMemo(
+    () => channels.filter(channel => inCity(channel, activeCity)), [channels, activeCity]
+  );
   const visiblePublicPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = posts.filter((p) => {
-      if (p.visibility !== 'public') return false;
+      if (!inFeed(p, 'public', activeCity)) return false;
       if (blockedSet.has(p.author_id)) return false;
       if (activeChannel && !p.hashtags.includes(activeChannel)) return false;
       if (q) {
@@ -628,7 +706,7 @@ export default function HydCircleApp({
       const scoreB = scorePostForYou(
         b,
         profile.interests,
-        channels,
+        cityChannels,
         (likesByPost[b.id] ?? []).length,
         (commentsByPost[b.id] ?? []).length,
         nowMs
@@ -636,7 +714,7 @@ export default function HydCircleApp({
       const scoreA = scorePostForYou(
         a,
         profile.interests,
-        channels,
+        cityChannels,
         (likesByPost[a.id] ?? []).length,
         (commentsByPost[a.id] ?? []).length,
         nowMs
@@ -646,7 +724,8 @@ export default function HydCircleApp({
   }, [
     activeChannel,
     blockedSet,
-    channels,
+    cityChannels,
+    activeCity,
     commentsByPost,
     feedSort,
     likesByPost,
@@ -709,10 +788,15 @@ export default function HydCircleApp({
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
       {/* Option G Top Header: For You | Friends underline tabs + Search & Bell */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 sm:px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="hidden sm:flex items-center gap-2 shrink-0">
-              <BrandMark size="sm" onClick={handleBrandRefresh} />
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-1 px-2 py-2.5 sm:gap-2 sm:px-4">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-3">
+            <button type="button" aria-label={`Switch city server: ${cityName}`} aria-haspopup="dialog"
+              disabled={pendingCity !== null} onClick={() => { setCitySheetOpen(true); void directory.refresh(); }}
+              className="flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-zinc-700 bg-black px-2.5 text-xs font-bold text-white sm:px-3">
+              <MapPin size={15} className="shrink-0 text-blue-400" /><span className="truncate">{cityName}</span><ChevronDown size={12} />
+            </button>
+            <div className="hidden xl:flex items-center gap-2 shrink-0">
+              <BrandMark size="sm" showWordmark={false} onClick={handleBrandRefresh} />
               <span
                 data-testid="live-online-pill"
                 className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-[var(--success)]"
@@ -728,14 +812,14 @@ export default function HydCircleApp({
             <div
               role="tablist"
               aria-label="Feed switcher"
-              className="flex items-center gap-3.5"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap min-[380px]:gap-2 sm:gap-3.5"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'public'}
                 onClick={() => setActiveTab('public')}
-                className={`relative py-1.5 text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
+                className={`relative py-1.5 text-xs min-[380px]:text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
                   activeTab === 'public'
                     ? 'text-[var(--text)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -754,7 +838,7 @@ export default function HydCircleApp({
                 role="tab"
                 aria-selected={activeTab === 'private'}
                 onClick={() => setActiveTab('private')}
-                className={`relative py-1.5 text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
+                className={`relative py-1.5 text-xs min-[380px]:text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
                   activeTab === 'private'
                     ? 'text-[var(--text)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -773,7 +857,7 @@ export default function HydCircleApp({
               type="button"
               onClick={() => setActiveTab('channels')}
               aria-label="Search channels and people"
-              className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
+              className={`hidden min-[380px]:inline-flex h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
                 activeTab === 'channels' || activeTab === 'people'
                   ? 'bg-[var(--surface-2)] text-[var(--text)]'
                   : 'text-[var(--text)] hover:bg-[var(--surface-2)]'
@@ -819,14 +903,14 @@ export default function HydCircleApp({
               )}
             </button>
 
-            <div className="hidden sm:block">
+            <div className="hidden lg:block">
               <ThemeToggle showPalettes denseHeader />
             </div>
 
             {isStaffRole(profile.role) && (
               <Link
                 href="/admin"
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 text-xs font-bold text-[var(--warning)] hover:opacity-90"
+                className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 text-xs font-bold text-[var(--warning)] hover:opacity-90"
               >
                 <Shield className="h-3.5 w-3.5" />
                 <span className="hidden md:inline">Admin</span>
@@ -850,6 +934,9 @@ export default function HydCircleApp({
           </div>
         </div>
       </header>
+
+      {citySheetOpen && <CitySwitcherModal cities={directory.cities} error={directory.error}
+        joined={joinedCities(profile)} active={activeCity} onClose={() => setCitySheetOpen(false)} onSwitch={switchCity} />}
 
       {/* Notifications Popover */}
       {notificationsOpen && (
@@ -922,32 +1009,41 @@ export default function HydCircleApp({
 
       {/* Main Content Container */}
       <main className="mx-auto w-full max-w-2xl flex-1 px-3 sm:px-4 pt-3 pb-24 lg:pb-12 space-y-4">
-        {activeTab === 'public' && (
+        {isFeedTab && (activeTab === 'private' || city?.is_live) && (
+          <MomentsBar
+            stories={stories}
+            key={`${activeCity}:${activeTab}`}
+            activeCity={activeCity}
+            acceptedFriendIds={acceptedFriendIds}
+            visibility={activeTab === 'private' ? 'private' : 'public'}
+            openCreatorRequest={storyCreatorRequest}
+            onOpenCreatorRequestHandled={() => setStoryCreatorRequest(null)}
+            currentUserId={profile.id}
+            currentUsername={profile.username}
+            currentUserAvatarUrl={profile.avatar_url}
+            currentUserAvatarIcon={profile.avatar_icon}
+            currentUserRole={profile.role}
+            profilesById={profilesById}
+            blockedIds={blockedSet}
+            nowMs={nowMs}
+            isLocalPreview={isLocalPreview}
+            onStoryCreated={(created) =>
+              setStories((prev) => [...prev, created])
+            }
+            onStoryDeleted={(storyId) =>
+              setStories((prev) => prev.filter((s) => s.id !== storyId))
+            }
+            onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
+            onNotify={notify}
+          />
+        )}
+        {['public', 'channels', 'people'].includes(activeTab) && !city?.is_live && (
+          <p className="rounded-2xl border border-zinc-800 bg-black p-4 text-sm text-zinc-300">
+            {directory.error || (city ? `${cityName} is coming soon. Choose a live city above.` : 'Loading city servers…')}
+          </p>
+        )}
+        {activeTab === 'public' && city?.is_live && (
           <>
-            <MomentsBar
-              stories={stories}
-              visibility="public"
-              openCreatorRequest={storyCreatorRequest}
-              onOpenCreatorRequestHandled={() => setStoryCreatorRequest(null)}
-              currentUserId={profile.id}
-              currentUsername={profile.username}
-              currentUserAvatarUrl={profile.avatar_url}
-              currentUserAvatarIcon={profile.avatar_icon}
-              currentUserRole={profile.role}
-              profilesById={profilesById}
-              blockedIds={blockedSet}
-              nowMs={nowMs}
-              isLocalPreview={isLocalPreview}
-              onStoryCreated={(created) =>
-                setStories((prev) => [...prev, created])
-              }
-              onStoryDeleted={(storyId) =>
-                setStories((prev) => prev.filter((s) => s.id !== storyId))
-              }
-              onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
-              onNotify={notify}
-            />
-
             <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-0.5">
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -1001,12 +1097,12 @@ export default function HydCircleApp({
                   <p className="text-xs leading-relaxed text-[var(--text-muted)]">
                     {activeChannel || searchQuery
                       ? 'No matching posts yet — tap a starter prompt below or clear your filter.'
-                      : 'Tap any Hyderabad starter prompt below (or hit +) to kick off the conversation:'}
+                      : 'Tap a starter prompt below (or hit +) to kick off the conversation:'}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  {DAY_ONE_STARTER_PROMPTS.map((prompt) => (
+                  {(activeCity === DEFAULT_CITY ? DAY_ONE_STARTER_PROMPTS : ['What is happening in our city this weekend?', 'Anyone up for chai? #chai']).map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
@@ -1339,9 +1435,11 @@ export default function HydCircleApp({
           </div>
         )}
 
-        {activeTab === 'channels' && (
+        {activeTab === 'channels' && city?.is_live && (
           <ChannelsView
-            channels={channels}
+            key={activeCity}
+            activeCity={activeCity}
+            channels={cityChannels}
             posts={posts}
             currentUserId={profile.id}
             blockedIds={blockedSet}
@@ -1357,8 +1455,10 @@ export default function HydCircleApp({
           />
         )}
 
-        {activeTab === 'people' && (
+        {activeTab === 'people' && city?.is_live && (
           <PeopleView
+            key={activeCity}
+            activeCity={activeCity}
             currentUserId={profile.id}
             currentPresence={profile.presence}
             currentStatusText={profile.status_text}
@@ -1693,13 +1793,15 @@ export default function HydCircleApp({
             </div>
 
             <Composer
+              key={activeCity}
+              activeCity={activeCity}
               userId={profile.id}
               username={profile.username}
               avatarUrl={profile.avatar_url}
               avatarIcon={profile.avatar_icon}
               initialAudience={createVisibility}
               onAudienceChange={setCreateVisibility}
-              channels={channels}
+              channels={cityChannels}
               activeChannelFilter={
                 createVisibility === 'private' ? null : activeChannel
               }

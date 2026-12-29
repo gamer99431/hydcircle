@@ -1,5 +1,7 @@
 'use client';
 
+import { inFeed } from '@/lib/cities';
+import { DEFAULT_CITY } from '@/lib/constants';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
@@ -45,6 +47,7 @@ import type {
 } from '@/lib/types';
 
 interface MomentsBarProps {
+  activeCity?: string;
   stories: Story[];
   visibility?: PostVisibility;
   openCreatorRequest?: { id: string; audience: PostAudience } | null;
@@ -306,6 +309,7 @@ async function renderTextStoryToBlob(params: {
 }
 
 export default function MomentsBar({
+  activeCity = DEFAULT_CITY,
   stories,
   visibility = 'public',
   openCreatorRequest = null,
@@ -673,14 +677,12 @@ export default function MomentsBar({
   const activeStories = useMemo(() => {
     return stories
       .filter((s) => {
-        const storyVis: PostVisibility = s.visibility ?? 'public';
-        if (storyVis !== visibility) return false;
+        if (!inFeed(s, visibility, activeCity)) return false;
         if (blockedIds.has(s.author_id)) return false;
         if (
           visibility === 'private' &&
           s.author_id !== currentUserId &&
-          acceptedFriendIds &&
-          !acceptedFriendIds.has(s.author_id)
+          !acceptedFriendIds?.has(s.author_id)
         ) {
           return false;
         }
@@ -688,7 +690,7 @@ export default function MomentsBar({
         return Number.isNaN(exp) ? true : exp > nowMs;
       })
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  }, [acceptedFriendIds, blockedIds, currentUserId, nowMs, stories, visibility]);
+  }, [activeCity, acceptedFriendIds, blockedIds, currentUserId, nowMs, stories, visibility]);
 
   const storiesByAuthor = useMemo(() => {
     const map = new Map<string, Story[]>();
@@ -1083,6 +1085,7 @@ export default function MomentsBar({
 
       if (isLocalPreview) {
         const localStoryBase = {
+          city_slug: activeCity,
           author_id: currentUserId,
           caption: caption.trim(),
           media_url: persistedUrl,
@@ -1126,6 +1129,7 @@ export default function MomentsBar({
       }
 
       const storyBase = {
+        city_slug: activeCity,
         author_id: currentUserId,
         caption: caption.trim(),
         media_url: persistedUrl,

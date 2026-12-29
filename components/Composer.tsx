@@ -1,5 +1,6 @@
 'use client';
 
+import { DEFAULT_CITY } from '@/lib/constants';
 import { useEffect, useRef, useState } from 'react';
 import {
   AtSign,
@@ -46,6 +47,7 @@ import type {
 } from '@/lib/types';
 
 interface ComposerProps {
+  activeCity?: string;
   userId: string;
   username: string;
   avatarUrl: string | null;
@@ -74,6 +76,7 @@ type ComposerMode =
   | 'file';
 
 export default function Composer({
+  activeCity = DEFAULT_CITY,
   userId,
   username,
   avatarUrl,
@@ -519,6 +522,7 @@ export default function Composer({
 
     if (isLocalPreview) {
       const localPostBase = {
+        city_slug: activeCity,
         author_id: userId,
         post_type: postType,
         content: content.trim(),
@@ -568,6 +572,7 @@ export default function Composer({
 
     setSubmitting(true);
     const postBase = {
+      city_slug: activeCity,
       author_id: userId,
       post_type: postType,
       content: content.trim(),
@@ -719,7 +724,7 @@ export default function Composer({
               ? 'Share an update, photo, poll, or weekend plan with your Friends… (use @username to mention)'
               : audience === 'both'
                 ? 'Share with both Public & Friends… (use @username to mention)'
-                : "What's happening in Hyderabad? Type #biryani-hunt or @username inline…"
+                : "What's happening in your city? Type #channel or @username inline…"
           }
           className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 text-base sm:text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
         />
@@ -971,7 +976,7 @@ export default function Composer({
             type="text"
             value={pollQuestion}
             onChange={(e) => setPollQuestion(e.target.value)}
-            placeholder="Ask Hyderabad a question…"
+            placeholder="Ask your circle a question…"
             className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
           />
           {pollOptions.map((opt, idx) => (

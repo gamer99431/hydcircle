@@ -67,7 +67,7 @@ create trigger trg_profiles_updated_at
 -- CHANNELS
 create table if not exists public.channels (
   id uuid primary key default gen_random_uuid(),
-  slug text unique not null check (slug ~ '^[a-z0-9-]{2,36}$'),
+  slug text not null check (slug ~ '^[a-z0-9-]{2,36}$'),
   name text not null,
   description text not null default '',
   topic text not null default 'food',
@@ -256,6 +256,131 @@ create index if not exists admin_audit_logs_created_at_idx
 -- 2. STRICT PRIVACY VIEW (`public_profiles`)
 -- Strictly excludes: full_name, email, dob, phone, instagram_id, suspended_reason
 -- ============================================================================
+-- City servers. Existing content and accounts belong to Hyderabad. Re-running the
+-- seed must never undo a launch (or a pause) made from the staff portal.
+create table if not exists public.cities (
+  slug text primary key,
+  name text not null,
+  is_live boolean not null default false,
+  sort_order int not null default 100,
+  created_at timestamptz not null default now()
+);
+insert into public.cities (slug, name, is_live, sort_order) values
+  ('hyderabad','Hyderabad',true,1), ('bengaluru','Bengaluru',false,2),
+  ('mumbai','Mumbai',false,3), ('delhi-ncr','Delhi NCR',false,4),
+  ('pune','Pune',false,5), ('chennai','Chennai',false,6)
+on conflict (slug) do nothing;
+
+alter table public.cities enable row level security;
+revoke all on public.cities from public, anon, authenticated;
+grant select, update (is_live) on public.cities to authenticated;
+drop policy if exists cities_read on public.cities;
+create policy cities_read on public.cities for select to authenticated using (true);
+drop policy if exists cities_launch on public.cities;
+create policy cities_launch on public.cities for update to authenticated using (
+  exists (select 1 from public.profiles where id = (select auth.uid())
+          and role in ('founder','admin') and not is_suspended)
+);
+
+alter table public.profiles
+  add column if not exists active_city text not null default 'hyderabad' references public.cities(slug),
+  add column if not exists joined_cities text[] not null default array['hyderabad']::text[];
+alter table public.posts add column if not exists city_slug text not null default 'hyderabad' references public.cities(slug);
+alter table public.stories add column if not exists city_slug text not null default 'hyderabad' references public.cities(slug);
+alter table public.channels add column if not exists city_slug text not null default 'hyderabad' references public.cities(slug);
+create unique index if not exists channels_city_slug_unique on public.channels (city_slug, slug);
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.channels'::regclass
+                 and conname = 'channels_city_slug_unique') then
+    alter table public.channels add constraint channels_city_slug_unique
+      unique using index channels_city_slug_unique;
+  end if;
+end $$;
+alter table public.channels drop constraint if exists channels_slug_key;
+create index if not exists posts_city_feed_idx on public.posts (city_slug, visibility, created_at desc);
+create index if not exists stories_city_feed_idx on public.stories (city_slug, visibility, created_at desc);
+
+-- Pre-auth signup only needs the names and slugs of available starting cities.
+create or replace function public.starting_cities() returns table(slug text, name text)
+language sql stable security definer set search_path = '' as $$
+  select c.slug, c.name from public.cities c where c.is_live order by c.sort_order, c.slug
+$$;
+revoke all on function public.starting_cities() from public;
+grant execute on function public.starting_cities() to anon, authenticated;
+
+create or replace function public.validate_city_membership() returns trigger
+language plpgsql set search_path = '' as $$
+declare prior text[] := '{}';
+begin
+  if tg_op = 'UPDATE' then
+    prior := old.joined_cities;
+    if new.active_city = old.active_city and new.joined_cities = prior then return new; end if;
+  end if;
+  if array_position(new.joined_cities, null) is not null
+     or not (new.active_city = any(new.joined_cities))
+     or exists (select 1 from unnest(new.joined_cities) j where not (j = any(prior))
+                and not exists (select 1 from public.cities c where c.slug = j and c.is_live))
+     or not exists (select 1 from public.cities c where c.slug = new.active_city and c.is_live) then
+    raise exception 'Select a live city server.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists validate_city_membership on public.profiles;
+create trigger validate_city_membership before insert or update of active_city, joined_cities on public.profiles
+for each row execute function public.validate_city_membership();
+
+-- Atomic append avoids losing a membership when two devices join concurrently.
+create or replace function public.switch_city(target_city text) returns public.profiles
+language plpgsql security invoker set search_path = '' as $$
+declare me public.profiles;
+begin
+  if not exists (select 1 from public.cities where slug = target_city and is_live) then
+    raise exception 'That city server is not live.';
+  end if;
+  update public.profiles set active_city = target_city,
+    joined_cities = case when target_city = any(joined_cities) then joined_cities else array_append(joined_cities, target_city) end
+    where id = (select auth.uid()) and not is_suspended returning * into strict me;
+  return me;
+end $$;
+revoke all on function public.switch_city(text) from public, anon;
+grant execute on function public.switch_city(text) to authenticated;
+
+-- Reject stale composers and direct attempts to publish to an inactive server.
+-- Friends copies keep an origin city, but their audience is always global.
+create or replace function public.can_publish_in_city(target text) returns boolean
+language sql stable security invoker set search_path = '' as $$
+  select exists (select 1 from public.profiles p join public.cities c on c.slug = p.active_city
+                 where p.id = (select auth.uid()) and c.slug = target and c.is_live)
+$$;
+drop policy if exists posts_city_insert on public.posts;
+create policy posts_city_insert on public.posts as restrictive for insert to authenticated
+with check (visibility = 'private' or public.can_publish_in_city(city_slug));
+drop policy if exists stories_city_insert on public.stories;
+create policy stories_city_insert on public.stories as restrictive for insert to authenticated
+with check (visibility = 'private' or public.can_publish_in_city(city_slug));
+drop policy if exists channels_city_insert on public.channels;
+create policy channels_city_insert on public.channels as restrictive for insert to authenticated
+with check (public.can_publish_in_city(city_slug));
+
+-- Keep an existing record's server identity stable, including through post edits.
+create or replace function public.guard_city_update() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if new.city_slug <> old.city_slug then raise exception 'Cannot move content between city servers.'; end if;
+  if tg_table_name <> 'channels' then
+    if new.visibility = 'public' and old.visibility <> 'public' and not public.can_publish_in_city(new.city_slug) then
+      raise exception 'Switch to the origin city before publishing this post or story.';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists guard_city_update on public.posts;
+create trigger guard_city_update before update of city_slug, visibility on public.posts for each row execute function public.guard_city_update();
+drop trigger if exists guard_city_update on public.stories;
+create trigger guard_city_update before update of city_slug, visibility on public.stories for each row execute function public.guard_city_update();
+drop trigger if exists guard_city_update on public.channels;
+create trigger guard_city_update before update of city_slug on public.channels for each row execute function public.guard_city_update();
+
 create or replace view public.public_profiles as
 select
   id,
@@ -273,7 +398,9 @@ select
   is_suspended,
   profile_completed,
   last_seen_at,
-  created_at
+  created_at,
+  active_city,
+  joined_cities
 from public.profiles;
 
 grant select on public.public_profiles to anon, authenticated;
@@ -347,6 +474,45 @@ as $$
        or (bl.blocker_id = b and bl.blocked_id = a)
   );
 $$;
+
+-- Apply these in addition to the existing block/friend/visibility policies.
+-- Staff retain their cross-city moderation queue and owners retain their profile history.
+drop policy if exists posts_city_read on public.posts;
+create policy posts_city_read on public.posts as restrictive for select to authenticated using (
+  visibility = 'private' or author_id = (select auth.uid())
+  or (select public.is_staff(auth.uid())) or public.can_publish_in_city(city_slug)
+);
+drop policy if exists stories_city_read on public.stories;
+create policy stories_city_read on public.stories as restrictive for select to authenticated using (
+  visibility = 'private' or (select public.is_staff(auth.uid())) or public.can_publish_in_city(city_slug)
+);
+drop policy if exists channels_city_read on public.channels;
+create policy channels_city_read on public.channels as restrictive for select to authenticated using (
+  (select public.is_staff(auth.uid())) or public.can_publish_in_city(city_slug)
+);
+drop policy if exists posts_no_anonymous_feed on public.posts;
+create policy posts_no_anonymous_feed on public.posts as restrictive for select to anon using (false);
+drop policy if exists stories_no_anonymous_feed on public.stories;
+create policy stories_no_anonymous_feed on public.stories as restrictive for select to anon using (false);
+drop policy if exists channels_no_anonymous_feed on public.channels;
+create policy channels_no_anonymous_feed on public.channels as restrictive for select to anon using (false);
+
+-- The global @username sheet is author-scoped rather than a second city feed.
+-- Never expose private posts here: those still go through the usual friend RLS.
+create or replace function public.profile_public_posts(author uuid) returns setof public.posts
+language sql stable security definer set search_path = '' as $$
+  select p.* from public.posts p where (select auth.uid()) is not null
+    and p.author_id = author and p.visibility = 'public'
+    and not public.is_blocked((select auth.uid()), author)
+  order by p.created_at desc limit 120
+$$;
+revoke all on function public.profile_public_posts(uuid) from public, anon;
+grant execute on function public.profile_public_posts(uuid) to authenticated;
+
+do $$ begin
+  alter publication supabase_realtime add table public.cities;
+exception when duplicate_object then null;
+end $$;
 
 create or replace function public.is_not_suspended(uid uuid)
 returns boolean
@@ -1013,9 +1179,11 @@ insert into public.channels (slug, name, topic, description) values
   ('kbr-sunday-runs', 'Weekend Runs & Meetups', 'meetups', 'Morning runs, cycling clubs & casual community meetups'),
   ('chai-and-cafes', 'Chai & Work Cafes', 'cafes', 'Irani chai stops, specialty roasters & work-friendly cafes'),
   ('hyd-gamers', 'Hyderabad Gamers', 'gaming', 'Valorant, BGMI, EA FC, CS2 squads & weekend LAN nights')
-on conflict (slug) do nothing;
+on conflict (city_slug, slug) do nothing;
 
 -- ============================================================================
 -- 8. FOUNDER BOOTSTRAP (Run after @luffyxroy signs up / completes onboarding)
 -- ============================================================================
 -- update public.profiles set role = 'founder' where username = 'luffyxroy';
+
+notify pgrst, 'reload schema';

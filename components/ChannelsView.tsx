@@ -1,8 +1,9 @@
 'use client';
 
+import { inFeed } from '@/lib/cities';
 import { useMemo, useState } from 'react';
 import { Check, Hash, Loader2, Plus, Search, X } from 'lucide-react';
-import { INTERESTS } from '@/lib/constants';
+import { DEFAULT_CITY, INTERESTS } from '@/lib/constants';
 import { supabase } from '@/lib/supabase';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type { Channel, Post } from '@/lib/types';
@@ -19,6 +20,7 @@ export function sanitizeChannelSlug(raw: string): string {
 }
 
 interface ChannelsViewProps {
+  activeCity?: string;
   channels: Channel[];
   posts: Post[];
   currentUserId: string;
@@ -30,6 +32,7 @@ interface ChannelsViewProps {
 }
 
 export default function ChannelsView({
+  activeCity = DEFAULT_CITY,
   channels,
   posts,
   currentUserId,
@@ -44,7 +47,7 @@ export default function ChannelsView({
     'all'
   );
   const [topicFilter, setTopicFilter] = useState<string>('all');
-  const [followedSlugs, toggleFollow] = useLocalIds('followed_channels', currentUserId);
+  const [followedSlugs, toggleFollow] = useLocalIds('followed_channels', activeCity === DEFAULT_CITY ? currentUserId : `${currentUserId}:${activeCity}`);
 
   function toggleFollowChannel(slug: string) {
     const exists = followedSlugs.has(slug);
@@ -70,13 +73,13 @@ export default function ChannelsView({
   const postCountsBySlug = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const p of posts) {
-      if (p.visibility !== 'public' || blockedIds.has(p.author_id)) continue;
+      if (!inFeed(p, 'public', activeCity) || blockedIds.has(p.author_id)) continue;
       for (const tag of p.hashtags) {
         counts[tag] = (counts[tag] ?? 0) + 1;
       }
     }
     return counts;
-  }, [blockedIds, posts]);
+  }, [activeCity, blockedIds, posts]);
 
   const filteredChannels = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^#/, '');
@@ -127,11 +130,12 @@ export default function ChannelsView({
     if (isLocalPreview) {
       const created: Channel = {
         id: `local-ch-${crypto.randomUUID()}`,
+        city_slug: activeCity,
         slug: effectiveSlug,
         name: channelName.trim(),
         topic,
         description:
-          description.trim() || `Hyderabad #${effectiveSlug} community channel`,
+          description.trim() || `#${effectiveSlug} community channel`,
         created_by: currentUserId,
         created_at: new Date().toISOString(),
       };
@@ -148,11 +152,12 @@ export default function ChannelsView({
     const { data, error: insertErr } = await supabase
       .from('channels')
       .insert({
+        city_slug: activeCity,
         slug: effectiveSlug,
         name: channelName.trim(),
         topic,
         description:
-          description.trim() || `Hyderabad #${effectiveSlug} community channel`,
+          description.trim() || `#${effectiveSlug} community channel`,
         created_by: currentUserId,
       })
       .select('*')
@@ -182,7 +187,7 @@ export default function ChannelsView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold">
-              Hyderabad Channels
+              City Channels
             </h1>
             <p className="text-xs text-[var(--text-muted)]">
               Tap any #channel to jump into its Public Feed stream, or create a
@@ -277,7 +282,7 @@ export default function ChannelsView({
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-2">
           <p className="text-sm font-bold">No matching channels found</p>
           <p className="text-xs text-[var(--text-muted)]">
-            Create a new Hyderabad channel above to kick off the topic!
+            Create a new channel above to kick off the topic!
           </p>
         </div>
       ) : (
@@ -345,7 +350,7 @@ export default function ChannelsView({
                   <span>
                     {interestMeta
                       ? `${interestMeta.emoji} ${interestMeta.label}`
-                      : 'Hyderabad'}
+                      : 'City channel'}
                     {' · '}
                     {count} {count === 1 ? 'post' : 'posts'}
                   </span>
@@ -379,7 +384,7 @@ export default function ChannelsView({
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-extrabold">
-                Create a Hyderabad Channel
+                Create a City Channel
               </h2>
               <button
                 type="button"

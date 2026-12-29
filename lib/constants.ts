@@ -1,4 +1,14 @@
-import type { DmPolicy, PaletteId, PresenceStatus } from './types';
+import type { City, DmPolicy, PaletteId, PresenceStatus } from './types';
+
+export const DEFAULT_CITY = 'hyderabad';
+export const PREVIEW_CITIES: City[] = [
+  { slug: DEFAULT_CITY, name: 'Hyderabad', is_live: true, sort_order: 1 },
+  { slug: 'bengaluru', name: 'Bengaluru', is_live: false, sort_order: 2 },
+  { slug: 'mumbai', name: 'Mumbai', is_live: false, sort_order: 3 },
+  { slug: 'delhi-ncr', name: 'Delhi NCR', is_live: false, sort_order: 4 },
+  { slug: 'pune', name: 'Pune', is_live: false, sort_order: 5 },
+  { slug: 'chennai', name: 'Chennai', is_live: false, sort_order: 6 },
+];
 
 export interface InterestOption {
   id: string;

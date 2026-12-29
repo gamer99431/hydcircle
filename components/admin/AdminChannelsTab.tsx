@@ -3,11 +3,12 @@
 import { useMemo, useState } from 'react';
 import { Edit3, Hash, Plus, Trash2, X } from 'lucide-react';
 import { sanitizeChannelSlug } from '@/components/ChannelsView';
-import { INTERESTS } from '@/lib/constants';
+import { DEFAULT_CITY, INTERESTS } from '@/lib/constants';
 import { supabase } from '@/lib/supabase';
 import type { AdminAuditLog, Channel, Post } from '@/lib/types';
 
 interface AdminChannelsTabProps {
+  activeCity?: string;
   actorId: string;
   channels: Channel[];
   posts: Post[];
@@ -20,6 +21,7 @@ interface AdminChannelsTabProps {
 }
 
 export default function AdminChannelsTab({
+  activeCity = DEFAULT_CITY,
   actorId,
   channels,
   posts,
@@ -45,8 +47,10 @@ export default function AdminChannelsTab({
   const postCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const p of posts) {
+      if (p.visibility !== 'public') continue;
       for (const tag of p.hashtags) {
-        map[tag] = (map[tag] ?? 0) + 1;
+        const key = `${p.city_slug ?? DEFAULT_CITY}:${tag}`;
+        map[key] = (map[key] ?? 0) + 1;
       }
     }
     return map;
@@ -92,7 +96,7 @@ export default function AdminChannelsTab({
       onNotify('Enter a valid channel name and slug.', 'error');
       return;
     }
-    if (channels.some((c) => c.slug === effectiveSlug)) {
+    if (channels.some((c) => (c.city_slug ?? DEFAULT_CITY) === activeCity && c.slug === effectiveSlug)) {
       onNotify(`#${effectiveSlug} already exists.`, 'error');
       return;
     }
@@ -100,6 +104,7 @@ export default function AdminChannelsTab({
     if (isLocalPreview) {
       const created: Channel = {
         id: `local-ch-${crypto.randomUUID()}`,
+        city_slug: activeCity,
         slug: effectiveSlug,
         name: name.trim(),
         topic,
@@ -109,6 +114,7 @@ export default function AdminChannelsTab({
       };
       onChannelCreated(created);
       await logChannelAudit('channel_created', effectiveSlug, {
+        city_slug: activeCity,
         name: created.name,
         topic: created.topic,
       });
@@ -123,6 +129,7 @@ export default function AdminChannelsTab({
     const { data, error } = await supabase
       .from('channels')
       .insert({
+        city_slug: activeCity,
         slug: effectiveSlug,
         name: name.trim(),
         topic,
@@ -139,6 +146,7 @@ export default function AdminChannelsTab({
 
     onChannelCreated(data as Channel);
     await logChannelAudit('channel_created', effectiveSlug, {
+      city_slug: activeCity,
       name: name.trim(),
       topic,
     });
@@ -176,6 +184,7 @@ export default function AdminChannelsTab({
     }
 
     await logChannelAudit('channel_updated', ch.slug, {
+      city_slug: ch.city_slug ?? DEFAULT_CITY,
       topic: editTopic,
       description: editDesc.trim(),
     });
@@ -198,7 +207,7 @@ export default function AdminChannelsTab({
 
     const removedSlug = deleteTarget.slug;
     onChannelDeleted(deleteTarget.id);
-    await logChannelAudit('channel_deleted', removedSlug, {});
+    await logChannelAudit('channel_deleted', removedSlug, { city_slug: deleteTarget.city_slug ?? DEFAULT_CITY });
     setDeleteTarget(null);
     onNotify(`Deleted #${removedSlug}.`, 'info');
   }
@@ -229,7 +238,7 @@ export default function AdminChannelsTab({
       <div className="space-y-3">
         {channels.map((ch) => {
           const isEditing = editingChannel?.id === ch.id;
-          const count = postCounts[ch.slug] ?? 0;
+          const count = postCounts[`${ch.city_slug ?? DEFAULT_CITY}:${ch.slug}`] ?? 0;
 
           return (
             <div
@@ -243,7 +252,7 @@ export default function AdminChannelsTab({
                     <span>{ch.slug}</span>
                   </span>
                   <span className="text-xs font-bold text-[var(--text)]">
-                    {ch.name}
+                    {ch.name} · {ch.city_slug ?? DEFAULT_CITY}
                   </span>
                   <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-muted)]">
                     {count} {count === 1 ? 'post' : 'posts'}

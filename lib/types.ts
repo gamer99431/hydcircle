@@ -14,6 +14,13 @@ export type DmPolicy = 'request' | 'everyone';
 export type PostVisibility = 'public' | 'private';
 export type PostAudience = PostVisibility | 'both';
 
+export interface City {
+  slug: string;
+  name: string;
+  is_live: boolean;
+  sort_order: number;
+}
+
 export type PostType =
   | 'text'
   | 'image'
@@ -36,6 +43,8 @@ export interface SocialLinks {
 }
 
 export interface PublicProfile {
+  active_city?: string;
+  joined_cities?: string[];
   id: string;
   username: string;
   avatar_url: string | null;
@@ -99,6 +108,7 @@ export interface PostPayload {
 }
 
 export interface Post {
+  city_slug?: string;
   id: string;
   author_id: string;
   visibility: PostVisibility;
@@ -145,6 +155,7 @@ export interface Comment {
 }
 
 export interface Story {
+  city_slug?: string;
   id: string;
   author_id: string;
   visibility?: PostVisibility;
@@ -157,6 +168,7 @@ export interface Story {
 }
 
 export interface Channel {
+  city_slug?: string;
   id: string;
   slug: string;
   name: string;

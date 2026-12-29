@@ -56,6 +56,23 @@ export default function UserPopups({
   onOpenOwnProfileTab,
   onNotify,
 }: UserPopupsProps) {
+  // Profile history is global even when the feed that opened it is city-scoped.
+  const [history, setHistory] = useState<Post[] | null>(null);
+  const targetId = targetUser?.id;
+  useEffect(() => {
+    if (!targetId || isLocalPreview) return;
+    const controller = new AbortController();
+    void Promise.all([
+      supabase.rpc('profile_public_posts', { author: targetId }).abortSignal(controller.signal),
+      supabase.from('posts').select('*').eq('author_id', targetId).eq('visibility', 'private')
+        .order('created_at', { ascending: false }).limit(120).abortSignal(controller.signal),
+    ]).then(([publicPosts, friendPosts]) => {
+      if (!controller.signal.aborted && publicPosts.data && friendPosts.data) {
+        setHistory([...publicPosts.data, ...friendPosts.data]);
+      }
+    });
+    return () => controller.abort();
+  }, [targetId, isLocalPreview]);
   const [pfpLightbox, setPfpLightbox] = useState(false);
   const [profileTab, setProfileTab] = useState<'all' | 'media' | 'private'>(
     'all'
@@ -100,7 +117,8 @@ export default function UserPopups({
 
   const canSeePrivatePosts = isSelf || isFriend;
 
-  const authorPublicPosts = posts
+  const authorPosts = history ?? posts;
+  const authorPublicPosts = authorPosts
     .filter(
       (p) => p.author_id === targetUser.id && p.visibility === 'public'
     )
@@ -114,7 +132,7 @@ export default function UserPopups({
   );
 
   const authorPrivatePosts = canSeePrivatePosts
-    ? posts
+    ? authorPosts
         .filter(
           (p) => p.author_id === targetUser.id && p.visibility === 'private'
         )

@@ -9,8 +9,9 @@ import {
   LogOut,
   Sparkles,
 } from 'lucide-react';
+import StartingCityPicker from '@/components/StartingCityPicker';
 import AvatarPicker from '@/components/AvatarPicker';
-import { ANIME_AVATARS, GENDER_OPTIONS, INTERESTS } from '@/lib/constants';
+import { ANIME_AVATARS, DEFAULT_CITY, GENDER_OPTIONS, INTERESTS } from '@/lib/constants';
 import { sanitizeUsername, validateUsername } from '@/lib/auth-providers';
 import { supabase } from '@/lib/supabase';
 import type { AuthProvider, Profile } from '@/lib/types';
@@ -74,6 +75,8 @@ export default function ProfileOnboarding({
   );
 
   const [username, setUsername] = useState(suggestedHandle);
+  const [startingCity, setStartingCity] = useState(existingProfile?.active_city ||
+    (typeof meta.active_city === 'string' ? meta.active_city : DEFAULT_CITY));
   const [fullName, setFullName] = useState(
     existingProfile?.full_name ||
       (typeof meta.full_name === 'string' ? meta.full_name : '') ||
@@ -151,7 +154,7 @@ export default function ProfileOnboarding({
     }
 
     if (selectedInterests.length < 1) {
-      setError('Pick at least 1 Hyderabad interest to personalize your feed.');
+      setError('Pick at least 1 interest to personalize your feed.');
       return;
     }
 
@@ -193,6 +196,8 @@ export default function ProfileOnboarding({
           linkedin: linkedin.trim(),
           reddit: reddit.trim().replace(/^u\//i, ''),
         },
+        active_city: startingCity,
+        joined_cities: [...new Set([...(existingProfile?.joined_cities ?? []), startingCity])],
         profile_completed: true,
         presence: 'online',
         last_seen_at: new Date().toISOString(),
@@ -251,6 +256,7 @@ export default function ProfileOnboarding({
       )}
 
       <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-5">
+        <StartingCityPicker value={startingCity} onChange={setStartingCity} />
         {/* Modern Anime Avatar Picker & Customizer */}
         <AvatarPicker
           avatarUrl={avatarUrl}
@@ -366,11 +372,11 @@ export default function ProfileOnboarding({
           />
         </div>
 
-        {/* Hyderabad Interests */}
+        {/* City Interests */}
         <div>
           <div className="mb-2 flex items-center justify-between">
             <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-              Pick Your Hyderabad Interests (at least 1)
+              Pick Your City Interests (at least 1)
             </label>
             <span className="text-xs font-semibold text-[var(--accent-text)]">
               {selectedInterests.length} selected

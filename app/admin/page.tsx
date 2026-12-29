@@ -21,6 +21,7 @@ import BrandMark from '@/components/BrandMark';
 import ThemeToggle from '@/components/ThemeToggle';
 import AdminModerationTab from '@/components/admin/AdminModerationTab';
 import AdminUsersTab from '@/components/admin/AdminUsersTab';
+import CityServersCard from '@/components/admin/CityServersCard';
 import AdminChannelsTab from '@/components/admin/AdminChannelsTab';
 import AdminTeamTab from '@/components/admin/AdminTeamTab';
 import AdminAuditTab, {
@@ -573,6 +574,9 @@ export default function AdminPortalPage() {
       <main className="mx-auto w-full max-w-6xl flex-1 px-3 sm:px-4 py-5 space-y-5">
         {activeTab === 'overview' && (
           <>
+            {(actorProfile.role === 'founder' || actorProfile.role === 'admin') && (
+              <CityServersCard preview={isLocalPreview} onNotify={notify} />
+            )}
             {/* 8 KPI Cards */}
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xs">
@@ -774,6 +778,7 @@ export default function AdminPortalPage() {
 
         {activeTab === 'channels' && (
           <AdminChannelsTab
+            activeCity={actorProfile.active_city}
             actorId={actorProfile.id}
             channels={channels}
             posts={posts}

@@ -1,5 +1,6 @@
 'use client';
 
+import { joinedCities } from '@/lib/cities';
 import { useMemo, useState } from 'react';
 import {
   Check,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
-import { INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
+import { DEFAULT_CITY, INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
 import { getRoleMeta, isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
 import type {
@@ -23,6 +24,7 @@ import type {
 } from '@/lib/types';
 
 interface PeopleViewProps {
+  activeCity?: string;
   currentUserId: string;
   currentPresence: PresenceStatus;
   currentStatusText: string;
@@ -42,6 +44,7 @@ interface PeopleViewProps {
 }
 
 export default function PeopleView({
+  activeCity = DEFAULT_CITY,
   currentUserId,
   currentPresence,
   currentStatusText,
@@ -95,7 +98,7 @@ export default function PeopleView({
     const q = query.trim().toLowerCase().replace(/^@/, '');
     return Object.values(profilesById)
       .filter((p) => {
-        if (p.id === currentUserId) return false;
+        if (p.id === currentUserId || !joinedCities(p).includes(activeCity)) return false;
         if (blockedSet.has(p.id) || p.is_suspended) return false;
         if (
           interestFilter !== 'all' &&
@@ -119,7 +122,7 @@ export default function PeopleView({
         };
         return order[a.presence] - order[b.presence];
       });
-  }, [blockedSet, currentUserId, interestFilter, profilesById, query]);
+  }, [activeCity, blockedSet, currentUserId, interestFilter, profilesById, query]);
 
   async function handleSaveStatusText(e: React.FormEvent) {
     e.preventDefault();
@@ -490,7 +493,7 @@ export default function PeopleView({
               Discover People
             </h1>
             <p className="text-xs text-[var(--text-muted)]">
-              Find Hyderabad members by @username, status, or shared interests.
+              Find members in your city by @username, status, or shared interests.
             </p>
           </div>
 
