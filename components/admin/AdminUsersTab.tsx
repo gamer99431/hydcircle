@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useMemo, useState } from 'react';
 import {
   RotateCcw,
@@ -263,7 +265,7 @@ export default function AdminUsersTab({
                   <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
                     {u.is_suspended && u.suspended_reason
                       ? `Reason: ${u.suspended_reason}`
-                      : u.bio || 'HydCircle member'}
+                      : u.bio || 'CityCircle member'}
                   </p>
                 </div>
               </div>
@@ -311,7 +313,7 @@ export default function AdminUsersTab({
       </div>
 
       {/* In-Page Suspend Modal */}
-      {suspendTarget && (
+      <Motion kind="modal">{suspendTarget && (
         <div
           role="dialog"
           aria-modal="true"
@@ -369,7 +371,7 @@ export default function AdminUsersTab({
             </div>
           </form>
         </div>
-      )}
+      )}</Motion>
     </section>
   );
 }

@@ -328,12 +328,12 @@ function SignupContent() {
   }
 
   if (pwaGate === 'loading') {
-    return <div className="min-h-screen bg-[#000000]" aria-hidden="true" />;
+    return <div className="min-h-screen bg-[var(--bg)]" aria-hidden="true" />;
   }
 
   if (pwaGate === 'install') {
     return (
-      <InstallLanding notice="Install HydCircle to your Home Screen to sign up or log in" />
+      <InstallLanding notice="Install CityCircle to your Home Screen to sign up or log in" />
     );
   }
 
@@ -358,7 +358,7 @@ function SignupContent() {
           <div className="flex flex-col items-center py-12 text-center">
             <Loader2 className="h-8 w-8 animate-spin text-[var(--accent-text)]" />
             <p className="mt-3 text-sm text-[var(--text-muted)]">
-              Checking your HydCircle session…
+              Checking your CityCircle session…
             </p>
           </div>
         ) : sessionUser && needsOnboarding ? (
@@ -387,14 +387,14 @@ function SignupContent() {
               You&apos;re signed in as @{existingProfile?.username}
             </h1>
             <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Your HydCircle profile is ready to go.
+              Your CityCircle profile is ready to go.
             </p>
             <div className="mt-5 flex flex-col gap-2.5">
               <Link
                 href={postAuthRedirect}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--accent-contrast)] hover:opacity-95"
               >
-                Open HydCircle
+                Open CityCircle
               </Link>
               <button
                 type="button"
@@ -415,9 +415,10 @@ function SignupContent() {
             <div className="text-center">
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
                 {mode === 'login'
-                  ? 'Welcome back to HydCircle'
-                  : 'Join your city on HydCircle'}
+                  ? 'Welcome back to CityCircle'
+                  : 'Welcome to CityCircle'}
               </h1>
+              <p className="mt-1 text-sm font-semibold">Your City. Your Circle.</p>
               <p className="mt-1 text-sm text-[var(--text-muted)]">
                 {mode === 'login'
                   ? 'Sign in to catch up with your channels, stories, and friends.'
@@ -518,7 +519,7 @@ function SignupContent() {
             )}
 
             {/* Main Method Body */}
-            <div className="mt-5">
+            <div key={`${mode}:${authChannel}:${forgotMode}`} className="cc-tab mt-5">
               {authChannel === 'phone' ? (
                 <FirebasePhoneAuth
                   onSwitchToEmail={() => {
@@ -864,7 +865,7 @@ function SignupContent() {
                         <span>Creating your account…</span>
                       </>
                     ) : (
-                      <span>Create HydCircle Account</span>
+                      <span>Create CityCircle Account</span>
                     )}
                   </button>
                 </form>
@@ -884,8 +885,8 @@ export default function SignupPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#000000] text-white">
-          <Loader2 className="h-8 w-8 animate-spin text-white/80" />
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] text-[var(--text)]">
+          <Loader2 className="h-8 w-8 animate-spin" />
         </div>
       }
     >

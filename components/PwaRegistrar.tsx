@@ -66,7 +66,7 @@ export default function PwaRegistrar() {
         <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)]">
           <Download className="h-3.5 w-3.5" />
         </span>
-        <span>Install HydCircle</span>
+        <span>Install CityCircle</span>
       </button>
 
       <button

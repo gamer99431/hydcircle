@@ -67,7 +67,7 @@ export default function EditProfileView({
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (interests.length < 1) {
-      onNotify('Select at least 1 Hyderabad interest.', 'error');
+      onNotify('Select at least 1 interest.', 'error');
       return;
     }
 
@@ -205,7 +205,7 @@ export default function EditProfileView({
             maxLength={160}
             value={bio}
             onChange={(e) => setBio(e.target.value)}
-            placeholder="Tell Hyderabad what you build, eat, or play…"
+            placeholder="Tell your city what you build, eat, or play…"
             className="w-full rounded-xl border border-white/10 bg-black p-3.5 text-sm text-white placeholder:text-zinc-600 outline-none transition focus:border-white/35"
           />
         </div>
@@ -236,7 +236,7 @@ export default function EditProfileView({
             Circles / Interests
           </h2>
           <p className="mt-0.5 text-[11px] text-zinc-500">
-            Pick what you want to see and meet people for in Hyderabad.
+            Pick interests to meet people in your city.
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">

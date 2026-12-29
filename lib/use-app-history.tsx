@@ -22,6 +22,7 @@ import {
   type AppTabId,
   type NavModelState,
 } from './app-history-core';
+import { useIsPresent } from './use-animated-presence';
 
 interface LayerEntry {
   id: string;
@@ -361,6 +362,7 @@ export function useAppBackLayer({
   controller?: AppHistoryController | null;
 }) {
   const contextController = useContext(AppHistoryContext);
+  const present = useIsPresent();
   const controller = explicitController ?? contextController;
   const reactId = useId();
   const layerId = id ?? `${kind}:${reactId}`;
@@ -371,11 +373,11 @@ export function useAppBackLayer({
   }, [onClose]);
 
   useEffect(() => {
-    if (!active || !controller) return;
+    if (!present || !active || !controller) return;
     return controller.registerLayer({
       id: layerId,
       kind,
       onClose: () => onCloseRef.current(),
     });
-  }, [active, controller, kind, layerId]);
+  }, [active, controller, kind, layerId, present]);
 }

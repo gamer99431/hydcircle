@@ -48,7 +48,7 @@ if (typeof window !== 'undefined') {
   initInstallPromptCapture();
 }
 
-/** True when HydCircle is running as an installed Home Screen / standalone PWA. */
+/** True when CityCircle is running as an installed Home Screen / standalone PWA. */
 export function isStandalonePwa(): boolean {
   if (typeof window === 'undefined') return false;
 

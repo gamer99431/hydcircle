@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { inFeed } from '@/lib/cities';
 import { useMemo, useState } from 'react';
 import { Check, Hash, Loader2, Plus, Search, X } from 'lucide-react';
@@ -376,7 +378,7 @@ export default function ChannelsView({
       )}
 
       {/* Create Channel Modal */}
-      {modalOpen && (
+      <Motion kind="modal">{modalOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -491,7 +493,7 @@ export default function ChannelsView({
             </div>
           </form>
         </div>
-      )}
+      )}</Motion>
     </section>
   );
 }

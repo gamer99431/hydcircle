@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion, MotionStage } from '@/components/Motion';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -789,7 +791,7 @@ export default function HydCircleApp({
           </div>
           <h1 className="text-xl font-extrabold">Account Suspended</h1>
           <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-            Your HydCircle account (@{profile.username}) is currently suspended
+            Your CityCircle account (@{profile.username}) is currently suspended
             by community moderators.
           </p>
           {profile.suspended_reason && (
@@ -826,7 +828,7 @@ export default function HydCircleApp({
           activeTab === 'messages' ? 'hidden md:block' : ''
         }`}
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-1 px-2 py-2.5 sm:gap-2 sm:px-4">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-1 px-2 py-2.5 sm:gap-2 sm:px-4">
           <div className="flex min-w-0 items-center gap-1 sm:gap-3">
             <button type="button" aria-label={`Switch city server: ${cityName}`} aria-haspopup="dialog"
               disabled={pendingCity !== null} onClick={() => { setCitySheetOpen(true); void directory.refresh(); }}
@@ -834,10 +836,10 @@ export default function HydCircleApp({
               <MapPin size={15} className="shrink-0 text-blue-400" /><span className="truncate">{cityName}</span><ChevronDown size={12} />
             </button>
             <div className="hidden xl:flex items-center gap-2 shrink-0">
-              <BrandMark size="sm" showWordmark={false} onClick={handleBrandRefresh} />
+              <BrandMark size="sm" onClick={handleBrandRefresh} />
               <span
                 data-testid="live-online-pill"
-                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-[var(--success)]"
+                className="hidden 2xl:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-[var(--success)]"
               >
                 <span className="relative flex h-2 w-2">
                   <span className="animate-hc-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
@@ -973,11 +975,21 @@ export default function HydCircleApp({
         </div>
       </header>
 
-      {citySheetOpen && <CitySwitcherModal cities={directory.cities} error={directory.error}
-        joined={joinedCities(profile)} active={activeCity} onClose={() => setCitySheetOpen(false)} onSwitch={switchCity} />}
+      <Motion kind="sheet">
+        {citySheetOpen && (
+          <CitySwitcherModal
+            cities={directory.cities}
+            error={directory.error}
+            joined={joinedCities(profile)}
+            active={activeCity}
+            onClose={() => setCitySheetOpen(false)}
+            onSwitch={switchCity}
+          />
+        )}
+      </Motion>
 
       {/* Notifications Popover */}
-      {notificationsOpen && (
+      <Motion kind="screen">{notificationsOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1006,7 +1018,7 @@ export default function HydCircleApp({
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
                 <span className="text-[var(--text)]">
-                  <strong>{onlineCount}</strong> people online in HydCircle
+                  <strong>{onlineCount}</strong> people online in CityCircle
                 </span>
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
               </div>
@@ -1043,13 +1055,14 @@ export default function HydCircleApp({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
 
       {/* Main Content Container */}
+      <MotionStage scene={activeTab} className="flex-1">
       <main
         className={`mx-auto w-full flex-1 space-y-4 ${
           activeTab === 'messages'
-            ? 'max-w-none px-0 pt-0 pb-20 md:max-w-2xl md:px-4 md:pt-3 md:pb-24 lg:pb-12'
+            ? 'max-w-none px-0 pt-0 pb-20 md:max-w-4xl md:px-4 md:pt-3 md:pb-24 lg:pb-12'
             : 'max-w-2xl px-3 sm:px-4 pt-3 pb-24 lg:pb-12'
         }`}
       >
@@ -1087,7 +1100,7 @@ export default function HydCircleApp({
           </p>
         )}
         {activeTab === 'public' && city?.is_live && (
-          <>
+          <MotionStage scene={activeChannel ?? ''} base="" className="cc-channel">
             {activeChannel && (
               <button
                 type="button"
@@ -1107,7 +1120,7 @@ export default function HydCircleApp({
                   <p className="text-base font-extrabold text-[var(--text)]">
                     {activeChannel
                       ? `No posts in #${activeChannel} yet`
-                      : 'Welcome to Day One on HydCircle!'}
+                      : 'Welcome to Day One on CityCircle!'}
                   </p>
                   <p className="text-xs leading-relaxed text-[var(--text-muted)]">
                     {activeChannel || searchQuery
@@ -1252,7 +1265,7 @@ export default function HydCircleApp({
                 ))}
               </div>
             )}
-          </>
+          </MotionStage>
         )}
 
         {activeTab === 'private' && (
@@ -1540,6 +1553,7 @@ export default function HydCircleApp({
           />
         )}
       </main>
+      </MotionStage>
 
       {/* Option G 5-Icon Bottom Navigation Bar */}
       <nav
@@ -1643,11 +1657,11 @@ export default function HydCircleApp({
       </nav>
 
       {/* Option G Create (+) Bottom Action Sheet */}
-      {createSheetOpen && (
+      <Motion kind="sheet">{createSheetOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Create in HydCircle"
+          aria-label="Create in CityCircle"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
           onClick={() => setCreateSheetOpen(false)}
         >
@@ -1737,10 +1751,10 @@ export default function HydCircleApp({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
 
       {/* Composer Modal */}
-      {composerModalOpen && (
+      <Motion kind="sheet">{composerModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1807,10 +1821,10 @@ export default function HydCircleApp({
             />
           </div>
         </div>
-      )}
+      )}</Motion>
 
       {/* Global `@username` Quick-Action Popup & Profile Sheet */}
-      {popupTargetUser && (
+      <Motion kind="modal">{popupTargetUser && (
         <UserPopups
           key={popupTargetUser.id}
           targetUser={popupTargetUser}
@@ -1830,7 +1844,7 @@ export default function HydCircleApp({
           onOpenOwnProfileTab={() => navigateTab('profile')}
           onNotify={notify}
         />
-      )}
+      )}</Motion>
 
       {/* In-Page Toast Notifications */}
       {toasts.length > 0 && (

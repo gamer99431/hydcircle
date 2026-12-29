@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useEffect, useState } from 'react';
 import {
   Bookmark,
@@ -153,12 +155,12 @@ export default function PostCard({
         ? `${window.location.origin}/?post=${encodeURIComponent(post.id)}`
         : '';
     const shareText = post.content
-      ? post.content.slice(0, 120)
-      : 'Check out this post on HydCircle';
+      ? `CityCircle · ${post.content.slice(0, 120)}`
+      : 'Check out this post on CityCircle';
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({
-          title: 'HydCircle',
+          title: 'CityCircle',
           text: shareText,
           url: shareUrl,
         });
@@ -166,7 +168,7 @@ export default function PostCard({
       }
       if (typeof navigator !== 'undefined' && navigator.clipboard && shareUrl) {
         await navigator.clipboard.writeText(shareUrl);
-        onNotify('Post link copied!', 'success');
+        onNotify('CityCircle post link copied!', 'success');
         return;
       }
     } catch {
@@ -496,7 +498,7 @@ export default function PostCard({
     if (isLocalPreview) {
       setReportModalOpen(false);
       setReportDetails('');
-      onNotify('Report submitted to HydCircle moderators.', 'success');
+      onNotify('Report submitted to CityCircle moderators.', 'success');
       return;
     }
 
@@ -516,7 +518,7 @@ export default function PostCard({
 
     setReportModalOpen(false);
     setReportDetails('');
-    onNotify('Report submitted to HydCircle moderators.', 'success');
+    onNotify('Report submitted to CityCircle moderators.', 'success');
   }
 
   async function handleConfirmBlock() {
@@ -620,8 +622,8 @@ export default function PostCard({
             <MoreHorizontal className="h-4 w-4" />
           </button>
 
-          {menuOpen && (
-            <div className="absolute right-0 top-10 z-20 w-48 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-lg">
+          <Motion kind="modal">{menuOpen && (
+            <div className="cc-panel absolute right-0 top-10 z-20 w-48 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-lg">
               {(isOwnPost || viewerIsStaff) && (
                 <button
                   type="button"
@@ -691,7 +693,7 @@ export default function PostCard({
                 </>
               )}
             </div>
-          )}
+          )}</Motion>
         </div>
       </div>
 
@@ -839,8 +841,8 @@ export default function PostCard({
                 >
                   <span
                     aria-hidden="true"
-                    style={{ width: `${pct}%` }}
-                    className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--accent-soft)] transition-all"
+                    style={{ transform: `scaleX(${pct / 100})` }}
+                    className="pointer-events-none absolute inset-0 origin-left bg-[var(--accent-soft)] transition-transform"
                   />
                   <span className="relative flex items-center gap-1.5">
                     {chosen && (
@@ -868,7 +870,7 @@ export default function PostCard({
             <div>
               <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[var(--accent-text)]">
                 <Calendar className="h-3.5 w-3.5" />
-                <span>Hyderabad Meetup</span>
+                <span>City meetup</span>
               </span>
               <h3 className="mt-1 text-base font-bold text-[var(--text)]">
                 {post.payload.title || 'Community Meetup'}
@@ -1137,7 +1139,7 @@ export default function PostCard({
       />
 
       {/* In-Page Delete Post Modal */}
-      {confirmDeleteModal && (
+      <Motion kind="modal">{confirmDeleteModal && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1154,7 +1156,7 @@ export default function PostCard({
             </h3>
             <p className="text-xs leading-relaxed text-[var(--text-muted)]">
               This post and its comments will be permanently removed from
-              HydCircle.
+              CityCircle.
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -1175,10 +1177,10 @@ export default function PostCard({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
 
       {/* In-Page Report Post Modal */}
-      {reportModalOpen && (
+      <Motion kind="modal">{reportModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1253,10 +1255,10 @@ export default function PostCard({
             </div>
           </form>
         </div>
-      )}
+      )}</Motion>
 
       {/* In-Page Block User Modal */}
-      {blockModalOpen && (
+      <Motion kind="modal">{blockModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1294,7 +1296,7 @@ export default function PostCard({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
     </article>
   );
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
@@ -253,7 +255,7 @@ export default function UserPopups({
     )}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
-      onNotify(`Copied @${targetUser.username} profile link!`, 'success');
+      onNotify(`Copied @${targetUser.username}’s CityCircle profile link!`, 'success');
     } catch {
       onNotify(`Share link: ${shareUrl}`, 'info');
     }
@@ -499,8 +501,8 @@ export default function UserPopups({
           )}
 
           {/* Enlarged PFP Lightbox */}
-          {pfpLightbox && (
-            <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-5 text-center">
+          <Motion kind="modal">{pfpLightbox && (
+            <div className="cc-panel space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-5 text-center">
               <div className="mx-auto flex justify-center">
                 <UserAvatar
                   avatarUrl={targetUser.avatar_url}
@@ -519,7 +521,7 @@ export default function UserPopups({
                 Back to Profile
               </button>
             </div>
-          )}
+          )}</Motion>
 
           {/* Primary Action Row: Follow/Follow Back/Requested/Following + Message + Share + Block */}
           {!pfpLightbox && !confirmBlock && (
@@ -620,8 +622,8 @@ export default function UserPopups({
           )}
 
           {/* In-Popup Block Confirmation */}
-          {confirmBlock && !isSelf && (
-            <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 space-y-3">
+          <Motion kind="modal">{confirmBlock && !isSelf && (
+            <div className="cc-panel rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 space-y-3">
               <h3 className="text-sm font-extrabold text-[var(--text)]">
                 Block @{targetUser.username}?
               </h3>
@@ -647,7 +649,7 @@ export default function UserPopups({
                 </button>
               </div>
             </div>
-          )}
+          )}</Motion>
 
           {/* About, Circles & Recent Activity / Private Lock Gate */}
           {!pfpLightbox && !confirmBlock && (
@@ -847,7 +849,7 @@ export default function UserPopups({
         </div>
       </div>
 
-      {listModalMode && !isLockedPrivate && (
+      <Motion kind="screen">{listModalMode && !isLockedPrivate && (
         <FollowListModal
           mode={listModalMode}
           targetUser={targetUser}
@@ -867,7 +869,7 @@ export default function UserPopups({
           }}
           onNotify={onNotify}
         />
-      )}
+      )}</Motion>
     </>
   );
 }

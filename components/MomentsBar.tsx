@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { inFeed } from '@/lib/cities';
 import { DEFAULT_CITY } from '@/lib/constants';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -288,12 +290,12 @@ async function renderTextStoryToBlob(params: {
     y += lineHeight;
   }
 
-  // Subtle HydCircle watermark
+  // Subtle CityCircle watermark
   ctx.globalAlpha = 0.65;
   ctx.font =
     '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText(
-    `@${username} · ${isPrivate ? 'Followers Only' : 'HydCircle'}`,
+    `@${username} · ${isPrivate ? 'Followers Only' : 'CityCircle'}`,
     width / 2,
     height - 110
   );
@@ -1251,7 +1253,7 @@ export default function MomentsBar({
       }
     }
     setReportOpenForId(null);
-    onNotify('Story reported to HydCircle moderators.', 'success');
+    onNotify('Story reported to CityCircle moderators.', 'success');
   }
 
   const myActiveStories = storiesByAuthor.get(currentUserId) ?? [];
@@ -1467,7 +1469,7 @@ export default function MomentsBar({
           FULL-SCREEN INSTAGRAM-STYLE STORY CREATOR
           Views: picker | camera | create | preview
          ================================================================ */}
-      {createOpen && (
+      <Motion kind="sheet">{createOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1475,7 +1477,7 @@ export default function MomentsBar({
             isPrivateTray ? 'Add to friends story' : 'Add to public story'
           }
           data-testid="story-creator-modal"
-          className="fixed inset-0 z-50 flex flex-col bg-[#0c1014] text-white"
+          className="cc-panel fixed inset-0 z-50 flex flex-col bg-[#0c1014] text-white"
         >
           {/* Screen flash pulse when taking photo with flash enabled */}
           {screenFlashPulse && (
@@ -1976,7 +1978,7 @@ export default function MomentsBar({
                       )}
                     </svg>
                     <span
-                      className={`transition-all ${
+                      className={`transition-transform ${
                         recordingVideo
                           ? 'h-8 w-8 rounded-lg bg-rose-500'
                           : cameraMode === 'boomerang'
@@ -2225,12 +2227,12 @@ export default function MomentsBar({
           )}
 
           {/* ---------- Camera Settings Overlay (matching reference video!) ---------- */}
-          {settingsOpen && (
+          <Motion kind="screen">{settingsOpen && (
             <div
               role="dialog"
               aria-modal="true"
               aria-label="Camera settings"
-              className="fixed inset-0 z-[60] flex flex-col bg-[#0c1014] text-white"
+              className="cc-panel fixed inset-0 z-[60] flex flex-col bg-[#0c1014] text-white"
             >
               <div className="mx-auto flex h-full w-full max-w-md flex-col">
                 <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5 safe-pt">
@@ -2311,12 +2313,12 @@ export default function MomentsBar({
                 </div>
               </div>
             </div>
-          )}
+          )}</Motion>
         </div>
-      )}
+      )}</Motion>
 
       {/* Full-Screen Story Viewer Modal */}
-      {currentStory && viewerAuthorId && (
+      <Motion kind="sheet">{currentStory && viewerAuthorId && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2336,8 +2338,8 @@ export default function MomentsBar({
                   className="h-1 flex-1 overflow-hidden rounded-full bg-white/25"
                 >
                   <div
-                    className={`h-full rounded-full bg-white transition-all ${
-                      idx <= viewerIndex ? 'w-full' : 'w-0'
+                    className={`h-full origin-left rounded-full bg-white transition-transform ${
+                      idx <= viewerIndex ? 'scale-x-100' : 'scale-x-0'
                     }`}
                   />
                 </div>
@@ -2488,10 +2490,10 @@ export default function MomentsBar({
             )}
 
             {/* Inline Report Drawer */}
-            {reportOpenForId === currentStory.id && (
+            <Motion kind="modal">{reportOpenForId === currentStory.id && (
               <form
                 onSubmit={(e) => void handleReportStory(e, currentStory)}
-                className="border-t border-white/15 bg-[#14181d] p-3.5 space-y-2.5"
+                className="cc-panel border-t border-white/15 bg-[#14181d] p-3.5 space-y-2.5"
               >
                 <p className="text-xs font-bold">Report this story</p>
                 <select
@@ -2521,10 +2523,10 @@ export default function MomentsBar({
                   </button>
                 </div>
               </form>
-            )}
+            )}</Motion>
           </div>
         </div>
-      )}
+      )}</Motion>
     </>
   );
 }

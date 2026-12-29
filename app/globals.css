@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ============================================================
-   HydCircle v2 Design System & Theme Engine
+   CityCircle Design System & Theme Engine
    Neutral monochrome surfaces in every palette:
      Light → crisp white surfaces + black text
      Dark  → Instagram-style near-black surfaces + white text
@@ -18,7 +18,7 @@
   --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", "Courier New", monospace;
 
-  --bg: #fafafa;
+  --bg: #ffffff;
   --surface: #ffffff;
   --surface-2: #efefef;
   --border: #dbdbdb;
@@ -230,18 +230,7 @@ html:has(dialog[data-comment-dialog][open]) {
   border-radius: 9999px;
 }
 
-/* ============================================================
-   Animated BrandMark Orbit, Float & Live Online Radar Ping
-   ============================================================ */
-@keyframes hc-orbit {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
+/* Live presence indicator (separate from the static Radar Pulse mark). */
 @keyframes hc-radar {
   0% {
     transform: scale(0.95);
@@ -254,77 +243,157 @@ html:has(dialog[data-comment-dialog][open]) {
   }
 }
 
-@keyframes hc-float {
-  0%,
-  100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-2px);
-  }
-}
-
-@keyframes hc-glyph-pop {
-  0% {
-    opacity: 0;
-    transform: scale(0.65) rotate(-12deg);
-  }
-  65% {
-    opacity: 1;
-    transform: scale(1.1) rotate(4deg);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-}
-
-@keyframes hc-shimmer {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-}
-
-.animate-hc-orbit {
-  animation: hc-orbit 8.5s linear infinite;
-}
-
 .animate-hc-radar {
   animation: hc-radar 1.9s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
-.animate-hc-float {
-  animation: hc-float 3.4s ease-in-out infinite;
+/* Snappy OLED. Never leave a transform on an idle stage: fixed overlays
+   and sticky headers must keep the viewport as their containing block. */
+:root {
+  --cc-tab: 120ms cubic-bezier(0.2, 0, 0, 1);
+  --cc-push: 190ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  --cc-sheet: 210ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  --cc-pop: 140ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  --cc-scrim: 140ms ease;
 }
 
-.animate-hc-glyph-pop {
-  animation: hc-glyph-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.cc-stage {
+  position: relative;
+  min-width: 0;
+  overflow-x: clip;
 }
 
-.hc-wordmark-gradient {
-  background-image: linear-gradient(
-    90deg,
-    var(--text) 0%,
-    var(--accent) 50%,
-    var(--text) 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: hc-shimmer 6s ease-in-out infinite;
+[data-motion] {
+  display: contents;
+  --cc-opacity: 1;
+}
+[data-motion="modal"] {
+  --cc-time: var(--cc-pop);
+  --cc-away: scale(0.94);
+  --cc-opacity: 0;
+}
+[data-motion="sheet"] {
+  --cc-time: var(--cc-sheet);
+  --cc-away: translateY(100%);
+}
+[data-motion="screen"] {
+  --cc-time: var(--cc-push);
+  --cc-away: translateX(100%);
+}
+[data-motion="base"] {
+  --cc-time: var(--cc-push);
+  --cc-away: translateX(-12px);
+}
+[data-motion="tab"] {
+  --cc-time: var(--cc-tab);
+  --cc-away: translateY(4px);
+  --cc-opacity: 0;
+}
+.cc-stage > [data-motion] > .cc-panel {
+  min-width: 0;
+  background: var(--bg);
+}
+.cc-channel > [data-motion] > .cc-panel > button {
+  margin-bottom: 1rem;
+}
+.cc-stage > [data-motion="base"]:only-child {
+  --cc-away: none;
+}
+.cc-stage > [data-exit] > .cc-panel {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+.cc-stage > [data-motion="screen"] > .cc-panel {
+  position: relative;
+  z-index: 1;
+}
+.cc-stage > [data-motion="screen"][data-exit] > .cc-panel {
+  position: absolute;
+}
+[data-exit], [data-exit] *, [data-exit] ::backdrop {
+  pointer-events: none !important;
+}
+
+/* The fixed hit area stays still. Its scrim and panel move independently. */
+[data-motion] > [role="dialog"]:not(.cc-panel) {
+  overflow-x: clip;
+  background: transparent;
+  backdrop-filter: none;
+}
+[data-motion] > [role="dialog"]:not(.cc-panel)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(0 0 0 / 68%);
+}
+[data-motion] > [role="dialog"]::before,
+[data-motion] > dialog::backdrop {
+  transition: opacity var(--cc-scrim);
+  @starting-style { opacity: 0; }
+}
+[data-exit] > [role="dialog"]::before,
+[data-exit] > dialog::backdrop {
+  opacity: 0;
+}
+
+[data-motion] > :is(.cc-panel, dialog),
+[data-motion] > [role="dialog"]:not(.cc-panel) > :first-child {
+  transition: transform var(--cc-time), opacity var(--cc-time);
+  @starting-style {
+    opacity: var(--cc-opacity);
+    transform: var(--cc-away);
+  }
+}
+[data-exit] > :is(.cc-panel, dialog),
+[data-exit] > [role="dialog"]:not(.cc-panel) > :first-child {
+  opacity: var(--cc-opacity);
+  transform: var(--cc-away);
+}
+
+/* A closing native dialog leaves the modal top layer immediately. */
+[data-exit] > dialog:not([open]) {
+  display: block;
+  z-index: 100;
+}
+[data-exit]:has(> dialog)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  pointer-events: none;
+  background: rgb(0 0 0 / 55%);
+  animation: cc-dim var(--cc-scrim) forwards;
+}
+@keyframes cc-dim {
+  to { opacity: 0; }
+}
+@keyframes cc-tab-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+.cc-tab, main:not(.cc-stage main) {
+  animation: cc-tab-in var(--cc-tab);
+}
+
+@media (width < 48rem) {
+  .cc-inbox { transition: transform var(--cc-push); }
+  .cc-inbox[data-pushed] { transform: translateX(-12px); }
+}
+@media (width >= 48rem) {
+  [data-motion] > .cc-thread { transition: none; }
+}
+@layer utilities {
+  .transition, .transition-colors, .transition-transform {
+    transition-property: transform, opacity;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-hc-orbit,
-  .animate-hc-radar,
-  .animate-hc-float,
-  .animate-hc-glyph-pop,
-  .hc-wordmark-gradient {
-    animation: none;
+  *, *::before, *::after, *::backdrop {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
   }
+  .cc-inbox[data-pushed], [data-exit] { --cc-away: none; transform: none; }
 }

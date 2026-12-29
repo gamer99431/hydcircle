@@ -1,7 +1,7 @@
 import { ImageResponse } from 'next/og';
+import { SITE_TITLE, TAGLINE } from '@/lib/brand';
 
-export const alt =
-  "HydCircle — Hyderabad's Live Community — Food, Tech, AI Builders, Startups & Meetups";
+export const alt = SITE_TITLE;
 export const size = {
   width: 1200,
   height: 630,
@@ -19,13 +19,12 @@ export default function OpenGraphImage() {
           flexDirection: 'column',
           justifyContent: 'space-between',
           padding: '64px 72px',
-          background:
-            'linear-gradient(135deg, #0c1014 0%, #14181d 55%, #25292e 100%)',
+          background: '#000000',
           color: '#f8fafc',
           fontFamily: 'sans-serif',
         }}
       >
-        {/* Top Row: HC Brand Emblem + Live Pill */}
+        {/* Radar Pulse + launch city */}
         <div
           style={{
             display: 'flex',
@@ -97,7 +96,7 @@ export default function OpenGraphImage() {
                   color: '#ffffff',
                 }}
               >
-                HydCircle
+                CityCircle
               </span>
               <span
                 style={{
@@ -157,8 +156,7 @@ export default function OpenGraphImage() {
               color: '#ffffff',
             }}
           >
-            Hyderabad&apos;s Live Community — Food, Tech, AI Builders, Startups
-            &amp; Meetups
+            {TAGLINE}
           </div>
           <div
             style={{
@@ -169,8 +167,7 @@ export default function OpenGraphImage() {
               color: '#cbd5e1',
             }}
           >
-            24h City Stories · Topic Channels · Friends Circle · Custom Modern
-            Anime Avatars
+            Discover local channels, share 24h stories and meet people in your city.
           </div>
         </div>
 

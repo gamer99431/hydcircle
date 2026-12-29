@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { DEFAULT_CITY } from '@/lib/constants';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -777,8 +779,8 @@ export default function Composer({
       </div>
 
       {/* Quick Emoji Picker */}
-      {showEmojis && (
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
+      <Motion kind="modal">{showEmojis && (
+        <div className="cc-panel flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
           {QUICK_EMOJIS.map((em) => (
             <button
               key={em}
@@ -790,7 +792,7 @@ export default function Composer({
             </button>
           ))}
         </div>
-      )}
+      )}</Motion>
 
       {/* Structured / Rich Attachment Panels */}
       {mode === 'media' && mediaUrl && (
@@ -865,8 +867,8 @@ export default function Composer({
         </div>
       )}
 
-      {mode === 'gif' && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-3">
+      <Motion kind="sheet">{mode === 'gif' && (
+        <div className="cc-panel rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
               Pick a Reaction GIF or Paste URL
@@ -935,7 +937,7 @@ export default function Composer({
             </button>
           </div>
         </div>
-      )}
+      )}</Motion>
 
       {mode === 'file' && fileMeta && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5 text-xs">

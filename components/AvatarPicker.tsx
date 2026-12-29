@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useMemo, useRef, useState } from 'react';
 import {
   Camera,
@@ -270,8 +272,8 @@ export default function AvatarPicker({
       </div>
 
       {/* Optional Classic Emoji Strip */}
-      {showEmojis && (
-        <div className="flex flex-wrap gap-1.5 border-t border-[var(--border)] pt-3">
+      <Motion kind="modal">{showEmojis && (
+        <div className="cc-panel flex flex-wrap gap-1.5 border-t border-[var(--border)] pt-3">
           {AVATAR_ICONS.map((icon) => {
             const active = !avatarUrl && avatarIcon === icon;
             return (
@@ -291,10 +293,10 @@ export default function AvatarPicker({
             );
           })}
         </div>
-      )}
+      )}</Motion>
 
       {/* Interactive Modern Anime Avatar Studio Modal */}
-      {studioOpen && (
+      <Motion kind="modal">{studioOpen && (
         <AvatarStudio
           initialConfig={getInitialStudioConfig()}
           onClose={() => setStudioOpen(false)}
@@ -303,7 +305,7 @@ export default function AvatarPicker({
             setStudioOpen(false);
           }}
         />
-      )}
+      )}</Motion>
     </div>
   );
 }

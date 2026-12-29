@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, ChevronDown, MoreHorizontal, Reply, SmilePlus, X } from 'lucide-react';
 import { aggregateReactions, groupThreads, replyTarget } from '@/lib/comments';
@@ -7,7 +9,7 @@ import { formatRelativeTime } from '@/lib/feed-utils';
 import type { Comment, PublicProfile } from '@/lib/types';
 import type { CommentActions } from '@/lib/use-feed-comments';
 import CommentMenu from './CommentMenu';
-import CommentReactions from './CommentReactions';
+import CommentReactions, { EmojiPicker } from './CommentReactions';
 import GifPickerSheet from './GifPickerSheet';
 import UserAvatar from './UserAvatar';
 
@@ -40,9 +42,16 @@ function CommentRow({ comment, context }: { comment: Comment; context: ThreadPro
   const username = profile?.username || (own ? currentUsername : 'member');
   const [menu, setMenu] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [more, setMore] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
   const reactions = aggregateReactions(comment.comment_reactions ?? [], currentUserId);
+
+  function pickReaction(symbol: string) {
+    setMore(false);
+    setAnchor(null);
+    void actions.react(comment, symbol);
+  }
 
   function cancelHold() {
     if (hold.current) window.clearTimeout(hold.current.timer);
@@ -163,17 +172,21 @@ function CommentRow({ comment, context }: { comment: Comment; context: ThreadPro
           </div>
         </div>
       </div>
-      {anchor && (
+      <Motion kind="modal">{anchor && (
         <CommentReactions
           anchor={anchor}
           onClose={() => setAnchor(null)}
-          onPick={(symbol) => {
+          onMore={() => {
             setAnchor(null);
-            void actions.react(comment, symbol);
+            setMore(true);
           }}
+          onPick={pickReaction}
         />
-      )}
-      {menu && (
+      )}</Motion>
+      <Motion kind="sheet">
+        {more && <EmojiPicker onPick={pickReaction} onClose={() => setMore(false)} />}
+      </Motion>
+      <Motion kind="sheet">{menu && (
         <CommentMenu
           comment={comment}
           own={own}
@@ -181,7 +194,7 @@ function CommentRow({ comment, context }: { comment: Comment; context: ThreadPro
           actions={actions}
           onClose={() => setMenu(false)}
         />
-      )}
+      )}</Motion>
     </>
   );
 }
@@ -383,14 +396,14 @@ export default function PostComments({ open, postId, comments, onNotify, ...prop
           <ArrowUp size={20} strokeWidth={2.25} />
         </button>
       </form>
-      {picker && (
+      <Motion kind="sheet">{picker && (
         <GifPickerSheet
           open
           onClose={() => setPicker(false)}
           onSelectGif={setGif}
           actionLabel="Use"
         />
-      )}
+      )}</Motion>
     </section>
   );
 }

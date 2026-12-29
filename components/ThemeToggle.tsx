@@ -48,7 +48,7 @@ export function ThemeToggle({
 }: ThemeToggleProps) {
   const shouldShowPalettes = showPalettes ?? !compact;
   const paletteVisibilityClass = denseHeader
-    ? 'hidden xl:inline-flex'
+    ? 'hidden 2xl:inline-flex'
     : 'hidden sm:inline-flex';
   const palette = useSyncExternalStore(
     subscribeTheme,

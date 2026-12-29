@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { ThemeHydrator } from '@/components/ThemeHydrator';
 import PwaRegistrar from '@/components/PwaRegistrar';
+import { BRAND, SITE_DESCRIPTION, SITE_TITLE } from '@/lib/brand';
 import './globals.css';
 
 function resolveMetadataBase(): URL {
@@ -15,20 +16,16 @@ function resolveMetadataBase(): URL {
   return new URL('https://hydcircle-nine.vercel.app');
 }
 
-const SITE_TITLE = "HydCircle — Hyderabad's Live Community";
-const SITE_DESCRIPTION =
-  "Hyderabad's Live Community — Food, Tech, AI Builders, Startups & Meetups. Connect by @username with 24h stories, topic channels, and custom anime avatars.";
-
 export const metadata: Metadata = {
   metadataBase: resolveMetadataBase(),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
-  applicationName: 'HydCircle',
+  applicationName: BRAND,
   openGraph: {
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
     url: '/',
-    siteName: 'HydCircle',
+    siteName: BRAND,
     locale: 'en_IN',
     type: 'website',
   },
@@ -40,7 +37,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'HydCircle',
+    title: BRAND,
   },
   icons: {
     icon: [
@@ -64,7 +61,7 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#0c1014' },
+    { media: '(prefers-color-scheme: dark)', color: '#000000' },
   ],
 };
 

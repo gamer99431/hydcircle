@@ -17,7 +17,7 @@ export default function GlobalSegmentError({
 }) {
   useEffect(() => {
     // Keep diagnostics in the browser console only; never expose stack traces in UI
-    console.error('[HydCircle Error Boundary]', error);
+    console.error('[CityCircle Error Boundary]', error);
   }, [error]);
 
   const digest =
@@ -62,7 +62,7 @@ export default function GlobalSegmentError({
               Hit a temporary bump
             </h1>
             <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-              Something unexpected interrupted this HydCircle view. Your account
+              Something unexpected interrupted this CityCircle view. Your account
               and community data are safe—try refreshing or head back home.
             </p>
           </div>

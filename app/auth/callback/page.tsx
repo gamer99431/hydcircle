@@ -186,7 +186,7 @@ function AuthCallbackContent() {
             <div className="flex flex-col items-center py-8 text-center">
               <Loader2 className="h-9 w-9 animate-spin text-[var(--accent-text)]" />
               <h1 className="mt-4 text-lg font-bold">
-                Completing your HydCircle sign-in…
+                Completing your CityCircle sign-in…
               </h1>
               <p className="mt-1 text-sm text-[var(--text-muted)]">
                 Setting up your secure session. This only takes a moment.
@@ -201,13 +201,13 @@ function AuthCallbackContent() {
               </div>
               <h1 className="mt-3 text-xl font-bold">Set a new password</h1>
               <p className="mt-1 text-sm text-[var(--text-muted)]">
-                Choose a new password for your HydCircle account.
+                Choose a new password for your CityCircle account.
               </p>
 
               {passwordSaved ? (
                 <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 p-3.5 text-sm font-medium text-[var(--success)]">
                   <CheckCircle2 className="h-5 w-5 shrink-0" />
-                  <span>Password updated! Redirecting you to HydCircle…</span>
+                  <span>Password updated! Redirecting you to CityCircle…</span>
                 </div>
               ) : (
                 <form onSubmit={handlePasswordReset} className="mt-5 space-y-4">

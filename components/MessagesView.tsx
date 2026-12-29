@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Motion } from '@/components/Motion';
+
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -75,6 +77,12 @@ interface ThreadSummary {
   unreadCount: number;
 }
 
+function subscribeWide(onChange: () => void) {
+  const query = window.matchMedia('(min-width: 48rem)');
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
 export default function MessagesView({
   currentUserId,
   currentUsername,
@@ -106,6 +114,9 @@ export default function MessagesView({
   );
   const [mobileShowThread, setMobileShowThread] = useState<boolean>(
     Boolean(initialPartnerId)
+  );
+  const wide = useSyncExternalStore(
+    subscribeWide, () => window.matchMedia('(min-width: 48rem)').matches, () => false
   );
   const [inboxSearch, setInboxSearch] = useState('');
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
@@ -813,9 +824,9 @@ export default function MessagesView({
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_1fr]">
         {/* Left Pane: Full-Screen Instagram-style Inbox / Requests */}
         <div
-          className={`min-h-0 flex-col overflow-hidden md:border-r md:border-[var(--border)] ${
-            mobileShowThread ? 'hidden md:flex' : 'flex'
-          }`}
+          data-pushed={mobileShowThread || undefined}
+          inert={!wide && mobileShowThread}
+          className="cc-inbox flex min-h-0 flex-col overflow-hidden md:border-r md:border-[var(--border)]"
         >
           <div className="shrink-0 border-b border-[var(--border)] bg-[var(--bg)] px-4 pt-[env(safe-area-inset-top)] md:bg-transparent">
             <div className="flex items-center justify-between gap-2 pb-2.5 pt-3">
@@ -884,7 +895,7 @@ export default function MessagesView({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-[var(--border)] bg-[var(--bg)] md:bg-transparent">
+          <div key={subTab} className="cc-tab flex-1 overflow-y-auto divide-y divide-[var(--border)] bg-[var(--bg)] md:bg-transparent">
             {searchedList.length === 0 ? (
               <div className="space-y-2 p-6 text-center">
                 <MessageCircle className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
@@ -993,13 +1004,8 @@ export default function MessagesView({
         </div>
 
         {/* Right Pane: Full-Screen Active Conversation Thread */}
-        <div
-          className={`min-w-0 ${
-            mobileShowThread
-              ? 'fixed inset-0 z-50 flex h-[100dvh] flex-col bg-[var(--bg)] md:static md:h-auto md:z-auto'
-              : 'hidden flex-col md:flex'
-          }`}
-        >
+        <Motion kind="screen">{(mobileShowThread || wide) && (
+        <div className="cc-panel cc-thread fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-[var(--bg)] md:static md:z-auto md:h-auto">
           {!activePartnerId || !activeThread ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center space-y-2.5">
               <MessageCircle className="h-9 w-9 text-[var(--accent-text)]" />
@@ -1452,10 +1458,11 @@ export default function MessagesView({
             </>
           )}
         </div>
+        )}</Motion>
       </div>
 
       {/* Option G Friend Details Modal (Call, Video, Mute, Shared Media, Search, Starred) */}
-      {detailsOpen && activePartner && activeThread && (
+      <Motion kind="modal">{detailsOpen && activePartner && activeThread && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1672,20 +1679,20 @@ export default function MessagesView({
             )}
           </div>
         </div>
-      )}
+      )}</Motion>
 
       {/* Unified GIPHY GIF Picker Sheet */}
-      {gifPickerOpen && canSendRichMedia && activePartnerId && (
+      <Motion kind="sheet">{gifPickerOpen && canSendRichMedia && activePartnerId && (
         <GifPickerSheet
           open={gifPickerOpen}
           onClose={() => setGifPickerOpen(false)}
           onSelectGif={(gifUrl) => void handleSelectGif(gifUrl)}
           actionLabel="Send"
         />
-      )}
+      )}</Motion>
 
       {/* In-Page Block Confirmation Modal */}
-      {confirmBlockPartner && (
+      <Motion kind="modal">{confirmBlockPartner && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1722,10 +1729,10 @@ export default function MessagesView({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
 
       {/* In-Page Friend Voice / Video Call Modal */}
-      {activeCall && (
+      <Motion kind="modal">{activeCall && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1837,7 +1844,7 @@ export default function MessagesView({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
     </section>
   );
 }

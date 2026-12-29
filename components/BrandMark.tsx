@@ -46,14 +46,17 @@ export function BrandMark({
     <>
       <span
         className={`relative ${dims.box} shrink-0 inline-flex items-center justify-center overflow-hidden bg-[#000000] ring-1 ring-white/15`}
-        aria-hidden="true"
+        aria-hidden={showWordmark}
       >
         <svg
           viewBox="0 0 128 128"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           className="h-full w-full"
+          role="img"
+          aria-label="CityCircle"
         >
+          <title>CityCircle</title>
           <rect width="128" height="128" fill="#000000" />
           <path
             d="M 103.5 55.2 A 40 40 0 1 1 72.8 24.5"
@@ -81,7 +84,7 @@ export function BrandMark({
         <span
           className={`font-extrabold ${dims.wordmark} tracking-tight leading-none text-[var(--text)] select-none`}
         >
-          HydCircle
+          CityCircle
         </span>
       )}
     </>
@@ -92,7 +95,7 @@ export function BrandMark({
       <button
         type="button"
         onClick={onClick}
-        aria-label="HydCircle home and refresh feed"
+        aria-label="CityCircle home and refresh feed"
         className={`min-h-[40px] inline-flex items-center gap-2 shrink-0 rounded-xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${className}`}
       >
         {content}

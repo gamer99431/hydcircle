@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useMemo, useState } from 'react';
 import { Edit3, Hash, Plus, Trash2, X } from 'lucide-react';
 import { sanitizeChannelSlug } from '@/components/ChannelsView';
@@ -334,7 +336,7 @@ export default function AdminChannelsTab({
       </div>
 
       {/* Create Channel Modal */}
-      {createOpen && (
+      <Motion kind="modal">{createOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -409,10 +411,10 @@ export default function AdminChannelsTab({
             </div>
           </form>
         </div>
-      )}
+      )}</Motion>
 
       {/* Delete Channel Confirmation Modal */}
-      {deleteTarget && (
+      <Motion kind="modal">{deleteTarget && (
         <div
           role="dialog"
           aria-modal="true"
@@ -448,7 +450,7 @@ export default function AdminChannelsTab({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
     </section>
   );
 }

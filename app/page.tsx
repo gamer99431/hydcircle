@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -122,7 +124,7 @@ export default function HomePage() {
   }, [legalModal]);
 
   if (pwaGate === 'loading') {
-    return <div className="min-h-screen bg-[#000000]" aria-hidden="true" />;
+    return <div className="min-h-screen bg-[var(--bg)]" aria-hidden="true" />;
   }
 
   if (pwaGate === 'install') {
@@ -145,10 +147,10 @@ export default function HomePage() {
 
   if (isStandalonePwa()) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#000000] text-white">
-        <Loader2 className="h-7 w-7 animate-spin text-white/80" />
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] text-[var(--text)]">
+        <Loader2 className="h-7 w-7 animate-spin" />
         <p className="mt-3 text-xs font-medium text-zinc-500">
-          Opening HydCircle…
+          Opening CityCircle…
         </p>
       </div>
     );
@@ -180,7 +182,7 @@ export default function HomePage() {
               href="/signup"
               className="hidden sm:inline-flex min-h-[40px] items-center rounded-xl bg-[var(--accent)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--accent-contrast)] hover:opacity-95"
             >
-              Join HydCircle
+              Join CityCircle
             </Link>
           </div>
         </div>
@@ -194,13 +196,12 @@ export default function HomePage() {
               <BrandMark size="lg" showWordmark={false} />
               <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-[var(--success)]">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <span>Built for Hyderabad</span>
+                <span>Launching in Hyderabad</span>
               </span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.12]">
-              Meet Hyderabad&apos;s builders, foodies, gamers &amp; weekend
-              crews.
+              Your City. Your Circle.
             </h1>
 
             <p className="text-base sm:text-lg leading-relaxed text-[var(--text-muted)]">
@@ -214,7 +215,7 @@ export default function HomePage() {
                 href="/signup"
                 className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-contrast)] transition hover:opacity-95"
               >
-                <span>Join HydCircle Free</span>
+                <span>Join CityCircle Free</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
@@ -335,7 +336,7 @@ export default function HomePage() {
       {/* Compact Footer with In-Page Privacy & Terms Modals */}
       <footer className="border-t border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-[var(--text-muted)]">
-          <span>&copy; 2026 HydCircle &middot; Made for Hyderabad</span>
+          <span>&copy; 2026 CityCircle &middot; Your City. Your Circle.</span>
           <div className="flex items-center gap-4">
             <button
               type="button"
@@ -362,7 +363,7 @@ export default function HomePage() {
       </footer>
 
       {/* Accessible In-Page Privacy / Terms Dialog */}
-      {legalModal && (
+      <Motion kind="modal">{legalModal && (
         <div
           role="dialog"
           aria-modal="true"
@@ -377,8 +378,8 @@ export default function HomePage() {
             <div className="flex items-center justify-between gap-3">
               <h2 id="hc-legal-modal-title" className="text-lg font-bold">
                 {legalModal === 'privacy'
-                  ? 'HydCircle Privacy Promise'
-                  : 'HydCircle Community Terms'}
+                  ? 'CityCircle Privacy Promise'
+                  : 'CityCircle Community Terms'}
               </h2>
               <button
                 type="button"
@@ -418,7 +419,7 @@ export default function HomePage() {
               <div className="mt-4 space-y-3 text-sm leading-relaxed text-[var(--text-muted)]">
                 <p>
                   <strong className="text-[var(--text)]">
-                    Keep Hyderabad welcoming:
+                    Keep your city welcoming:
                   </strong>{' '}
                   Treat fellow builders, students, foodies, and newcomers with
                   respect. Harassment, hate speech, doxxing, and scams lead to
@@ -436,7 +437,7 @@ export default function HomePage() {
                   <strong className="text-[var(--text)]">
                     Active moderation:
                   </strong>{' '}
-                  HydCircle community admins review member reports and keep
+                  CityCircle community admins review member reports and keep
                   channels clean and helpful for everyone.
                 </p>
               </div>
@@ -453,7 +454,7 @@ export default function HomePage() {
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
     </div>
   );
 }

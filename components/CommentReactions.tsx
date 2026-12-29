@@ -129,7 +129,7 @@ const categories = {
   ],
 };
 
-function EmojiPicker({
+export function EmojiPicker({
   onPick,
   onClose,
 }: {
@@ -243,15 +243,15 @@ function EmojiPicker({
 export default function CommentReactions({
   anchor,
   onPick,
+  onMore,
   onClose,
 }: {
   anchor: HTMLElement;
   onPick: (emoji: string) => void;
+  onMore: () => void;
   onClose: () => void;
 }) {
-  const [more, setMore] = useState(false);
   return (
-    <>
       <CommentDialog label="Quick reactions" anchor={anchor} onClose={onClose}>
         <div className="grid grid-cols-6 items-center p-1.5">
           {quick.map((symbol) => (
@@ -268,7 +268,7 @@ export default function CommentReactions({
             type="button"
             aria-label="More emojis"
             className="grid h-11 place-items-center"
-            onClick={() => setMore(true)}
+            onClick={onMore}
           >
             <span className="grid size-9 place-items-center rounded-full bg-[var(--thread-divider)]">
               <Plus size={21} />
@@ -276,7 +276,5 @@ export default function CommentReactions({
           </button>
         </div>
       </CommentDialog>
-      {more && <EmojiPicker onPick={onPick} onClose={() => setMore(false)} />}
-    </>
   );
 }

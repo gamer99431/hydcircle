@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  useEffect,
   useState,
   useSyncExternalStore,
   type MouseEvent,
@@ -36,22 +35,22 @@ interface InstallLandingProps {
 const FEATURES = [
   {
     title: '24h Stories',
-    description: 'Share real Hyderabad moments that disappear after 24 hours.',
+    description: 'Share a moment from your city. It disappears after 24 hours.',
     icon: Timer,
   },
   {
-    title: 'Friends Circle',
-    description: 'Keep personal posts inside your private, friends-only feed.',
+    title: 'Your circle',
+    description: 'Share personal updates with just your followers.',
     icon: Users,
   },
   {
     title: '#Channels & Polls',
-    description: 'Follow city topics, vote in polls, and join channel chats.',
+    description: 'Find local meetups, swap tips and vote in city polls.',
     icon: Hash,
   },
   {
     title: 'Private DMs',
-    description: 'Send real-time private messages with spam-free requests.',
+    description: 'Chat in real time and decide which requests to accept.',
     icon: MessageCircle,
   },
 ] as const;
@@ -96,11 +95,11 @@ function StepCard({
   children: React.ReactNode;
 }) {
   return (
-    <article className="rounded-2xl border border-white/10 bg-[#0b0b0d] p-4 sm:p-5">
-      <h3 className="text-sm font-bold leading-snug text-white sm:text-[15px]">
-        <span className="text-[#60A5FA]">Step {step}:</span> {title}
+    <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+      <h3 className="text-sm font-bold leading-snug text-[var(--text)] sm:text-[15px]">
+        <span className="text-[var(--text)]">Step {step}:</span> {title}
       </h3>
-      <div className="mt-3 flex min-h-[132px] items-center justify-center rounded-2xl border border-white/[0.07] bg-[#050506] p-3 sm:mt-4 sm:p-4">
+      <div className="mt-3 flex min-h-[132px] items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 sm:mt-4 sm:p-4">
         {children}
       </div>
     </article>
@@ -113,7 +112,7 @@ function IosShareMockup() {
       <div className="rounded-2xl border border-white/10 bg-[#151518] p-2">
         <div className="mx-auto mb-2 flex h-8 max-w-[210px] items-center justify-center gap-1.5 rounded-xl border border-white/5 bg-white/[0.04] px-3 text-[10px] font-medium text-zinc-400">
           <Lock className="h-2.5 w-2.5" />
-          <span className="truncate">hydcircle-nine.vercel.app</span>
+          <span className="truncate">CityCircle</span>
         </div>
 
         <div className="grid grid-cols-5 items-center justify-items-center gap-1 rounded-xl bg-black/35 px-2 pb-1.5 pt-2">
@@ -179,15 +178,16 @@ function HomeScreenMockup() {
         <div className="absolute -inset-3 rounded-[28px] bg-white/10 blur-xl" />
         <Image
           src="/icons/icon-192.png"
-          alt="HydCircle app icon"
+          unoptimized
+          alt="CityCircle"
           width={72}
           height={72}
           loading="eager"
-          className="relative h-[72px] w-[72px] rounded-[18px] border border-white/15 shadow-2xl"
+          className="relative h-[72px] w-[72px] rounded-[18px] border border-[var(--border)] shadow-2xl"
         />
       </div>
-      <p className="mt-3 text-sm font-bold text-white">HydCircle</p>
-      <p className="mt-1 text-xs font-medium text-zinc-400">
+      <p className="mt-3 text-sm font-bold text-[var(--text)]">CityCircle</p>
+      <p className="mt-1 text-xs font-medium text-[var(--text-muted)]">
         Sign up &amp; log in inside the app
       </p>
     </div>
@@ -206,7 +206,7 @@ function AndroidChromeBarMockup() {
         <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-white/10 bg-black/50 px-2.5 py-2">
           <Lock className="h-3 w-3 shrink-0 text-emerald-400" />
           <span className="truncate text-[10px] font-medium text-zinc-300">
-            hydcircle-nine.vercel.app
+            CityCircle
           </span>
         </div>
 
@@ -249,7 +249,7 @@ function AndroidChromeMenuMockup() {
               or Add to Home Screen
             </p>
             <p className="mt-0.5 text-[9px] leading-tight text-blue-100/55">
-              Adds HydCircle to your Home Screen
+              Adds CityCircle to your Home Screen
             </p>
           </div>
         </div>
@@ -270,13 +270,13 @@ function AndroidChromeMenuMockup() {
 function IosGuide() {
   return (
     <div className="space-y-3">
-      <StepCard step={1} title="Tap the Share button">
+      <StepCard step={1} title="Open CityCircle in Safari and tap Share">
         <IosShareMockup />
       </StepCard>
-      <StepCard step={2} title="Tap Add to Home Screen">
+      <StepCard step={2} title="Choose Add to Home Screen, then tap Add">
         <IosMenuMockup />
       </StepCard>
-      <StepCard step={3} title="Open HydCircle from Home Screen">
+      <StepCard step={3} title="Open CityCircle from Home Screen">
         <HomeScreenMockup />
       </StepCard>
     </div>
@@ -291,7 +291,7 @@ function AndroidGuide() {
     const outcome = await promptInstall();
     if (outcome === 'accepted') {
       setInstallFeedback(
-        'Installing HydCircle — open it from your Home Screen.'
+        'Installing CityCircle — open it from your Home Screen.'
       );
     } else if (outcome === 'unavailable') {
       setInstallFeedback('Use the Chrome menu steps below to install.');
@@ -301,32 +301,32 @@ function AndroidGuide() {
   return (
     <div className="space-y-3">
       {(canInstall || installFeedback) && (
-        <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-3">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--accent-soft)] p-3">
           {canInstall && (
             <button
               type="button"
               onClick={() => void handleInstall()}
-              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-extrabold text-black transition hover:bg-zinc-100 active:scale-[0.99] cursor-pointer"
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--text)] px-4 text-sm font-extrabold text-[var(--bg)] transition hover:opacity-90 active:scale-[0.99] cursor-pointer"
             >
               <Download className="h-4 w-4" strokeWidth={2.5} />
-              <span>Install HydCircle App</span>
+              <span>Install CityCircle App</span>
             </button>
           )}
           {installFeedback && (
-            <p className="text-center text-[11px] font-medium text-zinc-400">
+            <p className="text-center text-[11px] font-medium text-[var(--text-muted)]">
               {installFeedback}
             </p>
           )}
         </div>
       )}
 
-      <StepCard step={1} title="Tap the 3-dot Menu (⋮)">
+      <StepCard step={1} title="Open CityCircle in Chrome and tap the menu (⋮)">
         <AndroidChromeBarMockup />
       </StepCard>
       <StepCard step={2} title="Tap Install App / Add to Home Screen">
         <AndroidChromeMenuMockup />
       </StepCard>
-      <StepCard step={3} title="Launch from Home Screen">
+      <StepCard step={3} title="Confirm and open CityCircle from Home Screen">
         <HomeScreenMockup />
       </StepCard>
     </div>
@@ -342,21 +342,6 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
     getDetectedPlatformServerSnapshot
   );
   const activePlatform = selectedPlatform ?? detectedPlatform;
-
-  useEffect(() => {
-    const html = document.documentElement;
-    const body = document.body;
-    const previousHtmlBg = html.style.backgroundColor;
-    const previousBodyBg = body.style.backgroundColor;
-
-    html.style.backgroundColor = '#000000';
-    body.style.backgroundColor = '#000000';
-
-    return () => {
-      html.style.backgroundColor = previousHtmlBg;
-      body.style.backgroundColor = previousBodyBg;
-    };
-  }, []);
 
   function scrollToGuide(event: MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
@@ -374,27 +359,28 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
   }
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col overflow-x-hidden bg-[#000000] text-white [color-scheme:dark]">
+    <div className="relative flex min-h-screen w-full flex-col overflow-x-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#000000]/88 backdrop-blur-xl safe-pt safe-px">
+      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur-xl safe-pt safe-px">
         <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-1.5 px-4 py-3 sm:gap-2 sm:px-6">
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Image
               src="/icons/icon-192.png"
-              alt=""
+              unoptimized
+              alt="CityCircle"
               width={36}
               height={36}
               loading="eager"
-              className="h-9 w-9 rounded-xl border border-white/10"
+              className="h-9 w-9 rounded-xl border border-[var(--border)]"
             />
-            <span className="text-xs font-extrabold tracking-tight text-white min-[350px]:text-sm sm:text-base">
-              HydCircle
+            <span className="text-base font-extrabold tracking-tight text-[var(--text)] sm:text-lg">
+              CityCircle
             </span>
           </div>
 
-          <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2 py-1 text-[9px] font-semibold leading-none text-zinc-300 min-[350px]:text-[10px] sm:gap-1.5 sm:px-3 sm:text-[11px]">
+          <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--accent-soft)] px-2 py-1 text-[9px] font-semibold leading-none text-[var(--text)] min-[350px]:text-[10px] sm:gap-1.5 sm:px-3 sm:text-[11px]">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-            <span className="truncate">Hyderabad&apos;s Community App</span>
+            <span className="truncate">Launching in Hyderabad</span>
           </span>
         </div>
       </header>
@@ -403,50 +389,46 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
         {notice && (
           <div
             role="status"
-            className="mt-5 flex items-center justify-center gap-2.5 rounded-2xl border border-white/15 bg-white/[0.06] px-4 py-3 text-center text-xs font-semibold leading-relaxed text-white sm:text-sm"
+            className="mt-5 flex items-center justify-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--accent-soft)] px-4 py-3 text-center text-xs font-semibold leading-relaxed text-[var(--text)] sm:text-sm"
           >
-            <Smartphone className="h-4 w-4 shrink-0 text-zinc-300" />
+            <Smartphone className="h-4 w-4 shrink-0 text-[var(--text)]" />
             <span>{notice}</span>
           </div>
         )}
 
         {/* Hero */}
         <section className="pb-8 pt-10 text-center sm:pb-10 sm:pt-14">
-          <h1 className="mx-auto max-w-lg text-balance text-[2.4rem] font-extrabold leading-[1.04] tracking-[-0.045em] text-white sm:text-6xl">
-            Hyderabad&apos;s Community App
+          <h1 className="mx-auto max-w-lg text-balance text-[2.4rem] font-extrabold leading-[1.04] tracking-[-0.045em] text-[var(--text)] sm:text-6xl">
+            Your City. Your Circle.
           </h1>
 
-          <p className="mx-auto mt-4 max-w-lg text-pretty text-sm leading-6 text-zinc-400 sm:text-base sm:leading-7">
-            Public{' '}
-            <span className="font-semibold text-zinc-200">#channels</span>, a{' '}
-            <span className="font-semibold text-zinc-200">
-              Friends-only circle
-            </span>
-            , 24h Stories, and real-time DMs — built exclusively as a mobile
-            app.
+          <p className="mx-auto mt-4 max-w-lg text-pretty text-sm leading-6 text-[var(--text-muted)] sm:text-base sm:leading-7">
+            Find people nearby, share everyday moments and join local circles.
+            CityCircle starts in Hyderabad, with more cities across India and
+            around the world to come.
           </p>
 
           <div className="mt-7 flex flex-col items-center gap-2.5">
             <a
               href="#install-guide"
               onClick={scrollToGuide}
-              className="inline-flex min-h-[52px] w-full max-w-xs items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-white px-4 text-sm font-extrabold text-black shadow-[0_16px_40px_-18px_rgba(255,255,255,0.45)] transition hover:bg-zinc-100 active:scale-[0.99] sm:w-auto sm:px-6 sm:text-[15px]"
+              className="inline-flex min-h-[52px] w-full max-w-xs items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-[var(--text)] px-4 text-sm font-extrabold text-[var(--bg)] shadow-[0_16px_40px_-18px_rgba(255,255,255,0.45)] transition hover:opacity-90 active:scale-[0.99] sm:w-auto sm:px-6 sm:text-[15px]"
             >
               <Download className="h-4 w-4 shrink-0" strokeWidth={2.5} />
-              <span>Install App to Get Started</span>
+              <span>Install CityCircle</span>
               <span aria-hidden="true" className="text-base leading-none">
                 ↓
               </span>
             </a>
-            <p className="text-[11px] font-medium text-zinc-500">
-              No web sign-up · Install to open HydCircle
+            <p className="text-[11px] font-medium text-[var(--text-muted)]">
+              Sign up or log in from your Home Screen
             </p>
           </div>
         </section>
 
         {/* Feature Cards 2x2 */}
         <section
-          aria-label="HydCircle features"
+          aria-label="CityCircle features"
           className="grid grid-cols-2 gap-3 sm:gap-4"
         >
           {FEATURES.map((feature) => {
@@ -454,15 +436,15 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
             return (
               <div
                 key={feature.title}
-                className="flex h-full flex-col rounded-2xl border border-white/10 bg-[#0b0b0d] p-4 sm:p-5"
+                className="flex h-full flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
               >
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-white">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--text)]">
                   <Icon className="h-[18px] w-[18px]" />
                 </div>
-                <h2 className="mt-3 text-sm font-bold tracking-tight text-white sm:text-base">
+                <h2 className="mt-3 text-sm font-bold tracking-tight text-[var(--text)] sm:text-base">
                   {feature.title}
                 </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-zinc-400 sm:text-[13px]">
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)] sm:text-[13px]">
                   {feature.description}
                 </p>
               </div>
@@ -477,27 +459,27 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
           className="mt-12 scroll-mt-24 sm:mt-16"
         >
           <div className="text-center">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--accent-soft)] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)]">
               <Smartphone className="h-3 w-3" />
               2-minute setup
             </span>
             <h2
               id="install-guide-title"
-              className="mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-3xl"
+              className="mt-3 text-2xl font-extrabold tracking-tight text-[var(--text)] sm:text-3xl"
             >
-              Install HydCircle Guide
+              How to install CityCircle
             </h2>
-            <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-zinc-400">
-              Add HydCircle to your Home Screen. It opens full-screen like a
+            <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[var(--text-muted)]">
+              Add CityCircle to your Home Screen. It opens full-screen like a
               native app.
             </p>
           </div>
 
-          <div className="mt-6 rounded-3xl border border-white/10 bg-[#08080a] p-3 shadow-[0_24px_80px_-40px_rgba(255,255,255,0.18)] sm:p-5">
+          <div className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[0_24px_80px_-40px_rgba(255,255,255,0.18)] sm:p-5">
             <div
               role="tablist"
               aria-label="Choose your phone platform"
-              className="grid grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-black p-1"
+              className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-1"
             >
               <button
                 type="button"
@@ -508,8 +490,8 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
                 onClick={() => setSelectedPlatform('ios')}
                 className={`inline-flex min-h-[44px] items-center justify-center rounded-xl text-xs font-bold transition cursor-pointer sm:text-sm ${
                   activePlatform === 'ios'
-                    ? 'bg-white text-black shadow-sm'
-                    : 'text-zinc-400 hover:bg-white/[0.05] hover:text-white'
+                    ? 'bg-[var(--text)] text-[var(--bg)] shadow-sm'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--text)]'
                 }`}
               >
                 iOS Safari
@@ -523,8 +505,8 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
                 onClick={() => setSelectedPlatform('android')}
                 className={`inline-flex min-h-[44px] items-center justify-center rounded-xl text-xs font-bold transition cursor-pointer sm:text-sm ${
                   activePlatform === 'android'
-                    ? 'bg-white text-black shadow-sm'
-                    : 'text-zinc-400 hover:bg-white/[0.05] hover:text-white'
+                    ? 'bg-[var(--text)] text-[var(--bg)] shadow-sm'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--text)]'
                 }`}
               >
                 Android Chrome
@@ -543,7 +525,8 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
                   ? 'install-tab-ios'
                   : 'install-tab-android'
               }
-              className="mt-4"
+              key={activePlatform}
+              className="cc-tab mt-4"
             >
               {activePlatform === 'ios' ? <IosGuide /> : <AndroidGuide />}
             </div>
@@ -551,8 +534,8 @@ export default function InstallLanding({ notice }: InstallLandingProps) {
         </section>
       </main>
 
-      <footer className="border-t border-white/10 px-4 py-6 text-center text-[11px] font-medium text-zinc-600">
-        &copy; 2026 HydCircle · Made for Hyderabad
+      <footer className="border-t border-[var(--border)] px-4 py-6 text-center text-[11px] font-medium text-[var(--text-muted)]">
+        &copy; 2026 CityCircle · Your City. Your Circle.
       </footer>
     </div>
   );

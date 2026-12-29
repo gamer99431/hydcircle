@@ -231,10 +231,10 @@ export default function ProfileOnboarding({
             <span>Final Step</span>
           </span>
           <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold tracking-tight">
-            Complete your HydCircle profile
+            Welcome to CityCircle
           </h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Only your <strong className="text-[var(--text)]">@username</strong>,
+            Your City. Your Circle. Only your <strong className="text-[var(--text)]">@username</strong>,
             avatar, and interests appear publicly.
           </p>
         </div>
@@ -456,7 +456,7 @@ export default function ProfileOnboarding({
               <span>Saving your profile…</span>
             </>
           ) : (
-            <span>Enter HydCircle</span>
+            <span>Enter CityCircle</span>
           )}
         </button>
       </form>

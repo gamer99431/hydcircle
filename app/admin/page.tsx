@@ -1,5 +1,7 @@
 'use client';
 
+import { MotionStage } from '@/components/Motion';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -454,7 +456,7 @@ export default function AdminPortalPage() {
             </div>
             <h1 className="text-xl font-extrabold">Admin Access Restricted</h1>
             <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-muted)]">
-              The HydCircle Admin Portal is restricted to active Founders,
+              The CityCircle Admin Portal is restricted to active Founders,
               Co-Founders, and Admins.
             </p>
             <Link
@@ -482,7 +484,7 @@ export default function AdminPortalPage() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="truncate text-sm sm:text-base font-extrabold">
-                  HydCircle Admin
+                  CityCircle Admin
                 </h1>
                 <span
                   className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${actorRoleMeta.badgeClass}`}
@@ -571,6 +573,7 @@ export default function AdminPortalPage() {
       </header>
 
       {/* Main Tab Body */}
+      <MotionStage scene={activeTab} className="flex-1">
       <main className="mx-auto w-full max-w-6xl flex-1 px-3 sm:px-4 py-5 space-y-5">
         {activeTab === 'overview' && (
           <>
@@ -827,6 +830,7 @@ export default function AdminPortalPage() {
           />
         )}
       </main>
+      </MotionStage>
 
       {toasts.length > 0 && (
         <div className="pointer-events-none fixed bottom-5 right-4 z-50 flex flex-col gap-2">

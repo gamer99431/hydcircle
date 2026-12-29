@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useMemo, useState } from 'react';
 import { Edit3, Lock, Pin, Settings, Sparkles, Trash2 } from 'lucide-react';
 import FollowListModal from '@/components/FollowListModal';
@@ -483,7 +485,7 @@ export default function ProfileOverview({
         )}
       </section>
 
-      {listModalMode && (
+      <Motion kind="screen">{listModalMode && (
         <FollowListModal
           mode={listModalMode}
           targetUser={profile}
@@ -498,10 +500,10 @@ export default function ProfileOverview({
           onOpenUserPopup={onOpenUserPopup}
           onNotify={onNotify}
         />
-      )}
+      )}</Motion>
 
       {/* In-Page Confirm Delete Own Post Modal */}
-      {confirmDeletePostId && (
+      <Motion kind="modal">{confirmDeletePostId && (
         <div
           role="dialog"
           aria-modal="true"
@@ -538,7 +540,7 @@ export default function ProfileOverview({
             </div>
           </div>
         </div>
-      )}
+      )}</Motion>
     </div>
   );
 }

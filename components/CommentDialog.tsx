@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useAppBackLayer } from '@/lib/use-app-history';
+import { useIsPresent } from '@/lib/use-animated-presence';
 
 // Native modal focus handling, with one history layer per open surface.
 export default function CommentDialog({
@@ -16,10 +17,15 @@ export default function CommentDialog({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const present = useIsPresent();
   useAppBackLayer({ kind: label, active: true, onClose });
 
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    if (!present) {
+      dialog.close();
+      return;
+    }
     const viewport = window.visualViewport;
     function position() {
       const top = viewport?.offsetTop ?? 0;
@@ -50,16 +56,15 @@ export default function CommentDialog({
       viewport?.removeEventListener('resize', position);
       viewport?.removeEventListener('scroll', position);
       window.removeEventListener('resize', position);
-      dialog.close();
     };
-  }, [anchor]);
+  }, [anchor, present]);
 
   return (
     <dialog
       data-comment-dialog
       ref={ref}
       aria-label={label}
-      onCancel={onClose}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

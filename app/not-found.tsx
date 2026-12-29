@@ -30,8 +30,8 @@ export default function NotFoundPage() {
               Wrong turn off Necklace Road
             </h1>
             <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-              We couldn&apos;t find that HydCircle page or channel link. Head
-              back to Hyderabad&apos;s live community feed to catch up.
+              We couldn&apos;t find that CityCircle page or channel link. Head
+              back to your city feed to catch up.
             </p>
           </div>
 
@@ -41,7 +41,7 @@ export default function NotFoundPage() {
               className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 text-sm font-bold text-[var(--accent-contrast)] hover:opacity-95"
             >
               <ArrowLeft className="h-4 w-4" />
-              <span>Back to HydCircle</span>
+              <span>Back to CityCircle</span>
             </Link>
           </div>
         </div>

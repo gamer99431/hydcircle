@@ -1,10 +1,11 @@
 import type { MetadataRoute } from 'next';
+import { BRAND, SITE_DESCRIPTION } from '@/lib/brand';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'HydCircle',
-    short_name: 'HydCircle',
-    description: "Hyderabad's Live Community",
+    name: BRAND,
+    short_name: BRAND,
+    description: SITE_DESCRIPTION,
     start_url: '/',
     display: 'standalone',
     background_color: '#000000',

@@ -781,7 +781,7 @@ export function renderAnimeAvatarSvg(input: AvatarConfig): string {
   const lashWingRight =
     cfg.baseModel === 'female' ? 'M 162 106 L 167 102' : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="HydCircle Modern Anime Avatar">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="CityCircle Modern Anime Avatar">
   <defs>
     <radialGradient id="bgGrad" cx="50%" cy="38%" r="70%">
       <stop offset="0%" stop-color="${bg.inner}"/>

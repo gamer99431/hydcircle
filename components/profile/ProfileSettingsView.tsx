@@ -994,7 +994,7 @@ export default function ProfileSettingsView({
                 <p className="text-xs text-zinc-500">
                   {profile.is_private
                     ? 'New followers must be approved before seeing your posts & stories.'
-                    : 'Anyone on HydCircle can follow you and see your public posts.'}
+                    : 'Anyone on CityCircle can follow you and see your public posts.'}
                 </p>
               </div>
             </div>
@@ -1214,7 +1214,7 @@ export default function ProfileSettingsView({
                 </IconBadge>
                 <span className="min-w-0">
                   <span className="block text-sm font-bold text-amber-300">
-                    Open Admin Portal
+                    Open CityCircle Admin
                   </span>
                   <span className="block truncate text-xs text-amber-200/55">
                     Moderation, staff &amp; community tools

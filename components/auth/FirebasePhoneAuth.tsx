@@ -146,7 +146,7 @@ export default function FirebasePhoneAuth({
 
       if (!res.ok || !payload.tokenHash) {
         throw new Error(
-          payload.error || 'Could not establish your HydCircle session.'
+          payload.error || 'Could not establish your CityCircle session.'
         );
       }
 

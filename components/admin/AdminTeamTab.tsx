@@ -1,5 +1,7 @@
 'use client';
 
+import { Motion } from '@/components/Motion';
+
 import { useMemo, useState } from 'react';
 import { Lock, Search, Shield, UserPlus, X } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
@@ -135,7 +137,7 @@ export default function AdminTeamTab({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base sm:text-lg font-extrabold">
-              HydCircle Admin Team ({staffRoster.length})
+              CityCircle Admin Team ({staffRoster.length})
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
               Hierarchy: Founder &rarr; Co-Founder &rarr; Admin.
@@ -295,7 +297,7 @@ export default function AdminTeamTab({
                         @{m.username}
                       </p>
                       <p className="text-xs text-[var(--text-muted)]">
-                        {m.bio || 'HydCircle member'}
+                        {m.bio || 'CityCircle member'}
                       </p>
                     </div>
                   </div>
@@ -325,7 +327,7 @@ export default function AdminTeamTab({
       )}
 
       {/* In-Page Confirm Role Change Modal */}
-      {pendingRoleChange && (
+      <Motion kind="modal">{pendingRoleChange && (
         <div
           role="dialog"
           aria-modal="true"
@@ -393,7 +395,7 @@ export default function AdminTeamTab({
             </div>
           </form>
         </div>
-      )}
+      )}</Motion>
     </div>
   );
 }

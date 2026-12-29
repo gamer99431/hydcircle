@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type CSSProperties } from 'react';
+import { MotionStage } from '@/components/Motion';
 import EditProfileView from '@/components/profile/EditProfileView';
 import ProfileOverview from '@/components/profile/ProfileOverview';
 import ProfileSettingsView from '@/components/profile/ProfileSettingsView';
@@ -88,6 +89,7 @@ export default function ProfileView({
       style={PROFILE_OLED_THEME}
       className="-mx-3 -mb-24 -mt-3 min-h-[calc(100vh-8rem)] bg-[#000000] px-3 pb-28 pt-3 text-white sm:-mx-4 sm:px-4 lg:-mb-12 lg:pb-16 [color-scheme:dark]"
     >
+      <MotionStage scene={view} base="profile">
       {view === 'profile' && (
         <ProfileOverview
           profile={profile}
@@ -131,6 +133,7 @@ export default function ProfileView({
           onNotify={onNotify}
         />
       )}
+      </MotionStage>
     </div>
   );
 }

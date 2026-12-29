@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import { useIsPresent } from '@/lib/use-animated-presence';
 import { Check, X } from 'lucide-react';
 import type { City } from '@/lib/types';
 import { useAppBackLayer } from '@/lib/use-app-history';
@@ -21,14 +22,15 @@ export default function CitySwitcherModal({ cities, joined, active, error, onClo
     onClose,
   });
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  const present = useIsPresent();
+  useLayoutEffect(() => {
     const sheet = dialog.current;
-    sheet?.showModal();
-    return () => sheet?.close();
-  }, []);
+    if (present) sheet?.showModal();
+    else sheet?.close();
+  }, [present]);
   const mine = cities.filter(city => city.is_live && joined.includes(city.slug));
   return (
-    <dialog ref={dialog} aria-labelledby="switch-city-title" onCancel={onClose}
+    <dialog ref={dialog} aria-labelledby="switch-city-title" onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
       className="fixed inset-x-0 top-auto bottom-0 mx-auto max-h-[85dvh] w-full max-w-lg rounded-t-3xl border border-zinc-800 bg-black text-white backdrop:bg-black/75">
       <div className="space-y-5 p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
@@ -58,7 +60,7 @@ export default function CitySwitcherModal({ cities, joined, active, error, onClo
             ))}
           </section>
         ))}
-        <p className="text-xs text-zinc-400">Your Friends &amp; DMs stay connected across all cities.</p>
+        <p className="text-xs text-zinc-400">Your Follows &amp; DMs stay connected across all cities.</p>
       </div>
     </dialog>
   );

@@ -104,7 +104,7 @@ export default function AvatarStudio({
               <span>Option 3 · Modern Anime Studio</span>
             </span>
             <h2 className="mt-1 text-base sm:text-lg font-extrabold text-[var(--text)]">
-              Customize Your HydCircle Avatar
+              Customize Your CityCircle Avatar
             </h2>
           </div>
 

@@ -49,7 +49,7 @@ export const ROLE_META: Record<UserRole, RoleMeta> = {
     emoji: '👤',
     badgeClass:
       'bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-muted)]',
-    description: 'HydCircle community member.',
+    description: 'CityCircle community member.',
   },
 };
 
