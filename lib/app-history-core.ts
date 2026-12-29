@@ -1,6 +1,7 @@
 export type AppTabId =
   | 'public'
   | 'private'
+  | 'circles'
   | 'channels'
   | 'people'
   | 'messages'

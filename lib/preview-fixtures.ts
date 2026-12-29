@@ -4,7 +4,13 @@ import {
   getAvatarStudioUrl,
 } from './avatar-studio';
 import { STARTER_GIFS } from './feed-utils';
+import { DEFAULT_CITY } from './constants';
 import type {
+  AppNotification,
+  Circle,
+  CircleDiscussion,
+  CircleJoinRequest,
+  CircleMember,
   Follow,
   Friendship,
   Message,
@@ -175,8 +181,8 @@ export const LOCAL_PREVIEW_STORIES: Story[] = [
   {
     id: 'local-seed-story-private-1',
     author_id: '00000000-0000-0000-0000-000000000003',
-    visibility: 'private',
-    caption: 'Friends-only weekend plan check!',
+    visibility: 'followers',
+    caption: 'Followers-only weekend plan check!',
     media_url: STARTER_GIFS[0].url,
     media_type: 'image',
     duration_sec: 8,
@@ -245,5 +251,206 @@ export const LOCAL_PREVIEW_MESSAGES: Message[] = [
     is_request: true,
     read_at: null,
     created_at: '2026-12-26T11:52:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_CIRCLES: Circle[] = [
+  {
+    id: '00000000-0000-0000-0000-000000000601',
+    city_slug: DEFAULT_CITY,
+    name: 'Deccan Weekend Riders',
+    slug: 'deccan-weekend-riders',
+    category: 'Bike Rides',
+    description: 'Sunday dawn rides to Ananthagiri Hills, Vikarabad & Gandipet.',
+    visibility: 'public',
+    join_question: 'What bike do you ride and where in Hyderabad do you start?',
+    member_count: 2,
+    created_by: '00000000-0000-0000-0000-000000000002',
+    created_at: '2026-12-26T08:00:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000602',
+    city_slug: DEFAULT_CITY,
+    name: 'Jubilee Hills Afterhours',
+    slug: 'jubilee-hills-afterhours',
+    category: 'Parties',
+    description: 'Invite-only rooftop socials, vinyl nights, and house mixers.',
+    visibility: 'private',
+    join_question: 'Why do you want to join this circle?',
+    member_count: 2,
+    created_by: '00000000-0000-0000-0000-000000000002',
+    created_at: '2026-12-26T08:30:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000603',
+    city_slug: DEFAULT_CITY,
+    name: 'HITEC Founders & Referrals',
+    slug: 'hitech-founders-referrals',
+    category: 'Companies & Jobs',
+    description: 'Warm referrals, hiring threads, and builder dinners in HITEC City.',
+    visibility: 'private',
+    join_question: 'What are you building or looking for in Hyderabad?',
+    member_count: 2,
+    created_by: '00000000-0000-0000-0000-000000000001',
+    created_at: '2026-12-26T09:00:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000604',
+    city_slug: DEFAULT_CITY,
+    name: 'Gachibowli Turf & Badminton',
+    slug: 'gachibowli-turf-badminton',
+    category: 'Sports',
+    description: 'Evening badminton courts, 7v7 football turfs, and weekend games.',
+    visibility: 'public',
+    join_question: 'Which sport and time slot works best for you?',
+    member_count: 2,
+    created_by: '00000000-0000-0000-0000-000000000003',
+    created_at: '2026-12-26T09:15:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000605',
+    city_slug: DEFAULT_CITY,
+    name: 'Irani Chai & Midnight Biryani',
+    slug: 'irani-chai-midnight-biryani',
+    category: 'Food & Chai',
+    description: 'Old City chai crawls, café tables, and late-night biryani trails.',
+    visibility: 'public',
+    join_question: 'What is your go-to chai or biryani spot in Hyderabad?',
+    member_count: 3,
+    created_by: '00000000-0000-0000-0000-000000000001',
+    created_at: '2026-12-26T09:30:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_CIRCLE_MEMBERS: CircleMember[] = [
+  {
+    circle_id: '00000000-0000-0000-0000-000000000601',
+    user_id: '00000000-0000-0000-0000-000000000002',
+    role: 'admin',
+    joined_at: '2026-12-26T08:00:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000601',
+    user_id: '00000000-0000-0000-0000-000000000003',
+    role: 'member',
+    joined_at: '2026-12-26T08:10:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000602',
+    user_id: '00000000-0000-0000-0000-000000000002',
+    role: 'admin',
+    joined_at: '2026-12-26T08:30:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000602',
+    user_id: '00000000-0000-0000-0000-000000000004',
+    role: 'member',
+    joined_at: '2026-12-26T08:45:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000603',
+    user_id: '00000000-0000-0000-0000-000000000001',
+    role: 'admin',
+    joined_at: '2026-12-26T09:00:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000603',
+    user_id: '00000000-0000-0000-0000-000000000002',
+    role: 'member',
+    joined_at: '2026-12-26T09:05:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000604',
+    user_id: '00000000-0000-0000-0000-000000000003',
+    role: 'admin',
+    joined_at: '2026-12-26T09:15:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000604',
+    user_id: '00000000-0000-0000-0000-000000000004',
+    role: 'member',
+    joined_at: '2026-12-26T09:20:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000605',
+    user_id: '00000000-0000-0000-0000-000000000001',
+    role: 'admin',
+    joined_at: '2026-12-26T09:30:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000605',
+    user_id: '00000000-0000-0000-0000-000000000002',
+    role: 'member',
+    joined_at: '2026-12-26T09:35:00.000Z',
+  },
+  {
+    circle_id: '00000000-0000-0000-0000-000000000605',
+    user_id: '00000000-0000-0000-0000-000000000003',
+    role: 'member',
+    joined_at: '2026-12-26T09:40:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_CIRCLE_REQUESTS: CircleJoinRequest[] = [
+  {
+    id: '00000000-0000-0000-0000-000000000701',
+    circle_id: '00000000-0000-0000-0000-000000000603',
+    user_id: '00000000-0000-0000-0000-000000000004',
+    answer: 'Leading design systems in Kondapur — keen to trade product referrals & join dinners!',
+    status: 'pending',
+    created_at: '2026-12-26T11:40:00.000Z',
+    reviewed_at: null,
+  },
+];
+
+export const LOCAL_PREVIEW_CIRCLE_DISCUSSIONS: CircleDiscussion[] = [
+  {
+    id: '00000000-0000-0000-0000-000000000801',
+    circle_id: '00000000-0000-0000-0000-000000000601',
+    parent_id: null,
+    user_id: '00000000-0000-0000-0000-000000000002',
+    content: '5:45 AM rollup at Narsingi toll this Sunday — Ananthagiri breakfast loop!',
+    gif_url: null,
+    created_at: '2026-12-26T10:15:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000802',
+    circle_id: '00000000-0000-0000-0000-000000000601',
+    parent_id: '00000000-0000-0000-0000-000000000801',
+    user_id: '00000000-0000-0000-0000-000000000003',
+    content: 'Count me in! Bringing spare GoPro mount.',
+    gif_url: null,
+    created_at: '2026-12-26T10:22:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000803',
+    circle_id: '00000000-0000-0000-0000-000000000602',
+    parent_id: null,
+    user_id: '00000000-0000-0000-0000-000000000002',
+    content: 'Secret rooftop guestlist drops Friday 8 PM inside this circle only.',
+    gif_url: null,
+    created_at: '2026-12-26T10:45:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000804',
+    circle_id: '00000000-0000-0000-0000-000000000603',
+    parent_id: null,
+    user_id: '00000000-0000-0000-0000-000000000001',
+    content: 'Drop open engineering & product roles in HITEC City below.',
+    gif_url: null,
+    created_at: '2026-12-26T11:00:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_NOTIFICATIONS: AppNotification[] = [
+  {
+    id: '00000000-0000-0000-0000-000000000901',
+    recipient_id: '00000000-0000-0000-0000-000000000001',
+    actor_id: '00000000-0000-0000-0000-000000000004',
+    kind: 'circle_join_request',
+    circle_id: '00000000-0000-0000-0000-000000000603',
+    message: '@meera_ux requested to join HITEC Founders & Referrals',
+    read_at: null,
+    created_at: '2026-12-26T11:40:00.000Z',
   },
 ];

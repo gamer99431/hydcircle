@@ -31,8 +31,22 @@ import {
   X,
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
+import CirclesView, {
+  type CircleRouteRequest,
+} from '@/components/CirclesView';
+import { CirclesNavIcon } from '@/components/circles/CircleCategoryMeta';
 import CitySwitcherModal from '@/components/CitySwitcherModal';
-import { inCity, inFeed, joinedCities } from '@/lib/cities';
+import GlobalSearchScreen from '@/components/GlobalSearchScreen';
+import {
+  countCityOnlineUsers,
+  inCity,
+  inFeed,
+  joinedCities,
+} from '@/lib/cities';
+import {
+  applyApproveCircleJoinRequest,
+  applyCircleVisibilityChange,
+} from '@/lib/circles';
 import { useCityDirectory } from '@/lib/use-city-directory';
 import ThemeToggle from '@/components/ThemeToggle';
 import UserAvatar from '@/components/UserAvatar';
@@ -49,11 +63,16 @@ import { DEFAULT_CHANNELS, DEFAULT_CITY } from '@/lib/constants';
 import { isProfileComplete } from '@/lib/auth-providers';
 import type { AppTabId } from '@/lib/app-history-core';
 import { mergeMessages, upsertMessage } from '@/lib/message-sync';
-import { mergePosts } from '@/lib/feed-utils';
+import { formatRelativeTime, mergePosts } from '@/lib/feed-utils';
 import { canViewAuthorContent, deriveFollowSets } from '@/lib/follows';
 import {
+  LOCAL_PREVIEW_CIRCLES,
+  LOCAL_PREVIEW_CIRCLE_DISCUSSIONS,
+  LOCAL_PREVIEW_CIRCLE_MEMBERS,
+  LOCAL_PREVIEW_CIRCLE_REQUESTS,
   LOCAL_PREVIEW_FOLLOWS,
   LOCAL_PREVIEW_MESSAGES,
+  LOCAL_PREVIEW_NOTIFICATIONS,
   LOCAL_PREVIEW_PEERS,
   LOCAL_PREVIEW_POSTS,
   LOCAL_PREVIEW_STORIES,
@@ -69,7 +88,13 @@ import { useFeedComments } from '@/lib/use-feed-comments';
 import { useMessageRealtimeSync } from '@/lib/use-message-sync';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type {
+  AppNotification,
   Channel,
+  Circle,
+  CircleDiscussion,
+  CircleJoinRequest,
+  CircleMember,
+  CircleVisibility,
   City,
   Comment,
   Follow,
@@ -83,6 +108,7 @@ import type {
   Profile,
   PublicProfile,
   Story,
+  StoryVisibility,
 } from '@/lib/types';
 
 export type { AppTabId };
@@ -187,10 +213,14 @@ export default function HydCircleApp({
     useState<PostAudience>('public');
   const [storyCreatorRequest, setStoryCreatorRequest] = useState<{
     id: string;
-    audience: PostAudience;
+    audience: StoryVisibility;
   } | null>(null);
   const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = useState('');
+  const [circleRouteRequest, setCircleRouteRequest] =
+    useState<CircleRouteRequest | null>(null);
 
   const [channels, setChannels] = useState<Channel[]>(() =>
     (isLocalPreview ? DEFAULT_CHANNELS : []).map((c, idx) => ({
@@ -226,6 +256,21 @@ export default function HydCircleApp({
   );
   const [messages, setMessages] = useState<Message[]>(() =>
     isLocalPreview ? LOCAL_PREVIEW_MESSAGES : []
+  );
+  const [circles, setCircles] = useState<Circle[]>(() =>
+    isLocalPreview ? LOCAL_PREVIEW_CIRCLES : []
+  );
+  const [circleMembers, setCircleMembers] = useState<CircleMember[]>(() =>
+    isLocalPreview ? LOCAL_PREVIEW_CIRCLE_MEMBERS : []
+  );
+  const [circleJoinRequests, setCircleJoinRequests] = useState<
+    CircleJoinRequest[]
+  >(() => (isLocalPreview ? LOCAL_PREVIEW_CIRCLE_REQUESTS : []));
+  const [circleDiscussions, setCircleDiscussions] = useState<
+    CircleDiscussion[]
+  >(() => (isLocalPreview ? LOCAL_PREVIEW_CIRCLE_DISCUSSIONS : []));
+  const [appNotifications, setAppNotifications] = useState<AppNotification[]>(
+    () => (isLocalPreview ? LOCAL_PREVIEW_NOTIFICATIONS : [])
   );
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
 
@@ -334,6 +379,11 @@ export default function HydCircleApp({
       followsRes,
       messagesRes,
       blocksRes,
+      circlesRes,
+      circleMembersRes,
+      circleRequestsRes,
+      circleDiscussionsRes,
+      notificationsRes,
     ] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
       supabase.from('channels').select('*').eq('city_slug', storedCity).order('slug', { ascending: true }),
@@ -344,7 +394,7 @@ export default function HydCircleApp({
       supabase
         .from('stories')
         .select('*')
-        .or(`visibility.eq.private,and(visibility.eq.public,city_slug.eq.${storedCity})`)
+        .or(`visibility.eq.followers,and(visibility.eq.public,city_slug.eq.${storedCity})`)
         .gt('expires_at', nowIso)
         .order('created_at', { ascending: true }),
       supabase.from('post_likes').select('*'),
@@ -360,6 +410,26 @@ export default function HydCircleApp({
         .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
         .order('created_at', { ascending: true }),
       supabase.from('blocks').select('*').eq('blocker_id', user.id),
+      supabase
+        .from('circles')
+        .select('*')
+        .eq('city_slug', storedCity)
+        .order('created_at', { ascending: false }),
+      supabase.from('circle_members').select('*'),
+      supabase
+        .from('circle_join_requests')
+        .select('*')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('circle_discussions')
+        .select('*')
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('notifications')
+        .select('*')
+        .eq('recipient_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(40),
     ]);
 
     if (request !== feedRequest.current) return;
@@ -388,6 +458,19 @@ export default function HydCircleApp({
       setBlockedIds(
         (blocksRes.data as { blocked_id: string }[]).map((b) => b.blocked_id)
       );
+    }
+    if (circlesRes.data) setCircles(circlesRes.data as Circle[]);
+    if (circleMembersRes.data) {
+      setCircleMembers(circleMembersRes.data as CircleMember[]);
+    }
+    if (circleRequestsRes.data) {
+      setCircleJoinRequests(circleRequestsRes.data as CircleJoinRequest[]);
+    }
+    if (circleDiscussionsRes.data) {
+      setCircleDiscussions(circleDiscussionsRes.data as CircleDiscussion[]);
+    }
+    if (notificationsRes.data) {
+      setAppNotifications(notificationsRes.data as AppNotification[]);
     }
     setLoadingFeed(false);
   }, [isLocalPreview, profile.is_suspended, storedCity, user.id]);
@@ -433,6 +516,36 @@ export default function HydCircleApp({
         { event: '*', schema: 'public', table: 'profiles' },
         () => void fetchCommunityData()
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'circles' },
+        () => void fetchCommunityData()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'circle_members' },
+        () => void fetchCommunityData()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'circle_join_requests' },
+        () => void fetchCommunityData()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'circle_discussions' },
+        () => void fetchCommunityData()
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `recipient_id=eq.${user.id}`,
+        },
+        () => void fetchCommunityData()
+      )
       .subscribe((status) => {
         // Reconcile posts committed while connecting or reconnecting.
         if (status === 'SUBSCRIBED') void fetchCommunityData();
@@ -465,11 +578,11 @@ export default function HydCircleApp({
       if (match) {
         setSelectedPopupUserId(match.id);
       } else {
-        setSearchQuery(`@${clean}`);
-        navigateTab('public');
+        setGlobalSearchInitialQuery(`@${clean}`);
+        setGlobalSearchOpen(true);
       }
     },
-    [blockedSet, navigateTab, profilesById]
+    [blockedSet, profilesById]
   );
 
   useEffect(() => {
@@ -482,6 +595,7 @@ export default function HydCircleApp({
       if (
         tabParam === 'public' ||
         tabParam === 'private' ||
+        tabParam === 'circles' ||
         tabParam === 'channels' ||
         tabParam === 'people' ||
         tabParam === 'messages' ||
@@ -554,10 +668,12 @@ export default function HydCircleApp({
     }
     setCreateSheetOpen(false);
     if (action.id === 'story') {
-      navigateTab(createVisibility === 'private' ? 'private' : 'public');
+      const storyVis: StoryVisibility =
+        createVisibility === 'private' ? 'followers' : 'public';
+      navigateTab(storyVis === 'followers' ? 'private' : 'public');
       setStoryCreatorRequest({
         id: crypto.randomUUID(),
-        audience: createVisibility,
+        audience: storyVis,
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -600,30 +716,58 @@ export default function HydCircleApp({
   }
 
   function handleMessageUser(targetUserId: string) {
+    setGlobalSearchOpen(false);
     setSelectedDmPartnerId(targetUserId);
     navigateTab('messages');
   }
 
-  const onlineCount = useMemo(() => {
-    const onlineIds = new Set<string>();
-    for (const p of Object.values(profilesById)) {
-      if (!blockedSet.has(p.id) && !p.is_suspended && p.presence === 'online') {
-        onlineIds.add(p.id);
-      }
+  const cityOnlineCount = useMemo(
+    () =>
+      countCityOnlineUsers({
+        profilesById,
+        currentProfile: profile,
+        city: activeCity,
+        blockedIds: blockedSet,
+      }),
+    [activeCity, blockedSet, profile, profilesById]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () =>
+      appNotifications.filter(
+        (n) =>
+          n.recipient_id === user.id &&
+          !n.read_at &&
+          (!n.actor_id || !blockedSet.has(n.actor_id))
+      ).length,
+    [appNotifications, blockedSet, user.id]
+  );
+
+  async function handleOpenAppNotification(notif: AppNotification) {
+    const nowIso = new Date().toISOString();
+    setAppNotifications((prev) =>
+      prev.map((item) =>
+        item.id === notif.id ? { ...item, read_at: item.read_at ?? nowIso } : item
+      )
+    );
+    setNotificationsOpen(false);
+
+    if (!isLocalPreview && !notif.read_at) {
+      void supabase
+        .from('notifications')
+        .update({ read_at: nowIso })
+        .eq('id', notif.id);
     }
-    if (profile.presence === 'online' && !profile.is_suspended) {
-      onlineIds.add(profile.id);
-    } else {
-      onlineIds.delete(profile.id);
+
+    if (notif.circle_id) {
+      navigateTab('circles');
+      setCircleRouteRequest({
+        id: crypto.randomUUID(),
+        circleId: notif.circle_id,
+        openAdmin: notif.kind === 'circle_join_request',
+      });
     }
-    return onlineIds.size;
-  }, [
-    blockedSet,
-    profile.id,
-    profile.is_suspended,
-    profile.presence,
-    profilesById,
-  ]);
+  }
 
   const { acceptedFollowingIds, incomingFollowRequests } = useMemo(
     () => deriveFollowSets(follows, user.id, blockedSet),
@@ -830,23 +974,30 @@ export default function HydCircleApp({
       >
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-1 px-2 py-2.5 sm:gap-2 sm:px-4">
           <div className="flex min-w-0 items-center gap-1 sm:gap-3">
-            <button type="button" aria-label={`Switch city server: ${cityName}`} aria-haspopup="dialog"
-              disabled={pendingCity !== null} onClick={() => { setCitySheetOpen(true); void directory.refresh(); }}
-              className="flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-zinc-700 bg-black px-2.5 text-xs font-bold text-white sm:px-3">
-              <MapPin size={15} className="shrink-0 text-blue-400" /><span className="truncate">{cityName}</span><ChevronDown size={12} />
+            <button
+              type="button"
+              aria-label={`Switch city server: ${cityName}`}
+              aria-haspopup="dialog"
+              data-testid="city-switcher-pill"
+              disabled={pendingCity !== null}
+              onClick={() => {
+                setCitySheetOpen(true);
+                void directory.refresh();
+              }}
+              className="flex min-h-9 min-[380px]:min-h-10 shrink-0 items-center gap-1 min-[380px]:gap-1.5 rounded-full border border-zinc-700 bg-black px-2 min-[380px]:px-2.5 text-[11px] min-[380px]:text-xs font-bold text-white sm:px-3 cursor-pointer"
+            >
+              <MapPin size={14} className="shrink-0 text-blue-400" />
+              <span className="truncate">{cityName}</span>
+              <span
+                data-testid="city-online-count"
+                className="font-extrabold tabular-nums text-[#22C55E]"
+              >
+                {cityOnlineCount}
+              </span>
+              <ChevronDown size={11} className="shrink-0" />
             </button>
             <div className="hidden xl:flex items-center gap-2 shrink-0">
               <BrandMark size="sm" onClick={handleBrandRefresh} />
-              <span
-                data-testid="live-online-pill"
-                className="hidden 2xl:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-[var(--success)]"
-              >
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-hc-radar absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-                </span>
-                <span>{onlineCount} online</span>
-              </span>
             </div>
 
             <div
@@ -892,29 +1043,55 @@ export default function HydCircleApp({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-0.5 min-[380px]:gap-1 sm:gap-2">
             <button
               type="button"
-              onClick={() => navigateTab('channels')}
-              aria-label="Search channels and people"
-              className={`hidden min-[380px]:inline-flex h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
-                activeTab === 'channels' || activeTab === 'people'
+              data-testid="header-global-search-btn"
+              onClick={() => {
+                setGlobalSearchInitialQuery('');
+                setGlobalSearchOpen(true);
+              }}
+              aria-label="Open global search"
+              className={`inline-flex h-8 w-8 min-[380px]:h-10 min-[380px]:w-10 items-center justify-center rounded-full transition cursor-pointer ${
+                globalSearchOpen
                   ? 'bg-[var(--surface-2)] text-[var(--text)]'
                   : 'text-[var(--text)] hover:bg-[var(--surface-2)]'
               }`}
             >
-              <Search className="h-5 w-5" />
+              <Search className="h-[18px] w-[18px] min-[380px]:h-5 min-[380px]:w-5" />
             </button>
 
             <button
               type="button"
+              data-testid="header-circles-btn"
+              onClick={() => navigateTab('circles')}
+              aria-label="Circles"
+              className={`hidden lg:inline-flex h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
+                activeTab === 'circles'
+                  ? 'bg-[var(--surface-2)] text-[var(--text)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              <CirclesNavIcon
+                active={activeTab === 'circles'}
+                className="h-5 w-5"
+              />
+            </button>
+
+            <button
+              type="button"
+              data-testid="header-notifications-btn"
               onClick={() => setNotificationsOpen((prev) => !prev)}
               aria-label="Notifications and requests"
-              className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--surface-2)] transition cursor-pointer"
+              className="relative inline-flex h-8 w-8 min-[380px]:h-10 min-[380px]:w-10 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--surface-2)] transition cursor-pointer"
             >
-              <Bell className="h-5 w-5" />
-              {incomingFollowRequests.length > 0 && (
-                <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500" />
+              <Bell className="h-[18px] w-[18px] min-[380px]:h-5 min-[380px]:w-5" />
+              {(incomingFollowRequests.length > 0 ||
+                unreadNotificationsCount > 0) && (
+                <span
+                  data-testid="notifications-unread-dot"
+                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500"
+                />
               )}
             </button>
 
@@ -1015,13 +1192,49 @@ export default function HydCircleApp({
               </button>
             </div>
 
-            <div className="space-y-2 text-xs">
+            <div className="max-h-[68dvh] overflow-y-auto space-y-2 text-xs">
               <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
                 <span className="text-[var(--text)]">
-                  <strong>{onlineCount}</strong> people online in CityCircle
+                  <strong className="text-[#22C55E]">{cityOnlineCount}</strong>{' '}
+                  active in {cityName}
                 </span>
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <span className="h-2 w-2 rounded-full bg-[#22C55E]" />
               </div>
+
+              {appNotifications
+                .filter(
+                  (n) =>
+                    n.recipient_id === user.id &&
+                    (!n.actor_id || !blockedSet.has(n.actor_id))
+                )
+                .map((notif) => (
+                  <button
+                    key={notif.id}
+                    type="button"
+                    data-testid={`notification-item-${notif.kind}`}
+                    onClick={() => void handleOpenAppNotification(notif)}
+                    className={`flex w-full items-start justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition hover:border-[var(--text)] cursor-pointer ${
+                      notif.read_at
+                        ? 'border-[var(--border)] bg-[var(--surface-2)]'
+                        : 'border-[var(--text)]/40 bg-[var(--surface-2)]'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-bold text-[var(--text)]">
+                        {notif.message}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {formatRelativeTime(notif.created_at, nowMs)} ·{' '}
+                        {notif.kind === 'circle_join_request'
+                          ? 'Open Circle Admin'
+                          : 'View Circle'}
+                      </p>
+                    </div>
+                    {!notif.read_at && (
+                      <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-rose-500" />
+                    )}
+                  </button>
+                ))}
 
               <button
                 type="button"
@@ -1072,7 +1285,7 @@ export default function HydCircleApp({
             key={`${activeCity}:${activeTab}`}
             activeCity={activeCity}
             acceptedFollowingIds={acceptedFollowingIds}
-            visibility={activeTab === 'private' ? 'private' : 'public'}
+            visibility={activeTab === 'private' ? 'followers' : 'public'}
             openCreatorRequest={storyCreatorRequest}
             onOpenCreatorRequestHandled={() => setStoryCreatorRequest(null)}
             currentUserId={profile.id}
@@ -1396,6 +1609,168 @@ export default function HydCircleApp({
           </>
         )}
 
+        {activeTab === 'circles' && (
+          <CirclesView
+            key={activeCity}
+            activeCity={activeCity}
+            cityName={cityName}
+            currentUserId={profile.id}
+            currentUsername={profile.username}
+            circles={circles}
+            members={circleMembers}
+            joinRequests={circleJoinRequests}
+            discussions={circleDiscussions}
+            profilesById={profilesById}
+            blockedIds={blockedSet}
+            nowMs={nowMs}
+            isLocalPreview={isLocalPreview}
+            routeRequest={circleRouteRequest}
+            onRouteRequestHandled={() => setCircleRouteRequest(null)}
+            onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
+            onCircleCreated={(createdCircle, creatorMember) => {
+              setCircles((prev) => [
+                createdCircle,
+                ...prev.filter((c) => c.id !== createdCircle.id),
+              ]);
+              setCircleMembers((prev) => [
+                ...prev.filter(
+                  (m) =>
+                    !(
+                      m.circle_id === creatorMember.circle_id &&
+                      m.user_id === creatorMember.user_id
+                    )
+                ),
+                creatorMember,
+              ]);
+            }}
+            onCircleUpdated={(updated) =>
+              setCircles((prev) =>
+                prev.map((c) => (c.id === updated.id ? updated : c))
+              )
+            }
+            onVisibilityChanged={(circleId: string, nextVis: CircleVisibility) => {
+              const nowIso = new Date().toISOString();
+              const next = applyCircleVisibilityChange({
+                circles,
+                members: circleMembers,
+                joinRequests: circleJoinRequests,
+                notifications: appNotifications,
+                circleId,
+                nextVisibility: nextVis,
+                actorId: profile.id,
+                nowIso,
+              });
+              setCircles(next.circles);
+              setCircleMembers(next.members);
+              setCircleJoinRequests(next.joinRequests);
+              if (isLocalPreview) {
+                setAppNotifications(next.notifications);
+              }
+            }}
+            onJoinedPublic={(member) => {
+              setCircleMembers((prev) => [
+                ...prev.filter(
+                  (m) =>
+                    !(
+                      m.circle_id === member.circle_id &&
+                      m.user_id === member.user_id
+                    )
+                ),
+                member,
+              ]);
+              setCircles((prev) =>
+                prev.map((c) =>
+                  c.id === member.circle_id
+                    ? { ...c, member_count: c.member_count + 1 }
+                    : c
+                )
+              );
+            }}
+            onLeftCircle={(circleId, uid) => {
+              setCircleMembers((prev) =>
+                prev.filter(
+                  (m) => !(m.circle_id === circleId && m.user_id === uid)
+                )
+              );
+              setCircles((prev) =>
+                prev.map((c) =>
+                  c.id === circleId
+                    ? { ...c, member_count: Math.max(0, c.member_count - 1) }
+                    : c
+                )
+              );
+            }}
+            onApplicationSubmitted={(req, localNotifs) => {
+              setCircleJoinRequests((prev) => [
+                req,
+                ...prev.filter((r) => r.id !== req.id),
+              ]);
+              if (localNotifs.length > 0) {
+                setAppNotifications((prev) => [...localNotifs, ...prev]);
+              }
+            }}
+            onApplicationCancelled={(requestId) =>
+              setCircleJoinRequests((prev) =>
+                prev.filter((r) => r.id !== requestId)
+              )
+            }
+            onRequestApproved={(requestId) => {
+              const nowIso = new Date().toISOString();
+              const next = applyApproveCircleJoinRequest({
+                circles,
+                members: circleMembers,
+                joinRequests: circleJoinRequests,
+                notifications: appNotifications,
+                requestId,
+                actorId: profile.id,
+                nowIso,
+              });
+              setCircles(next.circles);
+              setCircleMembers(next.members);
+              setCircleJoinRequests(next.joinRequests);
+              if (isLocalPreview) {
+                setAppNotifications(next.notifications);
+              }
+            }}
+            onRequestDeclined={(requestId) => {
+              const nowIso = new Date().toISOString();
+              setCircleJoinRequests((prev) =>
+                prev.map((r) =>
+                  r.id === requestId
+                    ? { ...r, status: 'declined', reviewed_at: nowIso }
+                    : r
+                )
+              );
+            }}
+            onMemberRemoved={(circleId, targetUserId) => {
+              setCircleMembers((prev) =>
+                prev.filter(
+                  (m) =>
+                    !(m.circle_id === circleId && m.user_id === targetUserId)
+                )
+              );
+              setCircles((prev) =>
+                prev.map((c) =>
+                  c.id === circleId
+                    ? { ...c, member_count: Math.max(0, c.member_count - 1) }
+                    : c
+                )
+              );
+            }}
+            onDiscussionCreated={(disc) =>
+              setCircleDiscussions((prev) => [...prev, disc])
+            }
+            onDiscussionDeleted={(discId) =>
+              setCircleDiscussions((prev) =>
+                prev.filter(
+                  (d) => d.id !== discId && d.parent_id !== discId
+                )
+              )
+            }
+            onNotify={notify}
+          />
+        )}
+
         {(activeTab === 'channels' || activeTab === 'people') && (
           <div className="flex items-center gap-2 pb-1">
             <button
@@ -1582,20 +1957,18 @@ export default function HydCircleApp({
 
           <button
             type="button"
-            aria-label="Search channels and people"
-            onClick={() => navigateTab('channels')}
+            aria-label="Circles"
+            data-testid="bottom-nav-circles"
+            onClick={() => navigateTab('circles')}
             className={`flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
-              activeTab === 'channels' || activeTab === 'people'
+              activeTab === 'circles'
                 ? 'text-[var(--text)]'
                 : 'text-[var(--text-muted)]'
             }`}
           >
-            <Search
-              className={`h-6 w-6 ${
-                activeTab === 'channels' || activeTab === 'people'
-                  ? 'stroke-[2.5]'
-                  : ''
-              }`}
+            <CirclesNavIcon
+              active={activeTab === 'circles'}
+              className="h-6 w-6"
             />
           </button>
 
@@ -1822,6 +2195,35 @@ export default function HydCircleApp({
           </div>
         </div>
       )}</Motion>
+
+      {/* Dedicated Full-Screen @ / # Global Search */}
+      <Motion kind="screen">
+        {globalSearchOpen && (
+          <GlobalSearchScreen
+            key={globalSearchInitialQuery}
+            open
+            activeCity={activeCity}
+            cityName={cityName}
+            currentUserId={profile.id}
+            profilesById={profilesById}
+            channels={cityChannels}
+            posts={posts}
+            follows={follows}
+            blockedIds={blockedSet}
+            isLocalPreview={isLocalPreview}
+            initialQuery={globalSearchInitialQuery}
+            onClose={() => setGlobalSearchOpen(false)}
+            onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
+            onOpenCommunity={(slug) => {
+              navigateTab('public');
+              setActiveChannel(slug);
+            }}
+            onFollowUpserted={handleFollowUpserted}
+            onFollowRemoved={handleFollowRemoved}
+            onNotify={notify}
+          />
+        )}
+      </Motion>
 
       {/* Global `@username` Quick-Action Popup & Profile Sheet */}
       <Motion kind="modal">{popupTargetUser && (

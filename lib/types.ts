@@ -12,6 +12,7 @@ export type AuthProvider =
 export type PresenceStatus = 'online' | 'away' | 'offline';
 export type DmPolicy = 'request' | 'everyone';
 export type PostVisibility = 'public' | 'private';
+export type StoryVisibility = 'public' | 'followers';
 export type PostAudience = PostVisibility | 'both';
 
 export interface City {
@@ -165,12 +166,84 @@ export interface Story {
   city_slug?: string;
   id: string;
   author_id: string;
-  visibility?: PostVisibility;
+  visibility?: StoryVisibility | 'private';
   caption: string;
   media_url: string;
   media_type: 'image' | 'video';
   duration_sec: number;
   expires_at: string;
+  created_at: string;
+}
+
+export type CircleCategory =
+  | 'Bike Rides'
+  | 'Events'
+  | 'Parties'
+  | 'Companies & Jobs'
+  | 'Sports'
+  | 'Food & Chai';
+
+export type CircleVisibility = 'public' | 'private';
+
+export type CircleMemberRole = 'admin' | 'member';
+
+export type CircleJoinRequestStatus = 'pending' | 'approved' | 'declined';
+
+export interface Circle {
+  id: string;
+  city_slug: string;
+  name: string;
+  slug: string;
+  category: CircleCategory;
+  description: string;
+  visibility: CircleVisibility;
+  join_question: string;
+  member_count: number;
+  created_by: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface CircleMember {
+  circle_id: string;
+  user_id: string;
+  role: CircleMemberRole;
+  joined_at: string;
+}
+
+export interface CircleJoinRequest {
+  id: string;
+  circle_id: string;
+  user_id: string;
+  answer: string;
+  status: CircleJoinRequestStatus;
+  created_at: string;
+  reviewed_at: string | null;
+}
+
+export interface CircleDiscussion {
+  id: string;
+  circle_id: string;
+  parent_id: string | null;
+  user_id: string;
+  content: string | null;
+  gif_url: string | null;
+  created_at: string;
+}
+
+export type NotificationKind =
+  | 'circle_join_request'
+  | 'circle_join_approved'
+  | 'circle_join_declined';
+
+export interface AppNotification {
+  id: string;
+  recipient_id: string;
+  actor_id: string | null;
+  kind: NotificationKind;
+  circle_id: string | null;
+  message: string;
+  read_at: string | null;
   created_at: string;
 }
 

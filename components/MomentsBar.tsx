@@ -2,7 +2,7 @@
 
 import { Motion } from '@/components/Motion';
 
-import { inFeed } from '@/lib/cities';
+import { filterStoriesForFeed } from '@/lib/cities';
 import { DEFAULT_CITY } from '@/lib/constants';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -42,18 +42,17 @@ import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
-  PostAudience,
-  PostVisibility,
   PublicProfile,
   Story,
+  StoryVisibility,
   UserRole,
 } from '@/lib/types';
 
 interface MomentsBarProps {
   activeCity?: string;
   stories: Story[];
-  visibility?: PostVisibility;
-  openCreatorRequest?: { id: string; audience: PostAudience } | null;
+  visibility?: StoryVisibility;
+  openCreatorRequest?: { id: string; audience?: StoryVisibility } | null;
   onOpenCreatorRequestHandled?: () => void;
   acceptedFollowingIds?: Set<string>;
   currentUserId: string;
@@ -188,9 +187,9 @@ const DEFAULT_CAM_PREFS: CameraPrefs = {
   toolbarSide: 'left',
 };
 
-const AUDIENCE_ORDER: readonly PostAudience[] = ['public', 'both', 'private'];
+const AUDIENCE_ORDER: readonly StoryVisibility[] = ['public', 'followers'];
 
-function nextAudience(current: PostAudience): PostAudience {
+function nextAudience(current: StoryVisibility): StoryVisibility {
   const index = AUDIENCE_ORDER.indexOf(current);
   return AUDIENCE_ORDER[(index + 1) % AUDIENCE_ORDER.length];
 }
@@ -340,13 +339,13 @@ export default function MomentsBar({
   const lastTapAtRef = useRef<number>(0);
   const lastFlipAtRef = useRef<number>(0);
 
-  const isPrivateTray = visibility === 'private';
+  const isPrivateTray = visibility === 'followers';
 
   // Creator modal state
   const [createOpen, setCreateOpen] = useState(false);
   const [creatorView, setCreatorView] = useState<CreatorView>('picker');
   const [targetVisibility, setTargetVisibility] =
-    useState<PostAudience>(visibility);
+    useState<StoryVisibility>('public');
 
   // Camera preferences & controls
   const [camPrefs, setCamPrefs] = useState<CameraPrefs>(DEFAULT_CAM_PREFS);
@@ -450,8 +449,11 @@ export default function MomentsBar({
   }, []);
 
   const openStoryCreator = useCallback(
-    (initialView: CreatorView = 'picker', audienceOverride?: PostAudience) => {
-      setTargetVisibility(audienceOverride ?? visibility);
+    (
+      initialView: CreatorView = 'picker',
+      audienceOverride?: StoryVisibility
+    ) => {
+      setTargetVisibility(audienceOverride ?? 'public');
       setSettingsOpen(false);
       setFormError('');
       setCameraError('');
@@ -459,7 +461,7 @@ export default function MomentsBar({
       setCreatorView(initialView);
       setCreateOpen(true);
     },
-    [clearCapturedPreview, visibility]
+    [clearCapturedPreview]
   );
 
   useEffect(() => {
@@ -702,34 +704,30 @@ export default function MomentsBar({
     }
   }
 
-  // Active non-expired stories matching THIS feed's visibility (public vs private following)
-  const activeStories = useMemo(() => {
-    return stories
-      .filter((s) => {
-        if (!inFeed(s, visibility, activeCity)) return false;
-        if (blockedIds.has(s.author_id)) return false;
-        const authorIsPrivate = Boolean(profilesById[s.author_id]?.is_private);
-        if (
-          s.author_id !== currentUserId &&
-          (visibility === 'private' || authorIsPrivate) &&
-          !acceptedFollowingIds?.has(s.author_id)
-        ) {
-          return false;
-        }
-        const exp = Date.parse(s.expires_at);
-        return Number.isNaN(exp) ? true : exp > nowMs;
-      })
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  }, [
-    acceptedFollowingIds,
-    activeCity,
-    blockedIds,
-    currentUserId,
-    nowMs,
-    profilesById,
-    stories,
-    visibility,
-  ]);
+  // Active non-expired stories matching THIS feed's visibility (public vs followers-only)
+  const activeStories = useMemo(
+    () =>
+      filterStoriesForFeed({
+        stories,
+        tabVisibility: visibility,
+        activeCity,
+        currentUserId,
+        acceptedFollowingIds,
+        profilesById,
+        blockedIds,
+        nowMs,
+      }),
+    [
+      acceptedFollowingIds,
+      activeCity,
+      blockedIds,
+      currentUserId,
+      nowMs,
+      profilesById,
+      stories,
+      visibility,
+    ]
+  );
 
   const storiesByAuthor = useMemo(() => {
     const map = new Map<string, Story[]>();
@@ -1057,7 +1055,7 @@ export default function MomentsBar({
       const blob = await renderTextStoryToBlob({
         text: createText,
         theme: activeTextTheme,
-        isPrivate: targetVisibility === 'private',
+        isPrivate: targetVisibility === 'followers',
         username: currentUsername,
       });
       clearCapturedPreview();
@@ -1123,7 +1121,9 @@ export default function MomentsBar({
       );
 
       if (isLocalPreview) {
-        const localStoryBase = {
+        const localStory: Story = {
+          id: `local-story-${crypto.randomUUID()}`,
+          visibility: targetVisibility,
           city_slug: activeCity,
           author_id: currentUserId,
           caption: caption.trim(),
@@ -1133,60 +1133,29 @@ export default function MomentsBar({
           expires_at: expiresAtIso,
           created_at: createdAtIso,
         };
-        const localStories: Story[] =
-          targetVisibility === 'both'
-            ? [
-                {
-                  id: `local-story-${crypto.randomUUID()}`,
-                  visibility: 'public',
-                  ...localStoryBase,
-                },
-                {
-                  id: `local-story-${crypto.randomUUID()}`,
-                  visibility: 'private',
-                  ...localStoryBase,
-                },
-              ]
-            : [
-                {
-                  id: `local-story-${crypto.randomUUID()}`,
-                  visibility: targetVisibility,
-                  ...localStoryBase,
-                },
-              ];
-        localStories.forEach((story) => onStoryCreated(story));
+        onStoryCreated(localStory);
         onNotify(
-          targetVisibility === 'both'
-            ? 'Story shared to both Public & Following!'
-            : targetVisibility === 'private'
-              ? 'Story shared with your followers for 24h!'
-              : 'Public story shared for 24 hours!',
+          targetVisibility === 'followers'
+            ? 'Story shared with your followers for 24h!'
+            : 'Public story shared for 24 hours!',
           'success'
         );
         closeCreateModal();
         return;
       }
 
-      const storyBase = {
-        city_slug: activeCity,
-        author_id: currentUserId,
-        caption: caption.trim(),
-        media_url: persistedUrl,
-        media_type: capturedMime,
-        duration_sec: durationSec,
-        expires_at: expiresAtIso,
-      };
-      const storyRows =
-        targetVisibility === 'both'
-          ? [
-              { ...storyBase, visibility: 'public' as const },
-              { ...storyBase, visibility: 'private' as const },
-            ]
-          : [{ ...storyBase, visibility: targetVisibility }];
-
       const { data, error } = await supabase
         .from('stories')
-        .insert(storyRows)
+        .insert({
+          city_slug: activeCity,
+          author_id: currentUserId,
+          visibility: targetVisibility,
+          caption: caption.trim(),
+          media_url: persistedUrl,
+          media_type: capturedMime,
+          duration_sec: durationSec,
+          expires_at: expiresAtIso,
+        })
         .select('*');
 
       if (error || !data || data.length === 0) {
@@ -1196,11 +1165,9 @@ export default function MomentsBar({
       const createdStories = data as Story[];
       createdStories.forEach((story) => onStoryCreated(story));
       onNotify(
-        targetVisibility === 'both'
-          ? 'Story shared to both Public & Following!'
-          : targetVisibility === 'private'
-            ? 'Story shared with your followers for 24h!'
-            : 'Public story shared for 24 hours!',
+        targetVisibility === 'followers'
+          ? 'Story shared with your followers for 24h!'
+          : 'Public story shared for 24 hours!',
         'success'
       );
       closeCreateModal();
@@ -1277,10 +1244,22 @@ export default function MomentsBar({
       {/* Option G Vertical Rounded 24h Story Preview Cards */}
       <section
         aria-label={
-          isPrivateTray ? '24h Following Stories' : '24h Public Stories'
+          isPrivateTray ? '24h Followers-Only Stories' : '24h Public Stories'
         }
-        className="w-full"
+        className="w-full space-y-2"
       >
+        {isPrivateTray && (
+          <div className="flex items-center justify-between px-0.5">
+            <span
+              data-testid="followers-only-stories-badge"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-muted)]"
+            >
+              <Lock className="h-3 w-3" />
+              <span>Followers Only</span>
+            </span>
+          </div>
+        )}
+
         <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
           {/* "Your Story" Vertical Preview Card */}
           <div className="relative h-[124px] w-[86px] shrink-0 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--accent)]">
@@ -1474,7 +1453,7 @@ export default function MomentsBar({
           role="dialog"
           aria-modal="true"
           aria-label={
-            isPrivateTray ? 'Add to friends story' : 'Add to public story'
+            isPrivateTray ? 'Add to followers-only story' : 'Add to public story'
           }
           data-testid="story-creator-modal"
           className="cc-panel fixed inset-0 z-50 flex flex-col bg-[#0c1014] text-white"
@@ -1514,15 +1493,17 @@ export default function MomentsBar({
                 </button>
               </div>
 
-              {/* Audience Scope Pill Toggle (Public | Both | Friends Only) */}
+              {/* Audience Scope Pill Toggle (Public | Followers Only) */}
               <div className="px-4 pb-3">
                 <div
                   role="group"
                   aria-label="Story audience"
-                  className="grid grid-cols-3 gap-1 rounded-2xl border border-white/12 bg-[#14181d] p-1"
+                  data-testid="story-audience-toggle"
+                  className="grid grid-cols-2 gap-1 rounded-2xl border border-white/12 bg-[#14181d] p-1"
                 >
                   <button
                     type="button"
+                    data-testid="story-audience-public"
                     onClick={() => setTargetVisibility('public')}
                     aria-pressed={targetVisibility === 'public'}
                     className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
@@ -1536,37 +1517,19 @@ export default function MomentsBar({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTargetVisibility('both')}
-                    aria-label="Both Public and Following"
-                    title="Post to both Public & Following"
-                    aria-pressed={targetVisibility === 'both'}
-                    className={`inline-flex min-h-[38px] items-center justify-center rounded-xl text-xs font-bold transition cursor-pointer ${
-                      targetVisibility === 'both'
-                        ? 'bg-white text-black'
-                        : 'text-white/70 hover:text-white'
-                    }`}
-                  >
-                    <InfinityIcon className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTargetVisibility('private')}
-                    aria-pressed={targetVisibility === 'private'}
+                    data-testid="story-audience-followers"
+                    onClick={() => setTargetVisibility('followers')}
+                    aria-pressed={targetVisibility === 'followers'}
                     className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                      targetVisibility === 'private'
+                      targetVisibility === 'followers'
                         ? 'bg-white text-black'
                         : 'text-white/70 hover:text-white'
                     }`}
                   >
                     <Lock className="h-3.5 w-3.5" />
-                    <span>Following</span>
+                    <span>Followers Only</span>
                   </button>
                 </div>
-                {targetVisibility === 'both' && (
-                  <p className="mt-1.5 text-center text-[11px] font-medium text-white/55">
-                    Posts to both Public & Following stories
-                  </p>
-                )}
               </div>
 
               {/* Quick Creation Cards Row (matching reference video) */}
@@ -1751,15 +1714,10 @@ export default function MomentsBar({
                   }
                   className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/45 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-xs cursor-pointer"
                 >
-                  {targetVisibility === 'private' ? (
+                  {targetVisibility === 'followers' ? (
                     <>
                       <Lock className="h-3 w-3" />
                       <span>Followers Only</span>
-                    </>
-                  ) : targetVisibility === 'both' ? (
-                    <>
-                      <InfinityIcon className="h-3.5 w-3.5" />
-                      <span>Public &amp; Following</span>
                     </>
                   ) : (
                     <>
@@ -2139,15 +2097,10 @@ export default function MomentsBar({
                   }
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/20 bg-[#14181d] px-3 text-xs font-bold text-white cursor-pointer"
                 >
-                  {targetVisibility === 'private' ? (
+                  {targetVisibility === 'followers' ? (
                     <>
                       <Lock className="h-3 w-3" />
                       <span>Followers Only</span>
-                    </>
-                  ) : targetVisibility === 'both' ? (
-                    <>
-                      <InfinityIcon className="h-3.5 w-3.5" />
-                      <span>Public &amp; Following</span>
                     </>
                   ) : (
                     <>
@@ -2205,19 +2158,15 @@ export default function MomentsBar({
                     </>
                   ) : (
                     <>
-                      {targetVisibility === 'private' ? (
+                      {targetVisibility === 'followers' ? (
                         <Users className="h-4 w-4" />
-                      ) : targetVisibility === 'both' ? (
-                        <InfinityIcon className="h-4 w-4" />
                       ) : (
                         <Globe className="h-4 w-4" />
                       )}
                       <span>
-                        {targetVisibility === 'private'
+                        {targetVisibility === 'followers'
                           ? 'Share to Followers Story'
-                          : targetVisibility === 'both'
-                            ? 'Share to Both Stories'
-                            : 'Share to Public Story'}
+                          : 'Share to Public Story'}
                       </span>
                     </>
                   )}
@@ -2372,10 +2321,11 @@ export default function MomentsBar({
                           ? currentUsername
                           : 'member')}
                     </p>
-                    {(currentStory.visibility ?? 'public') === 'private' && (
+                    {((currentStory.visibility ?? 'public') === 'followers' ||
+                      currentStory.visibility === 'private') && (
                       <span className="inline-flex items-center gap-0.5 rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-bold">
                         <Lock className="h-2.5 w-2.5" />
-                        <span>Followers</span>
+                        <span>Followers Only</span>
                       </span>
                     )}
                   </div>

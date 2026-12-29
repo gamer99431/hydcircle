@@ -151,12 +151,12 @@ create trigger trg_comments_updated_at
   before update on public.comments
   for each row execute function public.set_updated_at();
 
--- PUBLIC & PRIVATE (FRIENDS-ONLY) STORIES (24h Photo & 30s Video Stories)
+-- PUBLIC & FOLLOWERS-ONLY STORIES (24h Photo & 30s Video Stories)
 create table if not exists public.stories (
   id uuid primary key default gen_random_uuid(),
   author_id uuid not null references public.profiles(id) on delete cascade,
   visibility text not null default 'public'
-    check (visibility in ('public', 'private')),
+    check (visibility in ('public', 'followers')),
   caption text not null default '',
   media_url text not null,
   media_type text not null check (media_type in ('image', 'video')),
@@ -165,10 +165,32 @@ create table if not exists public.stories (
   created_at timestamptz not null default now()
 );
 
--- Safe idempotent migration for existing databases created before private stories
+-- Safe idempotent migration for existing databases (migrates legacy 'private' stories -> 'followers')
 alter table public.stories
-  add column if not exists visibility text not null default 'public'
-  check (visibility in ('public', 'private'));
+  add column if not exists visibility text not null default 'public';
+
+do $$
+declare
+  con_rec record;
+begin
+  for con_rec in
+    select c.conname
+    from pg_constraint c
+    where c.conrelid = 'public.stories'::regclass
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%visibility%'
+  loop
+    execute format('alter table public.stories drop constraint if exists %I', con_rec.conname);
+  end loop;
+end $$;
+
+update public.stories
+set visibility = 'followers'
+where visibility = 'private';
+
+alter table public.stories
+  add constraint stories_visibility_check
+  check (visibility in ('public', 'followers'));
 
 create index if not exists stories_expires_at_idx on public.stories (expires_at desc);
 create index if not exists stories_visibility_expires_idx
@@ -406,7 +428,7 @@ create policy posts_city_insert on public.posts as restrictive for insert to aut
 with check (visibility = 'private' or public.can_publish_in_city(city_slug));
 drop policy if exists stories_city_insert on public.stories;
 create policy stories_city_insert on public.stories as restrictive for insert to authenticated
-with check (visibility = 'private' or public.can_publish_in_city(city_slug));
+with check (visibility = 'followers' or public.can_publish_in_city(city_slug));
 drop policy if exists channels_city_insert on public.channels;
 create policy channels_city_insert on public.channels as restrictive for insert to authenticated
 with check (public.can_publish_in_city(city_slug));
@@ -835,7 +857,8 @@ create policy posts_city_read on public.posts as restrictive for select to authe
 );
 drop policy if exists stories_city_read on public.stories;
 create policy stories_city_read on public.stories as restrictive for select to authenticated using (
-  visibility = 'private' or (select public.is_staff(auth.uid())) or public.can_publish_in_city(city_slug)
+  visibility = 'followers' or author_id = (select auth.uid())
+  or (select public.is_staff(auth.uid())) or public.can_publish_in_city(city_slug)
 );
 drop policy if exists channels_city_read on public.channels;
 create policy channels_city_read on public.channels as restrictive for select to authenticated using (
@@ -1351,27 +1374,30 @@ drop policy if exists reactions_delete_own on public.comment_reactions;
 create policy reactions_delete_own on public.comment_reactions for delete to authenticated
   using (auth.uid() = user_id);
 
--- STORIES POLICIES (Public visible unless blocked/private-locked; Following (`private`) visible strictly to author & accepted followers)
+-- STORIES POLICIES (Public visible to authenticated city users; Followers-Only ('followers') visible strictly to author & accepted followers)
 drop policy if exists "stories_select_public" on public.stories;
 create policy "stories_select_public"
   on public.stories for select
+  to authenticated
   using (
-    public.is_staff(auth.uid())
-    or (
-      expires_at > now()
-      and (
-        (
-          visibility = 'public'
-          and (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
-          and (
-            exists (select 1 from public.profiles pr where pr.id = author_id and pr.is_private = false)
-            or public.can_view_private_content(auth.uid(), author_id)
+    expires_at > now()
+    and (
+      (
+        visibility = 'public'
+        and (
+          public.is_staff(auth.uid())
+          or (
+            not public.is_blocked(auth.uid(), author_id)
+            and (
+              exists (select 1 from public.profiles pr where pr.id = author_id and pr.is_private = false)
+              or public.can_view_private_content(auth.uid(), author_id)
+            )
           )
         )
-        or (
-          visibility = 'private'
-          and public.can_view_private_content(auth.uid(), author_id)
-        )
+      )
+      or (
+        visibility = 'followers'
+        and public.can_view_private_content(auth.uid(), author_id)
       )
     )
   );
@@ -1624,6 +1650,679 @@ create policy "Users delete own hydcircle media"
   );
 
 -- ============================================================================
+-- 5B. CIRCLES, MEMBERSHIPS, JOIN APPLICATIONS, DISCUSSIONS & NOTIFICATIONS
+-- ============================================================================
+
+create table if not exists public.circles (
+  id uuid primary key default gen_random_uuid(),
+  city_slug text not null default 'hyderabad' references public.cities(slug),
+  name text not null check (char_length(trim(name)) between 2 and 80),
+  slug text not null check (slug ~ '^[a-z0-9-]{2,80}$'),
+  category text not null check (
+    category in (
+      'Bike Rides',
+      'Events',
+      'Parties',
+      'Companies & Jobs',
+      'Sports',
+      'Food & Chai'
+    )
+  ),
+  description text not null default '' check (char_length(description) <= 400),
+  visibility text not null default 'private'
+    check (visibility in ('public', 'private')),
+  join_question text not null default 'Why do you want to join this circle?'
+    check (char_length(trim(join_question)) between 3 and 240),
+  member_count integer not null default 0 check (member_count >= 0),
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (city_slug, slug)
+);
+
+create index if not exists circles_city_created_idx
+  on public.circles (city_slug, created_at desc);
+create index if not exists circles_city_category_idx
+  on public.circles (city_slug, category);
+
+drop trigger if exists trg_circles_updated_at on public.circles;
+create trigger trg_circles_updated_at
+  before update on public.circles
+  for each row execute function public.set_updated_at();
+
+create table if not exists public.circle_members (
+  circle_id uuid not null references public.circles(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  role text not null default 'member' check (role in ('admin', 'member')),
+  joined_at timestamptz not null default now(),
+  primary key (circle_id, user_id)
+);
+
+create index if not exists circle_members_user_idx
+  on public.circle_members (user_id, joined_at desc);
+
+create table if not exists public.circle_join_requests (
+  id uuid primary key default gen_random_uuid(),
+  circle_id uuid not null references public.circles(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  answer text not null check (char_length(trim(answer)) > 0),
+  status text not null default 'pending'
+    check (status in ('pending', 'approved', 'declined')),
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz,
+  unique (circle_id, user_id)
+);
+
+create index if not exists circle_join_requests_circle_status_idx
+  on public.circle_join_requests (circle_id, status, created_at desc);
+create index if not exists circle_join_requests_user_status_idx
+  on public.circle_join_requests (user_id, status);
+
+create table if not exists public.circle_discussions (
+  id uuid primary key default gen_random_uuid(),
+  circle_id uuid not null references public.circles(id) on delete cascade,
+  parent_id uuid references public.circle_discussions(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  content text,
+  gif_url text,
+  created_at timestamptz not null default now(),
+  check (
+    coalesce(char_length(trim(content)), 0) > 0
+    or coalesce(char_length(trim(gif_url)), 0) > 0
+  )
+);
+
+create index if not exists circle_discussions_circle_created_idx
+  on public.circle_discussions (circle_id, created_at asc);
+create index if not exists circle_discussions_parent_idx
+  on public.circle_discussions (parent_id);
+
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  recipient_id uuid not null references auth.users(id) on delete cascade,
+  actor_id uuid references auth.users(id) on delete set null,
+  kind text not null check (
+    kind in (
+      'circle_join_request',
+      'circle_join_approved',
+      'circle_join_declined'
+    )
+  ),
+  circle_id uuid references public.circles(id) on delete cascade,
+  message text not null check (char_length(trim(message)) between 1 and 300),
+  read_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists notifications_recipient_created_idx
+  on public.notifications (recipient_id, created_at desc);
+
+-- Circle Membership Helper Functions (SECURITY DEFINER to avoid RLS recursion)
+create or replace function public.is_circle_member(
+  target_circle_id uuid,
+  target_user_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select target_user_id is not null
+     and exists (
+       select 1
+       from public.circle_members cm
+       where cm.circle_id = target_circle_id
+         and cm.user_id = target_user_id
+     );
+$$;
+
+create or replace function public.is_circle_admin(
+  target_circle_id uuid,
+  target_user_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select target_user_id is not null
+     and exists (
+       select 1
+       from public.circle_members cm
+       where cm.circle_id = target_circle_id
+         and cm.user_id = target_user_id
+         and cm.role = 'admin'
+     );
+$$;
+
+-- Sync member_count on public.circles whenever memberships change
+create or replace function public.sync_circle_member_count()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  target_cid uuid := coalesce(new.circle_id, old.circle_id);
+begin
+  update public.circles c
+  set member_count = (
+    select count(*)::integer
+    from public.circle_members cm
+    where cm.circle_id = target_cid
+  )
+  where c.id = target_cid;
+  return coalesce(new, old);
+end;
+$$;
+
+drop trigger if exists trg_circle_members_sync_count on public.circle_members;
+create trigger trg_circle_members_sync_count
+  after insert or delete on public.circle_members
+  for each row execute function public.sync_circle_member_count();
+
+-- Auto-enroll circle creator as 'admin' on circle creation
+create or replace function public.add_circle_creator_as_admin()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.created_by is not null then
+    insert into public.circle_members (circle_id, user_id, role)
+    values (new.id, new.created_by, 'admin')
+    on conflict (circle_id, user_id) do update set role = 'admin';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_circles_add_creator_admin on public.circles;
+create trigger trg_circles_add_creator_admin
+  after insert on public.circles
+  for each row execute function public.add_circle_creator_as_admin();
+
+-- Validate circle discussion parent belongs to same circle
+create or replace function public.guard_circle_discussion_parent()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  parent_circle uuid;
+begin
+  if new.parent_id is not null then
+    select cd.circle_id
+      into parent_circle
+    from public.circle_discussions cd
+    where cd.id = new.parent_id;
+
+    if parent_circle is null or parent_circle <> new.circle_id then
+      raise exception 'Reply parent must belong to the same circle.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_circle_discussions_guard_parent on public.circle_discussions;
+create trigger trg_circle_discussions_guard_parent
+  before insert or update of circle_id, parent_id on public.circle_discussions
+  for each row execute function public.guard_circle_discussion_parent();
+
+-- Notify Circle Admins when a pending join application is submitted
+create or replace function public.notify_admins_on_circle_join_request()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  applicant_handle text;
+  circle_title text;
+  admin_rec record;
+begin
+  if new.status = 'pending' and (tg_op = 'INSERT' or old.status <> 'pending') then
+    select p.username
+      into applicant_handle
+    from public.profiles p
+    where p.id = new.user_id;
+
+    select c.name
+      into circle_title
+    from public.circles c
+    where c.id = new.circle_id;
+
+    for admin_rec in
+      select cm.user_id
+      from public.circle_members cm
+      where cm.circle_id = new.circle_id
+        and cm.role = 'admin'
+        and cm.user_id <> new.user_id
+    loop
+      insert into public.notifications (
+        recipient_id,
+        actor_id,
+        kind,
+        circle_id,
+        message
+      )
+      values (
+        admin_rec.user_id,
+        new.user_id,
+        'circle_join_request',
+        new.circle_id,
+        format(
+          '@%s requested to join %s',
+          coalesce(applicant_handle, 'member'),
+          coalesce(circle_title, 'your circle')
+        )
+      );
+    end loop;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_circle_join_request_notify on public.circle_join_requests;
+create trigger trg_circle_join_request_notify
+  after insert or update of status on public.circle_join_requests
+  for each row execute function public.notify_admins_on_circle_join_request();
+
+-- Auto-approve pending join requests when Circle visibility switches Private -> Public
+create or replace function public.auto_approve_circle_requests_on_public()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  req_rec record;
+begin
+  if old.visibility = 'private' and new.visibility = 'public' then
+    for req_rec in
+      select r.id, r.user_id
+      from public.circle_join_requests r
+      where r.circle_id = new.id
+        and r.status = 'pending'
+    loop
+      insert into public.circle_members (circle_id, user_id, role)
+      values (new.id, req_rec.user_id, 'member')
+      on conflict (circle_id, user_id) do nothing;
+
+      update public.circle_join_requests
+      set status = 'approved',
+          reviewed_at = now()
+      where id = req_rec.id;
+
+      insert into public.notifications (
+        recipient_id,
+        actor_id,
+        kind,
+        circle_id,
+        message
+      )
+      values (
+        req_rec.user_id,
+        auth.uid(),
+        'circle_join_approved',
+        new.id,
+        format('Your request to join %s was approved', new.name)
+      );
+    end loop;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_circles_auto_approve_on_public on public.circles;
+create trigger trg_circles_auto_approve_on_public
+  after update of visibility on public.circles
+  for each row execute function public.auto_approve_circle_requests_on_public();
+
+-- Atomic Approve Join Request RPC
+create or replace function public.approve_circle_join_request(
+  target_request_id uuid
+)
+returns public.circle_join_requests
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  actor_uid uuid := auth.uid();
+  req_rec public.circle_join_requests%rowtype;
+  updated_req public.circle_join_requests%rowtype;
+  circle_title text;
+begin
+  if actor_uid is null then
+    raise exception 'Authentication required.';
+  end if;
+
+  if not public.is_not_suspended(actor_uid) then
+    raise exception 'Suspended accounts cannot manage circles.';
+  end if;
+
+  select *
+    into req_rec
+  from public.circle_join_requests
+  where id = target_request_id
+  for update;
+
+  if not found then
+    raise exception 'Join request not found.';
+  end if;
+
+  if not public.is_circle_admin(req_rec.circle_id, actor_uid) then
+    raise exception 'Only circle admins can approve join requests.';
+  end if;
+
+  update public.circle_join_requests
+  set status = 'approved',
+      reviewed_at = now()
+  where id = target_request_id
+  returning * into updated_req;
+
+  insert into public.circle_members (circle_id, user_id, role)
+  values (req_rec.circle_id, req_rec.user_id, 'member')
+  on conflict (circle_id, user_id) do nothing;
+
+  select c.name
+    into circle_title
+  from public.circles c
+  where c.id = req_rec.circle_id;
+
+  insert into public.notifications (
+    recipient_id,
+    actor_id,
+    kind,
+    circle_id,
+    message
+  )
+  values (
+    req_rec.user_id,
+    actor_uid,
+    'circle_join_approved',
+    req_rec.circle_id,
+    format(
+      'Your request to join %s was approved',
+      coalesce(circle_title, 'the circle')
+    )
+  );
+
+  return updated_req;
+end;
+$$;
+
+grant execute on function public.approve_circle_join_request(uuid) to authenticated;
+
+-- Atomic Decline Join Request RPC
+create or replace function public.decline_circle_join_request(
+  target_request_id uuid
+)
+returns public.circle_join_requests
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  actor_uid uuid := auth.uid();
+  req_rec public.circle_join_requests%rowtype;
+  updated_req public.circle_join_requests%rowtype;
+begin
+  if actor_uid is null then
+    raise exception 'Authentication required.';
+  end if;
+
+  if not public.is_not_suspended(actor_uid) then
+    raise exception 'Suspended accounts cannot manage circles.';
+  end if;
+
+  select *
+    into req_rec
+  from public.circle_join_requests
+  where id = target_request_id
+  for update;
+
+  if not found then
+    raise exception 'Join request not found.';
+  end if;
+
+  if not public.is_circle_admin(req_rec.circle_id, actor_uid) then
+    raise exception 'Only circle admins can decline join requests.';
+  end if;
+
+  update public.circle_join_requests
+  set status = 'declined',
+      reviewed_at = now()
+  where id = target_request_id
+  returning * into updated_req;
+
+  return updated_req;
+end;
+$$;
+
+grant execute on function public.decline_circle_join_request(uuid) to authenticated;
+
+-- Enable RLS across Circles & Notifications tables
+alter table public.circles enable row level security;
+alter table public.circle_members enable row level security;
+alter table public.circle_join_requests enable row level security;
+alter table public.circle_discussions enable row level security;
+alter table public.notifications enable row level security;
+
+-- CIRCLES RLS
+drop policy if exists "circles_select_authenticated" on public.circles;
+create policy "circles_select_authenticated"
+  on public.circles for select
+  to authenticated
+  using (true);
+
+drop policy if exists "circles_insert_authenticated" on public.circles;
+create policy "circles_insert_authenticated"
+  on public.circles for insert
+  to authenticated
+  with check (
+    auth.uid() = created_by
+    and public.is_not_suspended(auth.uid())
+    and public.can_publish_in_city(city_slug)
+  );
+
+drop policy if exists "circles_update_admin" on public.circles;
+create policy "circles_update_admin"
+  on public.circles for update
+  to authenticated
+  using (
+    public.is_circle_admin(id, auth.uid())
+    and public.is_not_suspended(auth.uid())
+  )
+  with check (
+    public.is_circle_admin(id, auth.uid())
+    and public.is_not_suspended(auth.uid())
+  );
+
+drop policy if exists "circles_delete_admin" on public.circles;
+create policy "circles_delete_admin"
+  on public.circles for delete
+  to authenticated
+  using (
+    (public.is_circle_admin(id, auth.uid()) or public.is_staff(auth.uid()))
+    and public.is_not_suspended(auth.uid())
+  );
+
+-- CIRCLE MEMBERS RLS
+drop policy if exists "circle_members_select_visible" on public.circle_members;
+create policy "circle_members_select_visible"
+  on public.circle_members for select
+  to authenticated
+  using (
+    exists (
+      select 1
+      from public.circles c
+      where c.id = circle_id
+        and c.visibility = 'public'
+    )
+    or public.is_circle_member(circle_id, auth.uid())
+  );
+
+drop policy if exists "circle_members_insert_allowed" on public.circle_members;
+create policy "circle_members_insert_allowed"
+  on public.circle_members for insert
+  to authenticated
+  with check (
+    public.is_not_suspended(auth.uid())
+    and (
+      (
+        auth.uid() = user_id
+        and role = 'member'
+        and exists (
+          select 1
+          from public.circles c
+          where c.id = circle_id
+            and c.visibility = 'public'
+        )
+      )
+      or (
+        auth.uid() = user_id
+        and role = 'admin'
+        and exists (
+          select 1
+          from public.circles c
+          where c.id = circle_id
+            and c.created_by = auth.uid()
+        )
+      )
+      or public.is_circle_admin(circle_id, auth.uid())
+    )
+  );
+
+drop policy if exists "circle_members_delete_self_or_admin" on public.circle_members;
+create policy "circle_members_delete_self_or_admin"
+  on public.circle_members for delete
+  to authenticated
+  using (
+    auth.uid() = user_id
+    or public.is_circle_admin(circle_id, auth.uid())
+  );
+
+-- CIRCLE JOIN REQUESTS RLS
+drop policy if exists "circle_join_requests_select_own_or_admin" on public.circle_join_requests;
+create policy "circle_join_requests_select_own_or_admin"
+  on public.circle_join_requests for select
+  to authenticated
+  using (
+    auth.uid() = user_id
+    or public.is_circle_admin(circle_id, auth.uid())
+  );
+
+drop policy if exists "circle_join_requests_insert_applicant" on public.circle_join_requests;
+create policy "circle_join_requests_insert_applicant"
+  on public.circle_join_requests for insert
+  to authenticated
+  with check (
+    auth.uid() = user_id
+    and status = 'pending'
+    and char_length(trim(answer)) > 0
+    and public.is_not_suspended(auth.uid())
+    and not public.is_circle_member(circle_id, auth.uid())
+  );
+
+drop policy if exists "circle_join_requests_update_applicant_or_admin" on public.circle_join_requests;
+create policy "circle_join_requests_update_applicant_or_admin"
+  on public.circle_join_requests for update
+  to authenticated
+  using (
+    public.is_not_suspended(auth.uid())
+    and (
+      auth.uid() = user_id
+      or public.is_circle_admin(circle_id, auth.uid())
+    )
+  )
+  with check (
+    public.is_not_suspended(auth.uid())
+    and (
+      (
+        auth.uid() = user_id
+        and status = 'pending'
+        and char_length(trim(answer)) > 0
+        and not public.is_circle_member(circle_id, auth.uid())
+      )
+      or public.is_circle_admin(circle_id, auth.uid())
+    )
+  );
+
+drop policy if exists "circle_join_requests_delete_applicant_or_admin" on public.circle_join_requests;
+create policy "circle_join_requests_delete_applicant_or_admin"
+  on public.circle_join_requests for delete
+  to authenticated
+  using (
+    auth.uid() = user_id
+    or public.is_circle_admin(circle_id, auth.uid())
+  );
+
+-- CIRCLE DISCUSSIONS RLS
+drop policy if exists "circle_discussions_select_allowed" on public.circle_discussions;
+create policy "circle_discussions_select_allowed"
+  on public.circle_discussions for select
+  to authenticated
+  using (
+    not public.is_blocked(auth.uid(), user_id)
+    and (
+      exists (
+        select 1
+        from public.circles c
+        where c.id = circle_id
+          and c.visibility = 'public'
+      )
+      or public.is_circle_member(circle_id, auth.uid())
+    )
+  );
+
+drop policy if exists "circle_discussions_insert_member" on public.circle_discussions;
+create policy "circle_discussions_insert_member"
+  on public.circle_discussions for insert
+  to authenticated
+  with check (
+    auth.uid() = user_id
+    and public.is_not_suspended(auth.uid())
+    and public.is_circle_member(circle_id, auth.uid())
+  );
+
+drop policy if exists "circle_discussions_delete_author_or_admin" on public.circle_discussions;
+create policy "circle_discussions_delete_author_or_admin"
+  on public.circle_discussions for delete
+  to authenticated
+  using (
+    auth.uid() = user_id
+    or public.is_circle_admin(circle_id, auth.uid())
+    or public.is_staff(auth.uid())
+  );
+
+-- NOTIFICATIONS RLS
+drop policy if exists "notifications_select_recipient" on public.notifications;
+create policy "notifications_select_recipient"
+  on public.notifications for select
+  to authenticated
+  using (auth.uid() = recipient_id);
+
+drop policy if exists "notifications_update_recipient" on public.notifications;
+create policy "notifications_update_recipient"
+  on public.notifications for update
+  to authenticated
+  using (auth.uid() = recipient_id)
+  with check (auth.uid() = recipient_id);
+
+drop policy if exists "notifications_delete_recipient" on public.notifications;
+create policy "notifications_delete_recipient"
+  on public.notifications for delete
+  to authenticated
+  using (auth.uid() = recipient_id);
+
+-- ============================================================================
 -- 6. SUPABASE REALTIME PUBLICATION
 -- ============================================================================
 -- Full replica identity gives UPDATE/DELETE Realtime payloads all columns so
@@ -1644,7 +2343,12 @@ begin
     'follows',
     'profiles',
     'reports',
-    'admin_audit_logs'
+    'admin_audit_logs',
+    'circles',
+    'circle_members',
+    'circle_join_requests',
+    'circle_discussions',
+    'notifications'
   ]
   loop
     begin
@@ -1656,7 +2360,7 @@ begin
 end $$;
 
 -- ============================================================================
--- 7. SEED DEFAULT HYDERABAD CHANNELS
+-- 7. SEED DEFAULT HYDERABAD CHANNELS & STARTER CIRCLES
 -- ============================================================================
 insert into public.channels (slug, name, topic, description) values
   ('biryani-hunt', 'Biryani Hunt', 'food', 'Best dum biryani, haleem, mandi & late-night food trails across Hyderabad'),
@@ -1666,6 +2370,69 @@ insert into public.channels (slug, name, topic, description) values
   ('chai-and-cafes', 'Chai & Work Cafes', 'cafes', 'Irani chai stops, specialty roasters & work-friendly cafes'),
   ('hyd-gamers', 'Hyderabad Gamers', 'gaming', 'Valorant, BGMI, EA FC, CS2 squads & weekend LAN nights')
 on conflict (city_slug, slug) do nothing;
+
+do $$
+declare
+  founder_uid uuid;
+begin
+  select p.id into founder_uid
+  from public.profiles p
+  where p.username = 'luffyxroy'
+  limit 1;
+
+  insert into public.circles (
+    city_slug,
+    name,
+    slug,
+    category,
+    description,
+    visibility,
+    join_question,
+    created_by
+  )
+  values
+    (
+      'hyderabad',
+      'Deccan Weekend Riders',
+      'deccan-weekend-riders',
+      'Bike Rides',
+      'Sunday dawn rides to Ananthagiri Hills, Vikarabad & Gandipet.',
+      'public',
+      'What bike do you ride and where in Hyderabad do you start?',
+      founder_uid
+    ),
+    (
+      'hyderabad',
+      'HITEC Founders & Referrals',
+      'hitech-founders-referrals',
+      'Companies & Jobs',
+      'Warm referrals, hiring threads, and builder meetups across HITEC City.',
+      'public',
+      'What role or team are you building or looking for?',
+      founder_uid
+    ),
+    (
+      'hyderabad',
+      'Gachibowli Turf & Badminton',
+      'gachibowli-turf-badminton',
+      'Sports',
+      'Evening badminton courts, 7v7 football turfs, and weekend games.',
+      'public',
+      'Which sport and time slot works best for you?',
+      founder_uid
+    ),
+    (
+      'hyderabad',
+      'Irani Chai & Midnight Biryani',
+      'irani-chai-midnight-biryani',
+      'Food & Chai',
+      'Old City chai crawls, café tables, and late-night biryani trails.',
+      'public',
+      'What is your go-to chai or biryani spot in Hyderabad?',
+      founder_uid
+    )
+  on conflict (city_slug, slug) do nothing;
+end $$;
 
 -- ============================================================================
 -- 8. FOUNDER BOOTSTRAP (Run after @luffyxroy signs up / completes onboarding)
