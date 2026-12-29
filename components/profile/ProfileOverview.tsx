@@ -104,18 +104,13 @@ export default function ProfileOverview({
   );
 
   const myPosts = useMemo(() => {
-    return posts
-      .filter((post) => {
-        if (post.author_id !== profile.id) return false;
-        if (postsFilter === 'public') return post.visibility === 'public';
-        if (postsFilter === 'private') return post.visibility === 'private';
-        if (postsFilter === 'pinned') return post.is_pinned;
-        return true;
-      })
-      .sort((a, b) => {
-        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
-        return Date.parse(b.created_at) - Date.parse(a.created_at);
-      });
+    return posts.filter((post) => {
+      if (post.author_id !== profile.id) return false;
+      if (postsFilter === 'public') return post.visibility === 'public';
+      if (postsFilter === 'private') return post.visibility === 'private';
+      if (postsFilter === 'pinned') return post.is_pinned;
+      return true;
+    });
   }, [posts, postsFilter, profile.id]);
 
   async function handleTogglePinPost(post: Post) {

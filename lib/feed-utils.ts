@@ -1,4 +1,4 @@
-import type { Channel, Post } from './types';
+import type { Post } from './types';
 
 export interface RichTextToken {
   type: 'text' | 'hashtag' | 'mention';
@@ -122,50 +122,29 @@ export function formatRelativeTime(isoDate: string, nowMs: number): string {
   return d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
 }
 
-/**
- * Ranks public posts for the "For You" tab using user interests, channel topics, and recency.
- */
-export function scorePostForYou(
-  post: Post,
-  userInterests: string[],
-  channels: Pick<Channel, 'slug' | 'topic'>[],
-  likeCount: number,
-  commentCount: number,
-  nowMs: number
-): number {
-  let score = post.is_pinned ? 1000 : 0;
-  const interestSet = new Set(userInterests.map((i) => i.toLowerCase()));
-  const channelTopicMap = new Map(
-    channels.map((ch) => [ch.slug.toLowerCase(), ch.topic.toLowerCase()])
+function compareTimestamps(a: string, b: string) {
+  const ms = Date.parse(a) - Date.parse(b);
+  if (ms || a === b) return ms;
+  // PostgreSQL timestamps retain three more fractional digits than JS dates.
+  const micros = (value: string) =>
+    Number((value.match(/\.\d{3}(\d{1,3})/)?.[1] ?? '').padEnd(3, '0'));
+  return micros(a) - micros(b);
+}
+
+/** Match ORDER BY created_at DESC, id DESC across overlapping feed queries and events. */
+export function mergePosts(...batches: (readonly Post[])[]): Post[] {
+  const byId = new Map<string, Post>();
+  for (const batch of batches) {
+    for (const post of batch) {
+      const previous = byId.get(post.id);
+      if (!previous || compareTimestamps(post.updated_at, previous.updated_at) >= 0) {
+        byId.set(post.id, post);
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) =>
+    compareTimestamps(b.created_at, a.created_at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
   );
-
-  for (const tag of post.hashtags) {
-    const lowerTag = tag.toLowerCase();
-    if (interestSet.has(lowerTag)) {
-      score += 35;
-    }
-    const mappedTopic = channelTopicMap.get(lowerTag);
-    if (mappedTopic && interestSet.has(mappedTopic)) {
-      score += 35;
-    }
-  }
-
-  const lowerContent = post.content.toLowerCase();
-  for (const interest of interestSet) {
-    if (lowerContent.includes(interest)) {
-      score += 14;
-    }
-  }
-
-  score += Math.min(30, likeCount * 3 + commentCount * 4);
-
-  const createdMs = Date.parse(post.created_at);
-  if (!Number.isNaN(createdMs) && nowMs > 0) {
-    const ageHours = Math.max(0, (nowMs - createdMs) / (1000 * 60 * 60));
-    score += Math.max(0, 48 - ageHours);
-  }
-
-  return score;
 }
 
 export const QUICK_EMOJIS = [

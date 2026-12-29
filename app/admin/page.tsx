@@ -28,7 +28,7 @@ import AdminAuditTab, {
   getAuditActionBadgeClass,
 } from '@/components/admin/AdminAuditTab';
 import { DEFAULT_CHANNELS } from '@/lib/constants';
-import { formatRelativeTime } from '@/lib/feed-utils';
+import { formatRelativeTime, mergePosts } from '@/lib/feed-utils';
 import {
   isPreviewShellAllowed,
   LOCAL_PREVIEW_PEERS,
@@ -231,7 +231,7 @@ export default function AdminPortalPage() {
     ] = await Promise.all([
       supabase.from('profiles').select('*').order('created_at', { ascending: false }),
       supabase.from('channels').select('*').order('slug', { ascending: true }),
-      supabase.from('posts').select('*').order('created_at', { ascending: false }),
+      supabase.from('posts').select('*').order('created_at', { ascending: false }).order('id', { ascending: false }),
       supabase
         .from('stories')
         .select('*')
@@ -309,7 +309,7 @@ export default function AdminPortalPage() {
             created_at: '2026-01-01T00:00:00.000Z',
           }))
         );
-        setPosts(LOCAL_PREVIEW_POSTS);
+        setPosts(mergePosts(LOCAL_PREVIEW_POSTS));
         setStories(LOCAL_PREVIEW_STORIES);
         setReports(LOCAL_PREVIEW_REPORTS);
         setAuditLogs(LOCAL_PREVIEW_AUDIT_LOGS);

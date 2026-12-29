@@ -18,7 +18,7 @@ import FollowListModal, {
 } from '@/components/FollowListModal';
 import UserAvatar from '@/components/UserAvatar';
 import { INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
-import { formatRelativeTime } from '@/lib/feed-utils';
+import { formatRelativeTime, mergePosts } from '@/lib/feed-utils';
 import {
   deriveFollowSets,
   getFollowPair,
@@ -147,6 +147,8 @@ export default function UserPopups({
       void Promise.all([
         supabase
           .rpc('profile_public_posts', { author: targetId })
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
           .abortSignal(controller.signal),
         supabase
           .from('posts')
@@ -154,6 +156,7 @@ export default function UserPopups({
           .eq('author_id', targetId)
           .eq('visibility', 'private')
           .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
           .limit(120)
           .abortSignal(controller.signal),
       ]).then(([publicPosts, followerPosts]) => {
@@ -162,15 +165,7 @@ export default function UserPopups({
           publicPosts.data &&
           followerPosts.data
         ) {
-          const deduped = [
-            ...new Map(
-              [...publicPosts.data, ...followerPosts.data].map((item) => [
-                item.id,
-                item as Post,
-              ])
-            ).values(),
-          ];
-          setHistory(deduped);
+          setHistory([...publicPosts.data, ...followerPosts.data]);
         }
       });
     }
@@ -194,15 +189,17 @@ export default function UserPopups({
     return getFollowPair(follows, currentUserId, targetUser.id);
   }, [currentUserId, follows, targetUser]);
 
+  const authorPosts = useMemo(() => mergePosts(
+    history ?? [],
+    posts.filter((post) => post.author_id === targetId)
+  ), [history, posts, targetId]);
+
   const localCounts = useMemo<ProfileCounts>(() => {
     if (!targetUser) {
       return { posts_count: 0, followers_count: 0, following_count: 0 };
     }
-    const sourcePosts = history ?? posts;
-    const postsCount = sourcePosts.filter(
-      (p) =>
-        p.author_id === targetUser.id &&
-        (p.visibility === 'public' || canSeePrivatePosts)
+    const postsCount = authorPosts.filter(
+      (p) => p.visibility === 'public' || canSeePrivatePosts
     ).length;
     const followersCount = follows.filter(
       (f) => f.following_id === targetUser.id && f.status === 'accepted'
@@ -215,7 +212,7 @@ export default function UserPopups({
       followers_count: followersCount,
       following_count: followingCount,
     };
-  }, [canSeePrivatePosts, follows, history, posts, targetUser]);
+  }, [authorPosts, canSeePrivatePosts, follows, targetUser]);
 
   if (!targetUser) return null;
 
@@ -227,14 +224,9 @@ export default function UserPopups({
   const followsViewer = acceptedFollowerIds.has(targetUser.id);
   const viewerFollowsTarget = acceptedFollowingIds.has(targetUser.id);
 
-  const authorPosts = history ?? posts;
   const authorPublicPosts = isLockedPrivate
     ? []
-    : authorPosts
-        .filter(
-          (p) => p.author_id === targetUser.id && p.visibility === 'public'
-        )
-        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    : authorPosts.filter((p) => p.visibility === 'public');
 
   const authorMediaPosts = authorPublicPosts.filter(
     (p) =>
@@ -244,11 +236,7 @@ export default function UserPopups({
   );
 
   const authorPrivatePosts = canSeePrivatePosts
-    ? authorPosts
-        .filter(
-          (p) => p.author_id === targetUser.id && p.visibility === 'private'
-        )
-        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    ? authorPosts.filter((p) => p.visibility === 'private')
     : [];
 
   const presenceOpt =

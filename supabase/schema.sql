@@ -863,7 +863,7 @@ language sql stable security definer set search_path = '' as $$
       or public.can_view_private_content((select auth.uid()), author)
       or public.is_staff((select auth.uid()))
     )
-  order by p.created_at desc limit 120
+  order by p.created_at desc, p.id desc limit 120
 $$;
 revoke all on function public.profile_public_posts(uuid) from public, anon;
 grant execute on function public.profile_public_posts(uuid) to authenticated;

@@ -59,7 +59,7 @@ interface ComposerProps {
   activeChannelFilter?: string | null;
   externalPrefill?: { id: string; text: string } | null;
   isLocalPreview?: boolean;
-  onPostCreated: (post: Post) => void;
+  onPostsCreated: (posts: Post[]) => void;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
@@ -88,7 +88,7 @@ export default function Composer({
   activeChannelFilter,
   externalPrefill = null,
   isLocalPreview = false,
-  onPostCreated,
+  onPostsCreated,
   onNotify,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -558,7 +558,7 @@ export default function Composer({
             ];
       setContent('');
       resetAttachments();
-      localPosts.forEach((post) => onPostCreated(post));
+      onPostsCreated(localPosts);
       onNotify(
         audience === 'both'
           ? 'Posted to both Public & Following feeds!'
@@ -605,8 +605,7 @@ export default function Composer({
 
     setContent('');
     resetAttachments();
-    const createdPosts = data as Post[];
-    createdPosts.forEach((created) => onPostCreated(created));
+    onPostsCreated(data as Post[]);
     onNotify(
       audience === 'both'
         ? 'Posted to both Public & Following feeds!'

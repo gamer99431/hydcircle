@@ -10,7 +10,6 @@ import {
   Briefcase,
   CalendarHeart,
   CircleDashed,
-  Flame,
   Gamepad2,
   Hash,
   Home,
@@ -25,7 +24,6 @@ import {
   Search,
   Shield,
   ShieldAlert,
-  Sparkles,
   Users,
   Utensils,
   X,
@@ -49,7 +47,7 @@ import { DEFAULT_CHANNELS, DEFAULT_CITY } from '@/lib/constants';
 import { isProfileComplete } from '@/lib/auth-providers';
 import type { AppTabId } from '@/lib/app-history-core';
 import { mergeMessages, upsertMessage } from '@/lib/message-sync';
-import { scorePostForYou } from '@/lib/feed-utils';
+import { mergePosts } from '@/lib/feed-utils';
 import { canViewAuthorContent, deriveFollowSets } from '@/lib/follows';
 import {
   LOCAL_PREVIEW_FOLLOWS,
@@ -166,11 +164,10 @@ export default function HydCircleApp({
     activeTab,
     navigateTab,
   } = useAppHistoryController({ onHomeBackToast: notify });
-  const [feedSort, setFeedSort] = useState<'for_you' | 'latest'>('for_you');
   const [citySheetOpen, setCitySheetOpen] = useState(false);
   const [pendingCity, setPendingCity] = useState<string | null>(null);
   const switchingCity = useRef(false);
-  const feedRequest = useRef(0);
+  const feedRequest = useRef<{ created: Post[] } | null>(null);
   const storedCity = profile.active_city ?? DEFAULT_CITY;
   const activeCity = pendingCity ?? storedCity;
   const directory = useCityDirectory(isLocalPreview);
@@ -211,7 +208,7 @@ export default function HydCircleApp({
       : [initialProfile]
   );
   const [posts, setPosts] = useState<Post[]>(() =>
-    isLocalPreview ? LOCAL_PREVIEW_POSTS : []
+    isLocalPreview ? mergePosts(LOCAL_PREVIEW_POSTS) : []
   );
   const [stories, setStories] = useState<Story[]>(() =>
     isLocalPreview ? LOCAL_PREVIEW_STORIES : []
@@ -313,9 +310,14 @@ export default function HydCircleApp({
     }
 
     if (switchingCity.current) return;
-    const generation = ++feedRequest.current;
+    const request = { created: [] as Post[] };
+    feedRequest.current = request;
     setLoadingFeed(true);
     const nowIso = new Date().toISOString();
+    const latestPosts = () => supabase.from('posts').select('*')
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(120);
     const [
       meRes,
       channelsRes,
@@ -334,13 +336,9 @@ export default function HydCircleApp({
       supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
       supabase.from('channels').select('*').eq('city_slug', storedCity).order('slug', { ascending: true }),
       supabase.from('public_profiles').select('*'),
-      supabase
-        .from('posts')
-        .select('*').eq('visibility', 'public').eq('city_slug', storedCity)
-        .order('created_at', { ascending: false })
-        .limit(120),
-      supabase.from('posts').select('*').eq('visibility', 'private').order('created_at', { ascending: false }).limit(120),
-      supabase.from('posts').select('*').eq('author_id', user.id).order('created_at', { ascending: false }).limit(120),
+      latestPosts().eq('visibility', 'public').eq('city_slug', storedCity),
+      latestPosts().eq('visibility', 'private'),
+      latestPosts().eq('author_id', user.id),
       supabase
         .from('stories')
         .select('*')
@@ -362,7 +360,8 @@ export default function HydCircleApp({
       supabase.from('blocks').select('*').eq('blocker_id', user.id),
     ]);
 
-    if (generation !== feedRequest.current) return;
+    if (request !== feedRequest.current) return;
+    feedRequest.current = null;
     if (meRes.data) {
       if (meRes.data.active_city !== storedCity) setChannelFilter(null);
       setProfile(meRes.data as Profile);
@@ -371,12 +370,10 @@ export default function HydCircleApp({
       setChannels(channelsRes.data as Channel[]);
     }
     if (profilesRes.data) setPublicProfiles(profilesRes.data as PublicProfile[]);
-    const feedPosts: Post[] = [
-      ...(publicPostsRes.data ?? []),
-      ...(privatePostsRes.data ?? []),
-      ...(ownPostsRes.data ?? []),
-    ];
-    setPosts([...new Map(feedPosts.map(post => [post.id, post])).values()]);
+    // Replace the snapshot so deleted posts disappear, retaining only concurrent creations.
+    if (publicPostsRes.data && privatePostsRes.data && ownPostsRes.data) {
+      setPosts(mergePosts(publicPostsRes.data, privatePostsRes.data, ownPostsRes.data, request.created));
+    }
     if (storiesRes.data) setStories(storiesRes.data as Story[]);
     if (likesRes.data) setPostLikes(likesRes.data as PostLike[]);
     if (votesRes.data) setPollVotes(votesRes.data as PollVote[]);
@@ -403,31 +400,25 @@ export default function HydCircleApp({
   useEffect(() => {
     if (isLocalPreview || profile.is_suspended) return;
 
+    // Supabase rejects the entire channel if any table isn't in supabase_realtime.
     const channel = supabase
       .channel('hydcircle-v2-shell')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'posts' },
-        () => void fetchCommunityData()
+        (event) => {
+          if (event.eventType === 'INSERT' && !switchingCity.current) {
+            const post = event.new as Post;
+            if (post.author_id === user.id || inFeed(post, post.visibility, storedCity)) {
+              setPosts((prev) => mergePosts(prev, [post]));
+            }
+          }
+          void fetchCommunityData();
+        }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'stories' },
-        () => void fetchCommunityData()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'post_likes' },
-        () => void fetchCommunityData()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'poll_votes' },
-        () => void fetchCommunityData()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'meetup_rsvps' },
         () => void fetchCommunityData()
       )
       .on(
@@ -440,12 +431,15 @@ export default function HydCircleApp({
         { event: '*', schema: 'public', table: 'profiles' },
         () => void fetchCommunityData()
       )
-      .subscribe();
+      .subscribe((status) => {
+        // Reconcile posts committed while connecting or reconnecting.
+        if (status === 'SUBSCRIBED') void fetchCommunityData();
+      });
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [fetchCommunityData, isLocalPreview, profile.is_suspended]);
+  }, [fetchCommunityData, isLocalPreview, profile.is_suspended, storedCity, user.id]);
 
   const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
 
@@ -505,7 +499,7 @@ export default function HydCircleApp({
     setCitySheetOpen(false);
     if (next.slug === storedCity) return;
     switchingCity.current = true;
-    feedRequest.current++;
+    feedRequest.current = null;
     setPendingCity(next.slug);
     setActiveChannel(null);
     setSearchQuery('');
@@ -736,7 +730,7 @@ export default function HydCircleApp({
   );
   const visiblePublicPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const filtered = posts.filter((p) => {
+    return posts.filter((p) => {
       if (!inFeed(p, 'public', activeCity)) return false;
       if (
         !canViewAuthorContent({
@@ -761,64 +755,29 @@ export default function HydCircleApp({
       }
       return true;
     });
-
-    if (feedSort === 'latest') {
-      return [...filtered].sort((a, b) => {
-        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
-        return Date.parse(b.created_at) - Date.parse(a.created_at);
-      });
-    }
-
-    return [...filtered].sort((a, b) => {
-      const scoreB = scorePostForYou(
-        b,
-        profile.interests,
-        cityChannels,
-        (likesByPost[b.id] ?? []).length,
-        (commentsByPost[b.id] ?? []).length,
-        nowMs
-      );
-      const scoreA = scorePostForYou(
-        a,
-        profile.interests,
-        cityChannels,
-        (likesByPost[a.id] ?? []).length,
-        (commentsByPost[a.id] ?? []).length,
-        nowMs
-      );
-      return scoreB - scoreA;
-    });
   }, [
     acceptedFollowingIds,
     activeChannel,
     blockedSet,
-    cityChannels,
     activeCity,
-    commentsByPost,
-    feedSort,
-    likesByPost,
-    nowMs,
     posts,
-    profile.interests,
     profilesById,
     searchQuery,
     user.id,
   ]);
 
   const visibleFollowingPosts = useMemo(() => {
-    return posts
-      .filter(
-        (p) =>
-          p.visibility === 'private' &&
-          canViewAuthorContent({
-            authorId: p.author_id,
-            visibility: 'private',
-            viewerId: user.id,
-            acceptedFollowingIds,
-            blockedSet,
-          })
-      )
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    return posts.filter(
+      (p) =>
+        p.visibility === 'private' &&
+        canViewAuthorContent({
+          authorId: p.author_id,
+          visibility: 'private',
+          viewerId: user.id,
+          acceptedFollowingIds,
+          blockedSet,
+        })
+    );
   }, [acceptedFollowingIds, blockedSet, posts, user.id]);
 
   if (profile.is_suspended) {
@@ -1129,45 +1088,16 @@ export default function HydCircleApp({
         )}
         {activeTab === 'public' && city?.is_live && (
           <>
-            <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setFeedSort('for_you')}
-                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-full border px-3 text-xs font-bold transition cursor-pointer ${
-                    feedSort === 'for_you'
-                      ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
-                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  <Sparkles className="h-3 w-3" />
-                  <span>For You</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFeedSort('latest')}
-                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-full border px-3 text-xs font-bold transition cursor-pointer ${
-                    feedSort === 'latest'
-                      ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
-                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  <Flame className="h-3 w-3" />
-                  <span>Latest</span>
-                </button>
-              </div>
-
-              {activeChannel && (
-                <button
-                  type="button"
-                  onClick={() => setActiveChannel(null)}
-                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent)] bg-[var(--accent-soft)] px-3 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
-                >
-                  <span>#{activeChannel}</span>
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
+            {activeChannel && (
+              <button
+                type="button"
+                onClick={() => setActiveChannel(null)}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent)] bg-[var(--accent-soft)] px-3 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
+              >
+                <span>#{activeChannel}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
 
             {loadingFeed && posts.length === 0 ? (
               <FeedSkeleton count={3} />
@@ -1859,10 +1789,19 @@ export default function HydCircleApp({
               }
               externalPrefill={composerPrefill}
               isLocalPreview={isLocalPreview}
-              onPostCreated={(created) => {
-                setPosts((prev) => [created, ...prev]);
+              onPostsCreated={(created) => {
+                feedRequest.current?.created.push(...created);
+                setPosts((prev) => mergePosts(prev, created));
                 setComposerModalOpen(false);
-                navigateTab(createVisibility === 'private' ? 'private' : 'public');
+                const publicPost = created.find((post) => post.visibility === 'public');
+                if (publicPost) {
+                  setSearchQuery('');
+                  if (activeChannel && !publicPost.hashtags.includes(activeChannel)) {
+                    setActiveChannel(null);
+                  }
+                }
+                navigateTab(publicPost ? 'public' : 'private');
+                window.scrollTo({ top: 0, behavior: 'instant' });
               }}
               onNotify={notify}
             />
