@@ -65,6 +65,7 @@ import {
   useAppBackLayer,
   useAppHistoryController,
 } from '@/lib/use-app-history';
+import { useFeedComments } from '@/lib/use-feed-comments';
 import { useMessageRealtimeSync } from '@/lib/use-message-sync';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type {
@@ -218,7 +219,9 @@ export default function HydCircleApp({
   const [postLikes, setPostLikes] = useState<PostLike[]>([]);
   const [pollVotes, setPollVotes] = useState<PollVote[]>([]);
   const [meetupRsvps, setMeetupRsvps] = useState<MeetupRsvp[]>([]);
-  const [comments, setComments] = useState<Comment[]>([]);
+  const { comments, actions: commentActions } = useFeedComments(
+    posts, user.id, isLocalPreview, profile.is_suspended, notify
+  );
   const [follows, setFollows] = useState<Follow[]>(() =>
     isLocalPreview ? LOCAL_PREVIEW_FOLLOWS : []
   );
@@ -324,7 +327,6 @@ export default function HydCircleApp({
       likesRes,
       votesRes,
       rsvpsRes,
-      commentsRes,
       followsRes,
       messagesRes,
       blocksRes,
@@ -348,10 +350,6 @@ export default function HydCircleApp({
       supabase.from('post_likes').select('*'),
       supabase.from('poll_votes').select('*'),
       supabase.from('meetup_rsvps').select('*'),
-      supabase
-        .from('comments')
-        .select('*')
-        .order('created_at', { ascending: true }),
       supabase
         .from('follows')
         .select('*')
@@ -383,7 +381,6 @@ export default function HydCircleApp({
     if (likesRes.data) setPostLikes(likesRes.data as PostLike[]);
     if (votesRes.data) setPollVotes(votesRes.data as PollVote[]);
     if (rsvpsRes.data) setMeetupRsvps(rsvpsRes.data as MeetupRsvp[]);
-    if (commentsRes.data) setComments(commentsRes.data as Comment[]);
     if (followsRes.data) setFollows(followsRes.data as Follow[]);
     if (messagesRes.data) {
       setMessages((prev) => mergeMessages(prev, messagesRes.data as Message[]));
@@ -416,11 +413,6 @@ export default function HydCircleApp({
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'stories' },
-        () => void fetchCommunityData()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'comments' },
         () => void fetchCommunityData()
       )
       .on(
@@ -1177,7 +1169,7 @@ export default function HydCircleApp({
               )}
             </div>
 
-            {loadingFeed ? (
+            {loadingFeed && posts.length === 0 ? (
               <FeedSkeleton count={3} />
             ) : visiblePublicPosts.length === 0 ? (
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8 text-center space-y-4">
@@ -1323,19 +1315,7 @@ export default function HydCircleApp({
                         ];
                       });
                     }}
-                    onCommentAdded={(comment) =>
-                      setComments((prev) => [...prev, comment])
-                    }
-                    onCommentUpdated={(comment) =>
-                      setComments((prev) =>
-                        prev.map((c) => (c.id === comment.id ? comment : c))
-                      )
-                    }
-                    onCommentDeleted={(commentId) =>
-                      setComments((prev) =>
-                        prev.filter((c) => c.id !== commentId)
-                      )
-                    }
+                    commentActions={commentActions}
                     onUserBlocked={handleUserBlockedWithPurge}
                     onNotify={notify}
                   />
@@ -1463,19 +1443,7 @@ export default function HydCircleApp({
                         ];
                       });
                     }}
-                    onCommentAdded={(comment) =>
-                      setComments((prev) => [...prev, comment])
-                    }
-                    onCommentUpdated={(comment) =>
-                      setComments((prev) =>
-                        prev.map((c) => (c.id === comment.id ? comment : c))
-                      )
-                    }
-                    onCommentDeleted={(commentId) =>
-                      setComments((prev) =>
-                        prev.filter((c) => c.id !== commentId)
-                      )
-                    }
+                    commentActions={commentActions}
                     onUserBlocked={handleUserBlockedWithPurge}
                     onNotify={notify}
                   />

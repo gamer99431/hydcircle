@@ -17,7 +17,6 @@ import {
   Mic,
   MoreHorizontal,
   Pin,
-  Send,
   ShieldBan,
   Star,
   ThumbsUp,
@@ -26,7 +25,8 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import GifPickerSheet from '@/components/GifPickerSheet';
+import PostComments from '@/components/PostComments';
+import type { CommentActions } from '@/lib/use-feed-comments';
 import UserAvatar from '@/components/UserAvatar';
 import {
   extractHashtags,
@@ -72,9 +72,7 @@ interface PostCardProps {
     postId: string,
     status: 'going' | 'interested' | null
   ) => void;
-  onCommentAdded: (comment: Comment) => void;
-  onCommentUpdated: (comment: Comment) => void;
-  onCommentDeleted: (commentId: string) => void;
+  commentActions: CommentActions;
   onUserBlocked: (blockedUserId: string, blockedUsername: string) => void;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -115,9 +113,7 @@ export default function PostCard({
   onLikeToggled,
   onPollVoted,
   onMeetupRsvped,
-  onCommentAdded,
-  onCommentUpdated,
-  onCommentDeleted,
+  commentActions,
   onUserBlocked,
   onNotify,
 }: PostCardProps) {
@@ -215,18 +211,6 @@ export default function PostCard({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [blockModalOpen, confirmDeleteModal, menuOpen, reportModalOpen]);
 
-  // Comment composer & edit/delete state
-  const [commentText, setCommentText] = useState('');
-  const [commentGifPicker, setCommentGifPicker] = useState(false);
-  const [commentGifUrl, setCommentGifUrl] = useState<string | null>(null);
-  const [sendingComment, setSendingComment] = useState(false);
-
-  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
-  const [editingCommentText, setEditingCommentText] = useState('');
-  const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<
-    string | null
-  >(null);
-
   useAppBackLayer({
     kind: 'post-comments',
     active: commentsOpen,
@@ -257,11 +241,6 @@ export default function PostCard({
     active: blockModalOpen,
     onClose: () => setBlockModalOpen(false),
   });
-  useAppBackLayer({
-    kind: 'comment-delete-confirm',
-    active: Boolean(confirmDeleteCommentId),
-    onClose: () => setConfirmDeleteCommentId(null),
-  });
 
   const isLiked = likes.some((l) => l.user_id === currentUserId);
   const myPollVote = pollVotes.find((v) => v.user_id === currentUserId);
@@ -281,7 +260,7 @@ export default function PostCard({
             key={idx}
             type="button"
             onClick={() => onSelectHashtag(tok.value)}
-            className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+            className="max-w-full text-left font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
           >
             {tok.raw}
           </button>
@@ -293,7 +272,7 @@ export default function PostCard({
             key={idx}
             type="button"
             onClick={() => onSelectMention(tok.value)}
-            className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+            className="max-w-full text-left font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
           >
             {tok.raw}
           </button>
@@ -566,106 +545,6 @@ export default function PostCard({
     onUserBlocked(post.author_id, authorUsername);
   }
 
-  async function handleSendComment(e: React.FormEvent) {
-    e.preventDefault();
-    const clean = commentText.trim();
-    if (!clean && !commentGifUrl) return;
-
-    const nowIso = new Date().toISOString();
-    if (isLocalPreview) {
-      onCommentAdded({
-        id: `local-comment-${Date.now()}`,
-        post_id: post.id,
-        author_id: currentUserId,
-        content: clean,
-        gif_url: commentGifUrl,
-        created_at: nowIso,
-        updated_at: nowIso,
-      });
-      setCommentText('');
-      setCommentGifUrl(null);
-      setCommentGifPicker(false);
-      return;
-    }
-
-    setSendingComment(true);
-    const { data, error } = await supabase
-      .from('comments')
-      .insert({
-        post_id: post.id,
-        author_id: currentUserId,
-        content: clean,
-        gif_url: commentGifUrl,
-      })
-      .select('*')
-      .single();
-    setSendingComment(false);
-
-    if (error || !data) {
-      onNotify(error?.message || 'Failed to add reply.', 'error');
-      return;
-    }
-
-    onCommentAdded(data as Comment);
-    setCommentText('');
-    setCommentGifUrl(null);
-    setCommentGifPicker(false);
-  }
-
-  async function handleSaveCommentEdit(comment: Comment) {
-    const clean = editingCommentText.trim();
-    if (!clean && !comment.gif_url) {
-      onNotify('Comment cannot be empty.', 'error');
-      return;
-    }
-
-    if (isLocalPreview) {
-      onCommentUpdated({
-        ...comment,
-        content: clean,
-        updated_at: new Date().toISOString(),
-      });
-      setEditingCommentId(null);
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from('comments')
-      .update({ content: clean })
-      .eq('id', comment.id)
-      .select('*')
-      .single();
-
-    if (error || !data) {
-      onNotify(error?.message || 'Could not update comment.', 'error');
-      return;
-    }
-
-    onCommentUpdated(data as Comment);
-    setEditingCommentId(null);
-  }
-
-  async function handleDeleteComment(commentId: string) {
-    if (isLocalPreview) {
-      onCommentDeleted(commentId);
-      setConfirmDeleteCommentId(null);
-      return;
-    }
-
-    const { error } = await supabase
-      .from('comments')
-      .delete()
-      .eq('id', commentId);
-
-    if (error) {
-      onNotify(error.message, 'error');
-      return;
-    }
-
-    onCommentDeleted(commentId);
-    setConfirmDeleteCommentId(null);
-  }
-
   const totalPollVotes = pollVotes.length;
   const squadMembers = Array.isArray(post.payload.squad_user_ids)
     ? post.payload.squad_user_ids
@@ -673,7 +552,7 @@ export default function PostCard({
   const joinedSquad = squadMembers.includes(currentUserId);
 
   return (
-    <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs space-y-3.5">
+    <article className="min-w-0 [overflow-wrap:anywhere] rounded-2xl border border-[var(--border)] bg-[var(--thread-bg)] p-4 sm:p-5 shadow-xs space-y-3.5">
       {/* Header: Public @username, badges, timestamp, overflow menu */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1176,7 +1055,7 @@ export default function PostCard({
               key={tag}
               type="button"
               onClick={() => onSelectHashtag(tag)}
-              className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+              className="max-w-full truncate rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
             >
               #{tag}
             </button>
@@ -1206,6 +1085,7 @@ export default function PostCard({
           <button
             type="button"
             aria-label="Toggle comments"
+            aria-expanded={commentsOpen}
             onClick={() => setCommentsOpen((prev) => !prev)}
             className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition cursor-pointer ${
               commentsOpen
@@ -1241,203 +1121,19 @@ export default function PostCard({
         </button>
       </div>
 
-      {/* Comments Drawer */}
-      {commentsOpen && (
-        <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/60 p-3.5">
-          {comments.length === 0 ? (
-            <p className="text-center text-xs text-[var(--text-muted)] py-2">
-              No comments yet — drop the first reply or a GIF!
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {comments.map((c) => {
-                const cAuthor = profilesById[c.author_id];
-                const isOwnComment = c.author_id === currentUserId;
-                const cHandle =
-                  cAuthor?.username ||
-                  (isOwnComment ? currentUsername : 'member');
-                const isEditingThis = editingCommentId === c.id;
-                const isConfirmingDelete = confirmDeleteCommentId === c.id;
-
-                return (
-                  <div
-                    key={c.id}
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <UserAvatar
-                          avatarUrl={cAuthor?.avatar_url}
-                          avatarIcon={cAuthor?.avatar_icon}
-                          username={cHandle}
-                          size="xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => onSelectMention(cHandle)}
-                          className="truncate text-xs font-bold text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
-                        >
-                          @{cHandle}
-                        </button>
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          {formatRelativeTime(c.created_at, nowMs)}
-                        </span>
-                      </div>
-
-                      {(isOwnComment || viewerIsStaff) && !isEditingThis && (
-                        <div className="flex items-center gap-1.5">
-                          {isOwnComment && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingCommentId(c.id);
-                                setEditingCommentText(c.content);
-                              }}
-                              className="text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                          )}
-
-                          {isConfirmingDelete ? (
-                            <span className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteComment(c.id)}
-                                className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white cursor-pointer"
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteCommentId(null)}
-                                className="text-[11px] font-semibold text-[var(--text-muted)] cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteCommentId(c.id)}
-                              className="text-[11px] font-semibold text-[var(--danger)] hover:underline cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {isEditingThis ? (
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={editingCommentText}
-                          onChange={(e) =>
-                            setEditingCommentText(e.target.value)
-                          }
-                          className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveCommentEdit(c)}
-                          className="min-h-[36px] rounded-lg bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-                        >
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingCommentId(null)}
-                          className="min-h-[36px] rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        {c.content && (
-                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--text)]">
-                            {renderRichContent(c.content)}
-                          </p>
-                        )}
-                        {c.gif_url && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={c.gif_url}
-                            alt="Comment GIF"
-                            className="mt-1.5 max-h-40 rounded-lg border border-[var(--border)] object-contain"
-                          />
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Attached GIF preview for new comment */}
-          {commentGifUrl && (
-            <div className="relative inline-block">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={commentGifUrl}
-                alt="Selected GIF"
-                className="h-24 rounded-xl border border-[var(--border)] object-contain"
-              />
-              <button
-                type="button"
-                aria-label="Remove GIF"
-                onClick={() => setCommentGifUrl(null)}
-                className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-white cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* New Comment Form */}
-          <form
-            onSubmit={(e) => void handleSendComment(e)}
-            className="flex items-center gap-2"
-          >
-            <button
-              type="button"
-              title="Add GIF"
-              aria-label="Add GIF to comment"
-              onClick={() => setCommentGifPicker(true)}
-              className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[11px] font-extrabold tracking-wide text-[var(--text)] transition hover:border-[var(--accent)] cursor-pointer"
-            >
-              <span>GIF</span>
-            </button>
-            <input
-              type="text"
-              value={commentText}
-              onChange={(e) => setCommentText(e.target.value)}
-              placeholder="Write a reply…"
-              className="min-h-[40px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
-            />
-            <button
-              type="submit"
-              disabled={sendingComment || (!commentText.trim() && !commentGifUrl)}
-              aria-label="Send comment"
-              className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-            </button>
-          </form>
-        </div>
-      )}
-
-      <GifPickerSheet
-        open={commentGifPicker}
-        onClose={() => setCommentGifPicker(false)}
-        onSelectGif={(gifUrl) => {
-          setCommentGifUrl(gifUrl);
-          setCommentGifPicker(false);
-        }}
-        actionLabel="Use"
+      <PostComments
+        open={commentsOpen}
+        postId={post.id}
+        comments={comments}
+        actions={commentActions}
+        profilesById={profilesById}
+        currentUserId={currentUserId}
+        currentUsername={currentUsername}
+        viewerIsStaff={viewerIsStaff}
+        nowMs={nowMs}
+        onSelectMention={onSelectMention}
+        renderContent={renderRichContent}
+        onNotify={onNotify}
       />
 
       {/* In-Page Delete Post Modal */}

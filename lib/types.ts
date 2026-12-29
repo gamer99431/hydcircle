@@ -147,11 +147,18 @@ export interface MeetupRsvp {
 export interface Comment {
   id: string;
   post_id: string;
+  parent_comment_id: string | null;
   author_id: string;
   content: string;
   gif_url: string | null;
   created_at: string;
   updated_at: string;
+  comment_reactions?: CommentReaction[];
+}
+
+export interface CommentReaction {
+  user_id: string;
+  emoji: string;
 }
 
 export interface Story {

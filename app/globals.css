@@ -24,6 +24,15 @@
   --border: #dbdbdb;
   --text: #000000;
   --text-muted: #737373;
+  --thread-bg: #fff;
+  --thread-divider: #efefef;
+  --thread-spine: #e0e0e0;
+  --thread-muted: #62626a;
+  --thread-pill: #f4f4f4;
+  --thread-edge: #e5e5e5;
+  --thread-sheet: #fff;
+  --reaction-bg: #e8f1ff;
+  --reaction-text: #164ca4;
 
   --accent: #000000;
   --accent-soft: rgba(0, 0, 0, 0.06);
@@ -45,6 +54,15 @@
   --border: #222222;
   --text: #ffffff;
   --text-muted: #a1a1aa;
+  --thread-bg: #000;
+  --thread-divider: #1a1a1a;
+  --thread-spine: #2a2a2a;
+  --thread-muted: #a1a1aa;
+  --thread-pill: #111;
+  --thread-edge: #222;
+  --thread-sheet: #0a0a0a;
+  --reaction-bg: #122442;
+  --reaction-text: #a9ceff;
 
   --accent: #ffffff;
   --accent-soft: rgba(255, 255, 255, 0.1);
@@ -156,6 +174,16 @@ body {
   font-family: var(--font-geist-sans);
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
+}
+
+html:has(dialog[data-comment-dialog][open]) {
+  overflow: hidden;
+}
+
+.reaction-emoji {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji, sans-serif;
+  font-weight: normal;
+  font-variant-emoji: emoji;
 }
 
 /* Safe-Area Helpers for iPhone (Notch/Dynamic Island) & Android Mobile PWA */

@@ -1246,6 +1246,8 @@ create policy "meetup_rsvps_delete_own"
   using (auth.uid() = user_id);
 
 -- COMMENTS POLICIES
+-- Keep post RLS (city, privacy and following) in force. The base profiles
+-- table is owner/staff only, so read the privacy flag from the public view.
 drop policy if exists "comments_select_visible" on public.comments;
 create policy "comments_select_visible"
   on public.comments for select
@@ -1255,7 +1257,7 @@ create policy "comments_select_visible"
       (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
       and exists (
         select 1 from public.posts p
-        join public.profiles pr on pr.id = p.author_id
+        join public.public_profiles pr on pr.id = p.author_id
         where p.id = comments.post_id
           and (auth.uid() is null or not public.is_blocked(auth.uid(), p.author_id))
           and (
@@ -1274,7 +1276,7 @@ create policy "comments_insert_own"
     and public.is_not_suspended(auth.uid())
     and exists (
       select 1 from public.posts p
-      join public.profiles pr on pr.id = p.author_id
+      join public.public_profiles pr on pr.id = p.author_id
       where p.id = comments.post_id
         and not public.is_blocked(auth.uid(), p.author_id)
         and (
@@ -1294,6 +1296,60 @@ drop policy if exists "comments_delete_own_or_staff" on public.comments;
 create policy "comments_delete_own_or_staff"
   on public.comments for delete
   using (auth.uid() = author_id or public.is_staff(auth.uid()));
+
+-- Inline comment threads and reactions
+alter table public.comments add column if not exists parent_comment_id uuid
+  references public.comments(id) on delete cascade;
+create index if not exists comments_thread_idx
+  on public.comments (post_id, parent_comment_id, created_at);
+
+-- Invoker RLS also prevents replying to a hidden/blocked parent. A comment
+-- cannot be moved after insertion, even if the author edits the body.
+create or replace function public.check_comment_thread()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' then
+    if new.post_id is distinct from old.post_id
+       or new.parent_comment_id is distinct from old.parent_comment_id then
+      raise exception 'Cannot move a comment between threads';
+    end if;
+  elsif new.parent_comment_id is not null and not exists (
+    select from public.comments c where c.id = new.parent_comment_id
+      and c.post_id = new.post_id and c.parent_comment_id is null
+  ) then
+    raise exception 'Reply must reference a visible root comment on this post';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_check_comment_thread on public.comments;
+create trigger trg_check_comment_thread
+  before insert or update of post_id, parent_comment_id on public.comments
+  for each row execute function public.check_comment_thread();
+
+create table if not exists public.comment_reactions (
+  comment_id uuid not null references public.comments(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  emoji text not null check (char_length(trim(emoji)) between 1 and 16),
+  created_at timestamptz not null default now(),
+  primary key (comment_id, user_id, emoji)
+);
+create index if not exists comment_reactions_user_idx on public.comment_reactions(user_id);
+alter table public.comment_reactions enable row level security;
+revoke all on public.comment_reactions from public, anon, authenticated;
+grant select, insert, delete on public.comment_reactions to authenticated;
+
+-- Reuse comments_select_visible (including parent post visibility and blocks).
+drop policy if exists reactions_select_visible on public.comment_reactions;
+create policy reactions_select_visible on public.comment_reactions for select to authenticated
+  using (exists (select from public.comments c where c.id = comment_id)
+         and not public.is_blocked(auth.uid(), user_id));
+drop policy if exists reactions_insert_own on public.comment_reactions;
+create policy reactions_insert_own on public.comment_reactions for insert to authenticated
+  with check (auth.uid() = user_id and public.is_not_suspended(auth.uid())
+              and exists (select from public.comments c where c.id = comment_id));
+drop policy if exists reactions_delete_own on public.comment_reactions;
+create policy reactions_delete_own on public.comment_reactions for delete to authenticated
+  using (auth.uid() = user_id);
 
 -- STORIES POLICIES (Public visible unless blocked/private-locked; Following (`private`) visible strictly to author & accepted followers)
 drop policy if exists "stories_select_public" on public.stories;
@@ -1581,6 +1637,7 @@ begin
   foreach tbl in array array[
     'posts',
     'comments',
+    'comment_reactions',
     'stories',
     'messages',
     'friendships',
