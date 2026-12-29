@@ -26,6 +26,7 @@ import {
 } from '@/lib/follows';
 import { getRoleMeta, isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
   Follow,
   Post,
@@ -81,6 +82,24 @@ export default function UserPopups({
   );
   const [confirmBlock, setConfirmBlock] = useState(false);
   const [working, setWorking] = useState(false);
+
+  useAppBackLayer({
+    kind: 'user-popup',
+    active: Boolean(targetUser),
+    onClose,
+  });
+  useAppBackLayer({
+    kind: 'user-popup-block',
+    active: Boolean(
+      targetUser && confirmBlock && targetUser.id !== currentUserId
+    ),
+    onClose: () => setConfirmBlock(false),
+  });
+  useAppBackLayer({
+    kind: 'user-popup-pfp',
+    active: pfpLightbox,
+    onClose: () => setPfpLightbox(false),
+  });
 
   const emptyBlocked = useMemo(() => new Set<string>(), []);
   const activeBlockedSet = blockedIds ?? emptyBlocked;

@@ -14,6 +14,7 @@ import {
 import UserAvatar from '@/components/UserAvatar';
 import { getFollowButtonState, getFollowPair } from '@/lib/follows';
 import { supabase } from '@/lib/supabase';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import type { Follow, PublicProfile } from '@/lib/types';
 
 interface FollowActionButtonProps {
@@ -239,6 +240,12 @@ export default function FollowListModal({
   onOpenUserPopup,
   onNotify,
 }: FollowListModalProps) {
+  useAppBackLayer({
+    kind: 'follow-list',
+    active: true,
+    onClose,
+  });
+
   const isOwnList = targetUser.id === currentUserId;
   const [query, setQuery] = useState('');
   const [remoteRows, setRemoteRows] = useState<Follow[] | null>(null);

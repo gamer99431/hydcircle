@@ -42,6 +42,7 @@ import {
   uploadHydCircleMedia,
 } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type { Follow, Message, PublicProfile } from '@/lib/types';
 
@@ -365,6 +366,30 @@ export default function MessagesView({
     setCameraMuted(false);
     setCallMediaNotice('');
   }, [stopCallTracks]);
+
+  useAppBackLayer({
+    kind: 'chat-thread',
+    active: mobileShowThread,
+    onClose: () => {
+      setMobileShowThread(false);
+      setGifPickerOpen(false);
+    },
+  });
+  useAppBackLayer({
+    kind: 'chat-details',
+    active: detailsOpen,
+    onClose: () => setDetailsOpen(false),
+  });
+  useAppBackLayer({
+    kind: 'chat-block',
+    active: Boolean(confirmBlockPartner),
+    onClose: () => setConfirmBlockPartner(null),
+  });
+  useAppBackLayer({
+    kind: 'chat-call',
+    active: Boolean(activeCall),
+    onClose: endActiveCall,
+  });
 
   useEffect(() => {
     if (!confirmBlockPartner && !activeCall && !detailsOpen) return;

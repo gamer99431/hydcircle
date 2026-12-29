@@ -4,6 +4,7 @@ import { useState, type CSSProperties } from 'react';
 import EditProfileView from '@/components/profile/EditProfileView';
 import ProfileOverview from '@/components/profile/ProfileOverview';
 import ProfileSettingsView from '@/components/profile/ProfileSettingsView';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
   Follow,
   Post,
@@ -70,6 +71,17 @@ export default function ProfileView({
   onNotify,
 }: ProfileViewProps) {
   const [view, setView] = useState<ProfileViewMode>('profile');
+
+  useAppBackLayer({
+    kind: 'profile-edit',
+    active: view === 'edit',
+    onClose: () => setView('profile'),
+  });
+  useAppBackLayer({
+    kind: 'profile-settings',
+    active: view === 'settings',
+    onClose: () => setView('profile'),
+  });
 
   return (
     <div

@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { Check, Hash, Loader2, Plus, Search, X } from 'lucide-react';
 import { DEFAULT_CITY, INTERESTS } from '@/lib/constants';
 import { supabase } from '@/lib/supabase';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type { Channel, Post } from '@/lib/types';
 
@@ -69,6 +70,12 @@ export default function ChannelsView({
   const [description, setDescription] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+
+  useAppBackLayer({
+    kind: 'create-channel',
+    active: modalOpen,
+    onClose: () => setModalOpen(false),
+  });
 
   const postCountsBySlug = useMemo(() => {
     const counts: Record<string, number> = {};

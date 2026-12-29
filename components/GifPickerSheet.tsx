@@ -9,6 +9,7 @@ import {
   type GifMood,
   type GifResult,
 } from '@/lib/gif-utils';
+import { useAppBackLayer } from '@/lib/use-app-history';
 
 interface GifPickerSheetProps {
   open: boolean;
@@ -59,6 +60,12 @@ export default function GifPickerSheet({
   const [loadingQuery, setLoadingQuery] = useState<string | null>(null);
   const [pasteValue, setPasteValue] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
+
+  useAppBackLayer({
+    kind: 'gif-picker',
+    active: open,
+    onClose,
+  });
 
   const effectiveQuery = useMemo(() => {
     const clean = searchQuery.trim();

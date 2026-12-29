@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Check, Dices, Sparkles, X } from 'lucide-react';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import {
   ACCESSORIES,
   BEARD_STYLES,
@@ -46,6 +47,12 @@ export default function AvatarStudio({
 }: AvatarStudioProps) {
   const [config, setConfig] = useState<AvatarConfig>(initialConfig);
   const [tab, setTab] = useState<StudioCategoryTab>('body');
+
+  useAppBackLayer({
+    kind: 'avatar-studio',
+    active: true,
+    onClose,
+  });
 
   const livePreviewUrl = getAvatarInlineDataUrl(config);
 

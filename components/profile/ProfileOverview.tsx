@@ -12,6 +12,7 @@ import {
 } from '@/lib/feed-utils';
 import { deriveFollowSets } from '@/lib/follows';
 import { supabase } from '@/lib/supabase';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
   Follow,
   Post,
@@ -75,6 +76,12 @@ export default function ProfileOverview({
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(
     null
   );
+
+  useAppBackLayer({
+    kind: 'profile-post-delete-confirm',
+    active: Boolean(confirmDeletePostId),
+    onClose: () => setConfirmDeletePostId(null),
+  });
 
   const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
   const { acceptedFollowerIds, acceptedFollowingIds } = useMemo(

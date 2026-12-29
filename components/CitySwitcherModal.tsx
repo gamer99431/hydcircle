@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { Check, X } from 'lucide-react';
 import type { City } from '@/lib/types';
+import { useAppBackLayer } from '@/lib/use-app-history';
 
 interface Props {
   cities: City[];
@@ -14,6 +15,11 @@ interface Props {
 }
 
 export default function CitySwitcherModal({ cities, joined, active, error, onClose, onSwitch }: Props) {
+  useAppBackLayer({
+    kind: 'city-switcher',
+    active: true,
+    onClose,
+  });
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const sheet = dialog.current;

@@ -38,6 +38,7 @@ import {
 } from '@/lib/media';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
   PostAudience,
   PostVisibility,
@@ -478,6 +479,32 @@ export default function MomentsBar({
     setCreateOpen(false);
     setCreatorView('picker');
   }, [clearCapturedPreview, stopCameraTracks]);
+
+  useAppBackLayer({
+    kind: 'story-creator',
+    active: createOpen,
+    onClose: closeCreateModal,
+  });
+  useAppBackLayer({
+    kind: 'story-camera-settings',
+    active: createOpen && settingsOpen,
+    onClose: () => setSettingsOpen(false),
+  });
+  useAppBackLayer({
+    kind: 'story-viewer',
+    active: Boolean(viewerAuthorId),
+    onClose: () => setViewerAuthorId(null),
+  });
+  useAppBackLayer({
+    kind: 'story-delete-confirm',
+    active: Boolean(viewerAuthorId && confirmDeleteStoryId),
+    onClose: () => setConfirmDeleteStoryId(null),
+  });
+  useAppBackLayer({
+    kind: 'story-report',
+    active: Boolean(viewerAuthorId && reportOpenForId),
+    onClose: () => setReportOpenForId(null),
+  });
 
   const updateCamPrefs = useCallback((next: CameraPrefs) => {
     setCamPrefs(next);

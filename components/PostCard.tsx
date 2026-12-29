@@ -37,6 +37,7 @@ import {
 import { formatBytes } from '@/lib/media';
 import { getRoleMeta, isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
+import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
   Comment,
   MeetupRsvp,
@@ -225,6 +226,42 @@ export default function PostCard({
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<
     string | null
   >(null);
+
+  useAppBackLayer({
+    kind: 'post-comments',
+    active: commentsOpen,
+    onClose: () => setCommentsOpen(false),
+  });
+  useAppBackLayer({
+    kind: 'post-menu',
+    active: menuOpen,
+    onClose: () => setMenuOpen(false),
+  });
+  useAppBackLayer({
+    kind: 'post-edit',
+    active: editingPost,
+    onClose: () => setEditingPost(false),
+  });
+  useAppBackLayer({
+    kind: 'post-delete-confirm',
+    active: confirmDeleteModal,
+    onClose: () => setConfirmDeleteModal(false),
+  });
+  useAppBackLayer({
+    kind: 'post-report',
+    active: reportModalOpen,
+    onClose: () => setReportModalOpen(false),
+  });
+  useAppBackLayer({
+    kind: 'post-block',
+    active: blockModalOpen,
+    onClose: () => setBlockModalOpen(false),
+  });
+  useAppBackLayer({
+    kind: 'comment-delete-confirm',
+    active: Boolean(confirmDeleteCommentId),
+    onClose: () => setConfirmDeleteCommentId(null),
+  });
 
   const isLiked = likes.some((l) => l.user_id === currentUserId);
   const myPollVote = pollVotes.find((v) => v.user_id === currentUserId);

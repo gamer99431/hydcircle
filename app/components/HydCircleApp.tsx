@@ -47,6 +47,7 @@ import ProfileView from '@/components/ProfileView';
 import { FeedSkeleton } from '@/components/Skeletons';
 import { DEFAULT_CHANNELS, DEFAULT_CITY } from '@/lib/constants';
 import { isProfileComplete } from '@/lib/auth-providers';
+import type { AppTabId } from '@/lib/app-history-core';
 import { mergeMessages, upsertMessage } from '@/lib/message-sync';
 import { scorePostForYou } from '@/lib/feed-utils';
 import { canViewAuthorContent, deriveFollowSets } from '@/lib/follows';
@@ -59,6 +60,11 @@ import {
 } from '@/lib/preview-fixtures';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
+import {
+  AppHistoryProvider,
+  useAppBackLayer,
+  useAppHistoryController,
+} from '@/lib/use-app-history';
 import { useMessageRealtimeSync } from '@/lib/use-message-sync';
 import { useLocalIds } from '@/lib/use-local-ids';
 import type {
@@ -78,13 +84,7 @@ import type {
   Story,
 } from '@/lib/types';
 
-export type AppTabId =
-  | 'public'
-  | 'private'
-  | 'channels'
-  | 'people'
-  | 'messages'
-  | 'profile';
+export type { AppTabId };
 
 interface HydCircleAppProps {
   user: User;
@@ -149,7 +149,22 @@ export default function HydCircleApp({
   const router = useRouter();
 
   const [profile, setProfile] = useState<Profile>(initialProfile);
-  const [activeTab, setActiveTab] = useState<AppTabId>('public');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const notify = useCallback(
+    (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3200);
+    },
+    []
+  );
+  const {
+    controller: appHistory,
+    activeTab,
+    navigateTab,
+  } = useAppHistoryController({ onHomeBackToast: notify });
   const [feedSort, setFeedSort] = useState<'for_you' | 'latest'>('for_you');
   const [citySheetOpen, setCitySheetOpen] = useState(false);
   const [pendingCity, setPendingCity] = useState<string | null>(null);
@@ -226,7 +241,6 @@ export default function HydCircleApp({
 
   const [loadingFeed, setLoadingFeed] = useState(!isLocalPreview);
   const [nowMs, setNowMs] = useState(() => 1798300000000);
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useMessageRealtimeSync({
     userId: user.id,
@@ -235,16 +249,30 @@ export default function HydCircleApp({
     setMessages,
   });
 
-  const notify = useCallback(
-    (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
-      const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3200);
-    },
-    []
-  );
+  useAppBackLayer({
+    kind: 'create-sheet',
+    active: createSheetOpen,
+    onClose: () => setCreateSheetOpen(false),
+    controller: appHistory,
+  });
+  useAppBackLayer({
+    kind: 'composer',
+    active: composerModalOpen,
+    onClose: () => setComposerModalOpen(false),
+    controller: appHistory,
+  });
+  useAppBackLayer({
+    kind: 'notifications',
+    active: notificationsOpen,
+    onClose: () => setNotificationsOpen(false),
+    controller: appHistory,
+  });
+  useAppBackLayer({
+    kind: 'channel-filter',
+    active: Boolean(activeChannel),
+    onClose: () => setActiveChannel(null),
+    controller: appHistory,
+  });
 
   useEffect(() => {
     if (!createSheetOpen && !composerModalOpen && !notificationsOpen) return;
@@ -450,10 +478,10 @@ export default function HydCircleApp({
         setSelectedPopupUserId(match.id);
       } else {
         setSearchQuery(`@${clean}`);
-        setActiveTab('public');
+        navigateTab('public');
       }
     },
-    [blockedSet, profilesById]
+    [blockedSet, navigateTab, profilesById]
   );
 
   useEffect(() => {
@@ -471,14 +499,14 @@ export default function HydCircleApp({
         tabParam === 'messages' ||
         tabParam === 'profile'
       ) {
-        setActiveTab(tabParam);
+        navigateTab(tabParam);
       }
       if (uParam) {
         openUserPopupByUsername(uParam);
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [deepLinkChecked, loadingFeed, openUserPopupByUsername]);
+  }, [deepLinkChecked, loadingFeed, navigateTab, openUserPopupByUsername]);
 
   async function switchCity(next: City) {
     if (!next.is_live || switchingCity.current) return;
@@ -515,7 +543,7 @@ export default function HydCircleApp({
   }
 
   function handleBrandRefresh() {
-    setActiveTab('public');
+    navigateTab('public');
     setActiveChannel(null);
     setSearchQuery('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -538,7 +566,7 @@ export default function HydCircleApp({
     }
     setCreateSheetOpen(false);
     if (action.id === 'story') {
-      setActiveTab(createVisibility === 'private' ? 'private' : 'public');
+      navigateTab(createVisibility === 'private' ? 'private' : 'public');
       setStoryCreatorRequest({
         id: crypto.randomUUID(),
         audience: createVisibility,
@@ -585,7 +613,7 @@ export default function HydCircleApp({
 
   function handleMessageUser(targetUserId: string) {
     setSelectedDmPartnerId(targetUserId);
-    setActiveTab('messages');
+    navigateTab('messages');
   }
 
   const onlineCount = useMemo(() => {
@@ -839,7 +867,8 @@ export default function HydCircleApp({
   const isFeedTab = activeTab === 'public' || activeTab === 'private';
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
+    <AppHistoryProvider controller={appHistory}>
+      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
       {/* Option G Top Header: For You | Friends underline tabs + Search & Bell */}
       <header
         className={`sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px ${
@@ -876,7 +905,7 @@ export default function HydCircleApp({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'public'}
-                onClick={() => setActiveTab('public')}
+                onClick={() => navigateTab('public')}
                 className={`relative py-1.5 text-xs min-[380px]:text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
                   activeTab === 'public'
                     ? 'text-[var(--text)]'
@@ -895,7 +924,7 @@ export default function HydCircleApp({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'private'}
-                onClick={() => setActiveTab('private')}
+                onClick={() => navigateTab('private')}
                 className={`relative py-1.5 text-xs min-[380px]:text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
                   activeTab === 'private'
                     ? 'text-[var(--text)]'
@@ -913,7 +942,7 @@ export default function HydCircleApp({
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={() => setActiveTab('channels')}
+              onClick={() => navigateTab('channels')}
               aria-label="Search channels and people"
               className={`hidden min-[380px]:inline-flex h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
                 activeTab === 'channels' || activeTab === 'people'
@@ -947,7 +976,7 @@ export default function HydCircleApp({
 
             <button
               type="button"
-              onClick={() => setActiveTab('messages')}
+              onClick={() => navigateTab('messages')}
               aria-label="Messages"
               className={`hidden lg:inline-flex relative h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
                 activeTab === 'messages'
@@ -977,7 +1006,7 @@ export default function HydCircleApp({
 
             <button
               type="button"
-              onClick={() => setActiveTab('profile')}
+              onClick={() => navigateTab('profile')}
               aria-label={`Open @${profile.username} profile`}
               className="hidden lg:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1 pr-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
             >
@@ -1035,7 +1064,7 @@ export default function HydCircleApp({
                 type="button"
                 onClick={() => {
                   setNotificationsOpen(false);
-                  setActiveTab('people');
+                  navigateTab('people');
                 }}
                 className="flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-left hover:border-[var(--accent)] cursor-pointer"
               >
@@ -1051,7 +1080,7 @@ export default function HydCircleApp({
                 type="button"
                 onClick={() => {
                   setNotificationsOpen(false);
-                  setActiveTab('messages');
+                  navigateTab('messages');
                 }}
                 className="flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-left hover:border-[var(--accent)] cursor-pointer"
               >
@@ -1218,7 +1247,7 @@ export default function HydCircleApp({
                     nowMs={nowMs}
                     isLocalPreview={isLocalPreview}
                     onSelectHashtag={(slug) => {
-                      setActiveTab('public');
+                      navigateTab('public');
                       setActiveChannel(slug);
                     }}
                     onSelectMention={(handle) =>
@@ -1338,7 +1367,7 @@ export default function HydCircleApp({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('people')}
+                    onClick={() => navigateTab('people')}
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-bold text-[var(--text)] cursor-pointer"
                   >
                     <Users className="h-3.5 w-3.5" />
@@ -1364,7 +1393,7 @@ export default function HydCircleApp({
                     nowMs={nowMs}
                     isLocalPreview={isLocalPreview}
                     onSelectHashtag={(slug) => {
-                      setActiveTab('public');
+                      navigateTab('public');
                       setActiveChannel(slug);
                     }}
                     onSelectMention={(handle) =>
@@ -1460,7 +1489,7 @@ export default function HydCircleApp({
           <div className="flex items-center gap-2 pb-1">
             <button
               type="button"
-              onClick={() => setActiveTab('channels')}
+              onClick={() => navigateTab('channels')}
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-4 text-xs font-bold transition cursor-pointer ${
                 activeTab === 'channels'
                   ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
@@ -1472,7 +1501,7 @@ export default function HydCircleApp({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('people')}
+              onClick={() => navigateTab('people')}
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-4 text-xs font-bold transition cursor-pointer ${
                 activeTab === 'people'
                   ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
@@ -1496,7 +1525,7 @@ export default function HydCircleApp({
             isLocalPreview={isLocalPreview}
             onSelectChannel={(slug) => {
               setActiveChannel(slug);
-              setActiveTab('public');
+              navigateTab('public');
             }}
             onChannelCreated={(created) =>
               setChannels((prev) => [...prev, created])
@@ -1558,7 +1587,7 @@ export default function HydCircleApp({
             }
             onUserBlocked={handleUserBlockedWithPurge}
             onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
-            onFindFriends={() => setActiveTab('people')}
+            onFindFriends={() => navigateTab('people')}
             onNotify={notify}
           />
         )}
@@ -1627,7 +1656,7 @@ export default function HydCircleApp({
               if (activeTab === 'public') {
                 handleBrandRefresh();
               } else {
-                setActiveTab('public');
+                navigateTab('public');
               }
             }}
             className={`flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
@@ -1642,7 +1671,7 @@ export default function HydCircleApp({
           <button
             type="button"
             aria-label="Search channels and people"
-            onClick={() => setActiveTab('channels')}
+            onClick={() => navigateTab('channels')}
             className={`flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
               activeTab === 'channels' || activeTab === 'people'
                 ? 'text-[var(--text)]'
@@ -1674,7 +1703,7 @@ export default function HydCircleApp({
           <button
             type="button"
             aria-label="Chat messages"
-            onClick={() => setActiveTab('messages')}
+            onClick={() => navigateTab('messages')}
             className={`relative flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
               activeTab === 'messages'
                 ? 'text-[var(--text)]'
@@ -1694,7 +1723,7 @@ export default function HydCircleApp({
           <button
             type="button"
             aria-label={`Open @${profile.username} profile`}
-            onClick={() => setActiveTab('profile')}
+            onClick={() => navigateTab('profile')}
             className="flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer"
           >
             <span
@@ -1865,7 +1894,7 @@ export default function HydCircleApp({
               onPostCreated={(created) => {
                 setPosts((prev) => [created, ...prev]);
                 setComposerModalOpen(false);
-                setActiveTab(createVisibility === 'private' ? 'private' : 'public');
+                navigateTab(createVisibility === 'private' ? 'private' : 'public');
               }}
               onNotify={notify}
             />
@@ -1891,7 +1920,7 @@ export default function HydCircleApp({
           onSelectPopupUser={(uid) => setSelectedPopupUserId(uid)}
           onMessageUser={handleMessageUser}
           onUserBlocked={handleUserBlockedWithPurge}
-          onOpenOwnProfileTab={() => setActiveTab('profile')}
+          onOpenOwnProfileTab={() => navigateTab('profile')}
           onNotify={notify}
         />
       )}
@@ -1926,6 +1955,7 @@ export default function HydCircleApp({
           ))}
         </div>
       )}
-    </div>
+      </div>
+    </AppHistoryProvider>
   );
 }
