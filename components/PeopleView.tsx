@@ -16,7 +16,7 @@ import { joinedCities } from '@/lib/cities';
 import { DEFAULT_CITY, INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
 import { deriveFollowSets } from '@/lib/follows';
 import { deriveEffectivePresence } from '@/lib/presence';
-import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
+import { CloudedBlackTick, type ProfileIdentity } from '@/features/profile-and-posts';
 import { supabase } from '@/lib/supabase';
 import type { Follow, PresenceStatus, PublicProfile } from '@/lib/types';
 
@@ -271,11 +271,10 @@ export default function PeopleView({
     );
   }
 
-  function renderMemberCard(member: PublicProfile) {
+  function renderMemberCard(member: PublicProfile & ProfileIdentity) {
     const isMutual = mutualFollowIds.has(member.id);
     const followsMe = acceptedFollowerIds.has(member.id);
     const iFollow = acceptedFollowingIds.has(member.id);
-    const roleBadge = getPlatformRoleBadge(member.role, member.username);
     const effectivePresence =
       nowMs !== undefined
         ? deriveEffectivePresence(member, nowMs)
@@ -315,7 +314,7 @@ export default function PeopleView({
                     className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
                   />
                 )}
-                <RoleBadge role={roleBadge} />
+                <CloudedBlackTick isBlackTickVerified={member.is_black_tick_verified} />
                 {isMutual ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-[var(--success)]">
                     <span>Mutuals</span>

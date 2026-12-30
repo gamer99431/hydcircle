@@ -10,8 +10,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Edit3,
-  Flag,
   Gamepad2,
   Heart,
   Lock,
@@ -19,13 +17,9 @@ import {
   Maximize2,
   MessageCircle,
   Mic,
-  MoreHorizontal,
-  Pin,
   Play,
   RotateCcw,
-  ShieldBan,
   Star,
-  Trash2,
   Users,
   Utensils,
   Volume2,
@@ -39,8 +33,6 @@ import { Motion } from '@/components/Motion';
 import PostComments from '@/components/PostComments';
 import UserAvatar from '@/components/UserAvatar';
 import {
-  extractHashtags,
-  extractMentions,
   formatRelativeTime,
   tokenizeRichText,
 } from '@/lib/feed-utils';
@@ -50,7 +42,11 @@ import {
   resolvePostFrameAspect,
 } from '@/lib/post-media';
 import { isStaffRole } from '@/lib/rbac';
-import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
+import {
+  CloudedBlackTick, framelessRow, PinnedLabel, PostActionMenu, profileOledTheme, VideoDuration,
+  type ProfileIdentity,
+} from '@/features/profile-and-posts';
+import { PostTagsAndCirclePromo, type FeedPost } from '@/features/post-composer';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
 import type { CommentActions } from '@/lib/use-feed-comments';
@@ -61,14 +57,14 @@ import type {
   PollVote,
   Post,
   PostLike,
-  PostVisibility,
   PublicProfile,
   UserRole,
 } from '@/lib/types';
 
 interface PostCardProps {
-  post: Post;
-  author: PublicProfile | undefined;
+  post: FeedPost;
+  onSelectCircle: (circleId: string) => void;
+  author: (PublicProfile & ProfileIdentity) | undefined;
   currentUserId: string;
   currentUsername: string;
   currentUserRole: UserRole;
@@ -132,6 +128,7 @@ export default function PostCard({
   isLocalPreview = false,
   onSelectHashtag,
   onSelectMention,
+  onSelectCircle,
   onPostUpdated,
   onPostDeleted,
   onLikeToggled,
@@ -144,16 +141,28 @@ export default function PostCard({
   onNotify,
 }: PostCardProps) {
   const isOwnPost = post.author_id === currentUserId;
+  const attachments = (
+    <>
+      {post.payload.voice_url && (
+        <audio controls preload="none" src={post.payload.voice_url} className="w-full" />
+      )}
+      {post.payload.gif_url && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={post.payload.gif_url} alt="GIF" className="max-h-72 w-full rounded-xl object-contain" />
+      )}
+      <PostTagsAndCirclePromo
+        people={(post.post_user_tags ?? []).map(tag => profilesById[tag.tagged_user_id]).filter(Boolean)}
+        circle={post.tagged_circle}
+        onPerson={person => onSelectMention(person.username)}
+        onCircle={circle => onSelectCircle(circle.id)}
+      />
+    </>
+  );
   const viewerIsStaff = isStaffRole(currentUserRole);
   const authorUsername =
     author?.username || (isOwnPost ? currentUsername : 'member');
   const authorIcon = author?.avatar_icon || '🦊';
   const authorAvatarUrl = author?.avatar_url || null;
-  const authorRoleBadge = author
-    ? getPlatformRoleBadge(author.role, author.username)
-    : null;
-
-  const [menuOpen, setMenuOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [bookmarked, setBookmarked] = useState(() =>
     readBookmarks().includes(post.id)
@@ -170,6 +179,7 @@ export default function PostCard({
   const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [videoEnded, setVideoEnded] = useState(false);
+  const [videoDuration, setVideoDuration] = useState(post.payload.duration_sec);
   const [videoMuted, setVideoMuted] = useState(true);
   const [fullScreenVideoUrl, setFullScreenVideoUrl] = useState<string | null>(
     null
@@ -240,18 +250,6 @@ export default function PostCard({
     onNotify('Post link ready to share', 'info');
   }
 
-  // Edit post state
-  const [editingPost, setEditingPost] = useState(false);
-  const [editContent, setEditContent] = useState(post.content);
-  const [editVisibility, setEditVisibility] = useState<PostVisibility>(
-    post.visibility
-  );
-  const [savingEdit, setSavingEdit] = useState(false);
-
-  // In-page modals (Delete / Report / Block — zero alert/confirm!)
-  const [confirmDeleteModal, setConfirmDeleteModal] = useState(false);
-  const [deletingPost, setDeletingPost] = useState(false);
-
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
@@ -261,44 +259,20 @@ export default function PostCard({
   const [blockingUser, setBlockingUser] = useState(false);
 
   useEffect(() => {
-    if (
-      !confirmDeleteModal &&
-      !reportModalOpen &&
-      !blockModalOpen &&
-      !menuOpen
-    ) {
-      return;
-    }
+    if (!reportModalOpen && !blockModalOpen) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== 'Escape') return;
-      if (confirmDeleteModal) setConfirmDeleteModal(false);
-      else if (reportModalOpen) setReportModalOpen(false);
+      if (reportModalOpen) setReportModalOpen(false);
       else if (blockModalOpen) setBlockModalOpen(false);
-      else if (menuOpen) setMenuOpen(false);
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [blockModalOpen, confirmDeleteModal, menuOpen, reportModalOpen]);
+  }, [blockModalOpen, reportModalOpen]);
 
   useAppBackLayer({
     kind: 'post-comments',
     active: commentsOpen,
     onClose: () => setCommentsOpen(false),
-  });
-  useAppBackLayer({
-    kind: 'post-menu',
-    active: menuOpen,
-    onClose: () => setMenuOpen(false),
-  });
-  useAppBackLayer({
-    kind: 'post-edit',
-    active: editingPost,
-    onClose: () => setEditingPost(false),
-  });
-  useAppBackLayer({
-    kind: 'post-delete-confirm',
-    active: confirmDeleteModal,
-    onClose: () => setConfirmDeleteModal(false),
   });
   useAppBackLayer({
     kind: 'post-report',
@@ -524,102 +498,6 @@ export default function PostCard({
     }
   }
 
-  async function handleTogglePin() {
-    setMenuOpen(false);
-    const nextPinned = !post.is_pinned;
-    const optimistic: Post = { ...post, is_pinned: nextPinned };
-    onPostUpdated(optimistic);
-
-    if (isLocalPreview) {
-      onNotify(nextPinned ? 'Post pinned.' : 'Post unpinned.', 'info');
-      return;
-    }
-
-    const { error } = await supabase
-      .from('posts')
-      .update({ is_pinned: nextPinned })
-      .eq('id', post.id);
-
-    if (error) {
-      onPostUpdated(post);
-      onNotify(error.message, 'error');
-    } else {
-      onNotify(nextPinned ? 'Post pinned.' : 'Post unpinned.', 'info');
-    }
-  }
-
-  async function handleSaveEdit(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanText = editContent.trim();
-    if (post.post_type === 'text' && !cleanText) {
-      onNotify('Post text cannot be empty.', 'error');
-      return;
-    }
-
-    const nextHashtags = extractHashtags(cleanText);
-    const nextMentions = extractMentions(cleanText);
-    const updatedLocal: Post = {
-      ...post,
-      content: cleanText,
-      visibility: editVisibility,
-      hashtags: nextHashtags,
-      mentions: nextMentions,
-      updated_at: new Date().toISOString(),
-    };
-
-    if (isLocalPreview) {
-      onPostUpdated(updatedLocal);
-      setEditingPost(false);
-      onNotify('Post updated!', 'success');
-      return;
-    }
-
-    setSavingEdit(true);
-    const { data, error } = await supabase
-      .from('posts')
-      .update({
-        content: cleanText,
-        visibility: editVisibility,
-        hashtags: nextHashtags,
-        mentions: nextMentions,
-      })
-      .eq('id', post.id)
-      .select('*')
-      .single();
-    setSavingEdit(false);
-
-    if (error || !data) {
-      onNotify(error?.message || 'Could not update post.', 'error');
-      return;
-    }
-
-    onPostUpdated(data as Post);
-    setEditingPost(false);
-    onNotify('Post updated!', 'success');
-  }
-
-  async function handleConfirmDeletePost() {
-    if (isLocalPreview) {
-      setConfirmDeleteModal(false);
-      onPostDeleted(post.id);
-      onNotify('Post deleted.', 'info');
-      return;
-    }
-
-    setDeletingPost(true);
-    const { error } = await supabase.from('posts').delete().eq('id', post.id);
-    setDeletingPost(false);
-
-    if (error) {
-      onNotify(error.message, 'error');
-      return;
-    }
-
-    setConfirmDeleteModal(false);
-    onPostDeleted(post.id);
-    onNotify('Post deleted.', 'info');
-  }
-
   async function handleSubmitReport(e: React.FormEvent) {
     e.preventDefault();
     const combinedReason = reportDetails.trim()
@@ -684,100 +562,17 @@ export default function PostCard({
     : [post.author_id];
   const joinedSquad = squadMembers.includes(currentUserId);
   const isInstagramMediaLayout = isPhotoOrCarouselPost || isSingleVideoPost;
-
-  function renderOverflowMenu(onDarkOverlay = false) {
-    return (
-      <div className="relative">
-        <button
-          type="button"
-          aria-label="Post actions"
-          onClick={() => setMenuOpen((prev) => !prev)}
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition cursor-pointer ${
-            onDarkOverlay
-              ? 'bg-black/45 text-white backdrop-blur-xs hover:bg-black/70'
-              : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
-          }`}
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-
-        <Motion kind="modal">
-          {menuOpen && (
-            <div className="cc-panel absolute right-0 top-9 z-30 w-48 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--text)] shadow-2xl">
-              {(isOwnPost || viewerIsStaff) && (
-                <button
-                  type="button"
-                  onClick={() => void handleTogglePin()}
-                  className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-2)] cursor-pointer"
-                >
-                  <Pin className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  <span>{post.is_pinned ? 'Unpin post' : 'Pin post'}</span>
-                </button>
-              )}
-
-              {isOwnPost && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setEditContent(post.content);
-                    setEditVisibility(post.visibility);
-                    setEditingPost(true);
-                  }}
-                  className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-2)] cursor-pointer"
-                >
-                  <Edit3 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  <span>Edit post</span>
-                </button>
-              )}
-
-              {(isOwnPost || viewerIsStaff) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setConfirmDeleteModal(true);
-                  }}
-                  className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-[var(--danger)] hover:bg-rose-500/10 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Delete post</span>
-                </button>
-              )}
-
-              {!isOwnPost && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setReportModalOpen(true);
-                    }}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-2)] cursor-pointer"
-                  >
-                    <Flag className="h-3.5 w-3.5 text-[var(--warning)]" />
-                    <span>Report post</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setBlockModalOpen(true);
-                    }}
-                    className="flex min-h-[38px] w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold text-[var(--danger)] hover:bg-rose-500/10 cursor-pointer"
-                  >
-                    <ShieldBan className="h-3.5 w-3.5" />
-                    <span>Block @{authorUsername}</span>
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </Motion>
-      </div>
-    );
-  }
+  const authorMarks = (
+    <>
+      <CloudedBlackTick isBlackTickVerified={author?.is_black_tick_verified} />
+      {post.is_pinned && <PinnedLabel />}
+    </>
+  );
+  const postMenu = (
+    <PostActionMenu post={post} currentUserId={currentUserId} isLocalPreview={isLocalPreview}
+      onPostUpdated={onPostUpdated} onPostDeleted={onPostDeleted}
+      onReport={() => setReportModalOpen(true)} onBlock={() => setBlockModalOpen(true)} />
+  );
 
   function renderInstagramActionBar() {
     return (
@@ -851,10 +646,9 @@ export default function PostCard({
     <article
       data-testid={`post-card-${post.id}`}
       data-post-id={post.id}
-      className={`min-w-0 [overflow-wrap:anywhere] bg-[var(--thread-bg)] ${
-        isInstagramMediaLayout
-          ? '-mx-3 border-y border-[var(--border)] sm:mx-0 sm:overflow-hidden sm:rounded-2xl sm:border'
-          : 'rounded-2xl border border-[var(--border)] p-4 sm:p-5 shadow-xs space-y-3.5'
+      style={profileOledTheme}
+      className={`${framelessRow} ${
+        isInstagramMediaLayout ? '' : 'space-y-3.5 p-4'
       }`}
     >
       {/* =====================================================================
@@ -888,7 +682,7 @@ export default function PostCard({
                     @{authorUsername}
                   </button>
 
-                  <RoleBadge role={authorRoleBadge} />
+                  {authorMarks}
 
                   {post.visibility === 'private' && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
@@ -899,7 +693,7 @@ export default function PostCard({
                 </div>
               </div>
 
-              {renderOverflowMenu(false)}
+              {postMenu}
             </div>
           )}
 
@@ -1033,6 +827,7 @@ export default function PostCard({
                 ref={inlineVideoRef}
                 src={mediaItems[0].url}
                 muted={videoMuted}
+                onDurationChange={event => setVideoDuration(event.currentTarget.duration)}
                 playsInline
                 preload="metadata"
                 onPlay={() => {
@@ -1070,6 +865,7 @@ export default function PostCard({
                   <span className="truncate text-sm font-extrabold drop-shadow-xs">
                     @{authorUsername}
                   </span>
+                  {authorMarks}
                 </button>
 
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -1115,11 +911,12 @@ export default function PostCard({
                     <Maximize2 className="h-4 w-4" />
                   </button>
 
-                  {renderOverflowMenu(true)}
+                  {postMenu}
                 </div>
               </div>
 
               {/* Center Play Button (when paused & not ended) */}
+              {!videoPlaying && <VideoDuration seconds={videoDuration} />}
               {!videoPlaying && !videoEnded && (
                 <button
                   type="button"
@@ -1193,49 +990,20 @@ export default function PostCard({
               {likes.length} {likes.length === 1 ? 'like' : 'likes'}
             </p>
 
-            {editingPost ? (
-              <form
-                onSubmit={(e) => void handleSaveEdit(e)}
-                className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
-              >
-                <textarea
-                  value={editContent}
-                  onChange={(e) => setEditContent(e.target.value)}
-                  rows={3}
-                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
-                />
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingPost(false)}
-                    className="min-h-[34px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingEdit}
-                    className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-                  >
-                    {savingEdit ? 'Saving…' : 'Save'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              post.content && (
-                <p className="whitespace-pre-wrap break-words text-sm leading-snug text-[var(--text)]">
-                  <button
-                    type="button"
-                    onClick={() => onSelectMention(authorUsername)}
-                    className="mr-1.5 inline font-extrabold text-[var(--text)] hover:underline cursor-pointer"
-                  >
-                    @{authorUsername}
-                  </button>
-                  {renderRichContent(post.content)}
-                </p>
-              )
+            {post.content && (
+              <p className="whitespace-pre-wrap break-words text-sm leading-snug text-[var(--text)]">
+                <button
+                  type="button"
+                  onClick={() => onSelectMention(authorUsername)}
+                  className="mr-1.5 inline font-extrabold text-[var(--text)] hover:underline cursor-pointer"
+                >
+                  @{authorUsername}
+                </button>
+                {renderRichContent(post.content)}
+              </p>
             )}
 
+            {attachments}
             {comments.length > 0 && !commentsOpen && (
               <button
                 type="button"
@@ -1302,7 +1070,7 @@ export default function PostCard({
                     @{authorUsername}
                   </button>
 
-                  <RoleBadge role={authorRoleBadge} />
+                  {authorMarks}
 
                   {post.visibility === 'private' && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
@@ -1311,12 +1079,6 @@ export default function PostCard({
                     </span>
                   )}
 
-                  {post.is_pinned && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-text)]">
-                      <Pin className="h-2.5 w-2.5" />
-                      <span>Pinned</span>
-                    </span>
-                  )}
                 </div>
 
                 <p className="text-xs text-[var(--text-muted)]">
@@ -1325,70 +1087,13 @@ export default function PostCard({
               </div>
             </div>
 
-            {renderOverflowMenu(false)}
+            {postMenu}
           </div>
 
-          {editingPost ? (
-            <form
-              onSubmit={(e) => void handleSaveEdit(e)}
-              className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3"
-            >
-              <textarea
-                value={editContent}
-                onChange={(e) => setEditContent(e.target.value)}
-                rows={3}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setEditVisibility('public')}
-                    className={`min-h-[32px] rounded-lg px-2.5 font-semibold cursor-pointer ${
-                      editVisibility === 'public'
-                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                        : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    Public
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditVisibility('private')}
-                    className={`min-h-[32px] rounded-lg px-2.5 font-semibold cursor-pointer ${
-                      editVisibility === 'private'
-                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                        : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    Following
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingPost(false)}
-                    className="min-h-[34px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingEdit}
-                    className="min-h-[34px] rounded-xl bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-                  >
-                    {savingEdit ? 'Saving…' : 'Save'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          ) : (
-            post.content && (
-              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--text)]">
-                {renderRichContent(post.content)}
-              </p>
-            )
+          {post.content && (
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--text)]">
+              {renderRichContent(post.content)}
+            </p>
           )}
 
           {post.post_type === 'voice' && post.media_url && (
@@ -1657,6 +1362,7 @@ export default function PostCard({
             </div>
           )}
 
+          {attachments}
           {post.hashtags.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {post.hashtags.map((tag) => (
@@ -1700,7 +1406,7 @@ export default function PostCard({
         </>
       )}
 
-      {/* Portaled Full-Screen Video Viewer & Delete / Report / Block Modals (strict scroll lock via Motion) */}
+      {/* Portaled Full-Screen Video Viewer & Report / Block Modals */}
       {typeof document !== 'undefined' &&
         createPortal(
           <>
@@ -1735,46 +1441,6 @@ export default function PostCard({
                   onNotify={onNotify}
                   onClose={() => setFullScreenVideoUrl(null)}
                 />
-              )}
-            </Motion>
-
-            <Motion kind="modal">
-              {confirmDeleteModal && (
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Delete post confirmation"
-                  onClick={() => setConfirmDeleteModal(false)}
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-                >
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-[var(--text)] shadow-xl space-y-4"
-                  >
-                    <h3 className="text-base font-bold">Delete this post?</h3>
-                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                      This post and its comments will be permanently removed
-                      from CityCircle.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteModal(false)}
-                        className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-semibold text-[var(--text)] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deletingPost}
-                        onClick={() => void handleConfirmDeletePost()}
-                        className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
-                      >
-                        {deletingPost ? 'Deleting…' : 'Delete Post'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
               )}
             </Motion>
 

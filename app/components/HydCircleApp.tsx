@@ -1,33 +1,28 @@
 'use client';
 
 import { Motion, MotionStage } from '@/components/Motion';
+import {
+  FloatingNavShell,
+  useFloatingNavHistory,
+  type CreateAction,
+} from '@/features/floating-nav';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { User } from '@supabase/supabase-js';
 import {
-  BarChart3,
   Bell,
-  Briefcase,
-  CalendarHeart,
-  CircleDashed,
-  Gamepad2,
   Hash,
-  Home,
-  Image as ImageIcon,
-  Infinity as InfinityIcon,
   Loader2,
   LogOut,
   MapPin,
   ChevronDown,
-  Mic,
   Plus,
   Search,
   Shield,
   ShieldAlert,
   Users,
-  Utensils,
   X,
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
@@ -54,7 +49,8 @@ import {
 import { useCityDirectory } from '@/lib/use-city-directory';
 import ThemeToggle from '@/components/ThemeToggle';
 import UserAvatar from '@/components/UserAvatar';
-import Composer from '@/components/Composer';
+import { fetchFeedPosts, takePublication, type FeedPost } from '@/features/post-composer';
+import { profileOledTheme } from '@/features/profile-and-posts';
 import PostCard from '@/components/PostCard';
 import MomentsBar from '@/components/MomentsBar';
 import ChannelsView from '@/components/ChannelsView';
@@ -90,7 +86,6 @@ import {
 } from '@/lib/preview-fixtures';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
-import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import {
   AppHistoryProvider,
   useAppBackLayer,
@@ -116,7 +111,6 @@ import type {
   Message,
   PollVote,
   Post,
-  PostAudience,
   PostLike,
   PresenceStatus,
   Profile,
@@ -147,42 +141,6 @@ const DAY_ONE_STARTER_PROMPTS = [
   'Top late-night dum biryani recommendation right now? #biryani-hunt',
 ] as const;
 
-const CREATE_SHEET_ACTIONS = [
-  { id: 'post', label: 'New Post', icon: ImageIcon, prefill: '' },
-  { id: 'story', label: '24h Story', icon: CircleDashed, prefill: '' },
-  {
-    id: 'poll',
-    label: 'Poll',
-    icon: BarChart3,
-    prefill: 'Quick poll for Hyderabad: ',
-  },
-  {
-    id: 'meetup',
-    label: 'Meetup RSVP',
-    icon: CalendarHeart,
-    prefill: 'Who is down for a meetup this weekend? #meetups ',
-  },
-  {
-    id: 'referral',
-    label: 'Job Referral',
-    icon: Briefcase,
-    prefill: 'Hiring / referring in Hyderabad — #tech-jobs ',
-  },
-  {
-    id: 'lfg',
-    label: 'Gaming Squad (LFG)',
-    icon: Gamepad2,
-    prefill: 'Looking for a squad tonight — #hyd-gamers ',
-  },
-  {
-    id: 'food',
-    label: 'Food Rating',
-    icon: Utensils,
-    prefill: 'Tried a new spot today — #biryani-hunt ',
-  },
-  { id: 'voice', label: 'Voice Note', icon: Mic, prefill: '' },
-] as const;
-
 export default function HydCircleApp({
   user,
   initialProfile,
@@ -207,10 +165,11 @@ export default function HydCircleApp({
     activeTab,
     navigateTab,
   } = useAppHistoryController({ onHomeBackToast: notify });
+  const floatingNav = useFloatingNavHistory(appHistory);
   const [citySheetOpen, setCitySheetOpen] = useState(false);
   const [pendingCity, setPendingCity] = useState<string | null>(null);
   const switchingCity = useRef(false);
-  const feedRequest = useRef<{ created: Post[] } | null>(null);
+  const feedRequest = useRef<symbol | null>(null);
   const storedCity = profile.active_city ?? DEFAULT_CITY;
   const activeCity = pendingCity ?? storedCity;
   const directory = useCityDirectory(isLocalPreview);
@@ -224,8 +183,11 @@ export default function HydCircleApp({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
-  const [createVisibility, setCreateVisibility] =
-    useState<PostAudience>('public');
+  const followingAudience = activeTab === 'private' || !city?.is_live;
+  const composeParams = new URLSearchParams();
+  if (isLocalPreview) composeParams.set('preview_shell', '1');
+  if (followingAudience) composeParams.set('audience', 'following');
+  const postHref = composeParams.size ? `/compose?${composeParams}` : '/compose';
   const [storyCreatorRequest, setStoryCreatorRequest] = useState<{
     id: string;
     audience: StoryVisibility;
@@ -235,7 +197,6 @@ export default function HydCircleApp({
     storyId: string;
   } | null>(null);
   const [homeRefreshing, setHomeRefreshing] = useState(false);
-  const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = useState('');
@@ -259,7 +220,7 @@ export default function HydCircleApp({
       ? [initialProfile, ...LOCAL_PREVIEW_PEERS]
       : [initialProfile]
   );
-  const [posts, setPosts] = useState<Post[]>(() =>
+  const [posts, setPosts] = useState<FeedPost[]>(() =>
     isLocalPreview ? mergePosts(LOCAL_PREVIEW_POSTS) : []
   );
   const [stories, setStories] = useState<Story[]>(() =>
@@ -305,16 +266,14 @@ export default function HydCircleApp({
   );
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
 
-  const [selectedPopupUserId, setSelectedPopupUserId] = useState<string | null>(
-    null
-  );
+  const [selectedPopupUserId, setPopupTarget] = useState<string | null>(null);
+  const setSelectedPopupUserId = useCallback((id: string | null) => {
+    setPopupTarget(id === user.id ? null : id);
+    if (id === user.id) navigateTab('profile');
+  }, [user.id, navigateTab]);
   const [selectedDmPartnerId, setSelectedDmPartnerId] = useState<string | null>(
     null
   );
-  const [composerPrefill, setComposerPrefill] = useState<{
-    id: string;
-    text: string;
-  } | null>(null);
   const [deepLinkChecked, setDeepLinkChecked] = useState(false);
 
   const [loadingFeed, setLoadingFeed] = useState(!isLocalPreview);
@@ -349,18 +308,6 @@ export default function HydCircleApp({
   });
 
   useAppBackLayer({
-    kind: 'create-sheet',
-    active: createSheetOpen,
-    onClose: () => setCreateSheetOpen(false),
-    controller: appHistory,
-  });
-  useAppBackLayer({
-    kind: 'composer',
-    active: composerModalOpen,
-    onClose: () => setComposerModalOpen(false),
-    controller: appHistory,
-  });
-  useAppBackLayer({
     kind: 'notifications',
     active: notificationsOpen,
     onClose: () => setNotificationsOpen(false),
@@ -374,17 +321,15 @@ export default function HydCircleApp({
   });
 
   useEffect(() => {
-    if (!createSheetOpen && !composerModalOpen && !notificationsOpen) return;
+    if (!notificationsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setCreateSheetOpen(false);
-        setComposerModalOpen(false);
         setNotificationsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [createSheetOpen, composerModalOpen, notificationsOpen]);
+  }, [notificationsOpen]);
 
   useEffect(() => {
     if (!isLocalPreview && !isProfileComplete(profile)) {
@@ -441,14 +386,10 @@ export default function HydCircleApp({
     }
 
     if (switchingCity.current) return;
-    const request = { created: [] as Post[] };
+    const request = Symbol();
     feedRequest.current = request;
     setLoadingFeed(true);
     const nowIso = new Date().toISOString();
-    const latestPosts = () => supabase.from('posts').select('*')
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(120);
     const [
       meRes,
       channelsRes,
@@ -474,9 +415,9 @@ export default function HydCircleApp({
       supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
       supabase.from('channels').select('*').eq('city_slug', storedCity).order('slug', { ascending: true }),
       supabase.from('public_profiles').select('*'),
-      latestPosts().eq('visibility', 'public').eq('city_slug', storedCity),
-      latestPosts().eq('visibility', 'private'),
-      latestPosts().eq('author_id', user.id),
+      fetchFeedPosts('public', user.id, storedCity),
+      fetchFeedPosts('private', user.id),
+      fetchFeedPosts('own', user.id),
       supabase
         .from('stories')
         .select('*')
@@ -533,9 +474,9 @@ export default function HydCircleApp({
       setChannels(channelsRes.data as Channel[]);
     }
     if (profilesRes.data) setPublicProfiles(profilesRes.data as PublicProfile[]);
-    // Replace the snapshot so deleted posts disappear, retaining only concurrent creations.
+    // Replace the snapshot so deleted posts disappear.
     if (publicPostsRes.data && privatePostsRes.data && ownPostsRes.data) {
-      setPosts(mergePosts(publicPostsRes.data, privatePostsRes.data, ownPostsRes.data, request.created));
+      setPosts(mergePosts(publicPostsRes.data, privatePostsRes.data, ownPostsRes.data));
     }
     if (storiesRes.data) setStories(storiesRes.data as Story[]);
     if (storyLikesRes.data) setStoryLikes(storyLikesRes.data as StoryLike[]);
@@ -572,10 +513,21 @@ export default function HydCircleApp({
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      // Next may resume the cached app (including its previous tab and sheet).
+      setCreateSheetOpen(false);
+      const published = takePublication();
+      if (published) {
+        const { audience, previewPost } = published;
+        if (isLocalPreview && previewPost) setPosts(prev => mergePosts(prev, [previewPost]));
+        setChannelFilter(null);
+        setSearchQuery('');
+        navigateTab(audience === 'following' ? 'private' : 'public');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
       void fetchCommunityData();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [fetchCommunityData]);
+  }, [fetchCommunityData, isLocalPreview, navigateTab]);
 
   useEffect(() => {
     if (isLocalPreview || profile.is_suspended) return;
@@ -687,7 +639,7 @@ export default function HydCircleApp({
         setGlobalSearchOpen(true);
       }
     },
-    [blockedSet, profilesById]
+    [blockedSet, profilesById, setSelectedPopupUserId]
   );
 
   useEffect(() => {
@@ -724,7 +676,6 @@ export default function HydCircleApp({
     setPendingCity(next.slug);
     setActiveChannel(null);
     setSearchQuery('');
-    setComposerPrefill(null);
     setStoryCreatorRequest(null);
     try {
       if (isLocalPreview) {
@@ -774,38 +725,23 @@ export default function HydCircleApp({
 
   function openCreateSheet() {
     if (pendingCity) return;
-    setCreateVisibility(activeTab === 'private' || !city?.is_live ? 'private' : 'public');
     setCreateSheetOpen(true);
   }
 
-  function handleSelectCreateAction(
-    action: (typeof CREATE_SHEET_ACTIONS)[number]
-  ) {
-    if (createVisibility !== 'private' && !city?.is_live) {
-      notify('Choose a live city before sharing publicly.', 'info');
-      return;
-    }
-    setCreateSheetOpen(false);
-    if (action.id === 'story') {
-      const storyVis: StoryVisibility =
-        createVisibility === 'private' ? 'followers' : 'public';
-      navigateTab(storyVis === 'followers' ? 'private' : 'public');
-      setStoryCreatorRequest({
-        id: crypto.randomUUID(),
-        audience: storyVis,
-      });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (action.prefill) {
-      setComposerPrefill({
-        id: crypto.randomUUID(),
-        text: action.prefill.replace('Hyderabad', cityName),
-      });
-    } else {
-      setComposerPrefill(null);
-    }
-    setComposerModalOpen(true);
+  function handleSelectCreateAction(action: CreateAction) {
+    if (action === 'post') return router.push(postHref);
+    navigateTab(followingAudience ? 'private' : 'public');
+    setStoryCreatorRequest({
+      id: crypto.randomUUID(),
+      audience: followingAudience ? 'followers' : 'public',
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function openTaggedCircle(circleId: string) {
+    setSelectedPopupUserId(null);
+    navigateTab('circles');
+    setCircleRouteRequest({ id: crypto.randomUUID(), circleId, openAdmin: false });
   }
 
   async function handlePresenceChange(nextPresence: PresenceStatus) {
@@ -1224,7 +1160,7 @@ export default function HydCircleApp({
   const visibleFollowingPosts = useMemo(() => {
     return posts.filter(
       (p) =>
-        p.visibility === 'private' &&
+        (p.visibility === 'private' || p.audience === 'both') &&
         canViewAuthorContent({
           authorId: p.author_id,
           visibility: 'private',
@@ -1273,8 +1209,9 @@ export default function HydCircleApp({
   const isFeedTab = activeTab === 'public' || activeTab === 'private';
 
   return (
-    <AppHistoryProvider controller={appHistory}>
-      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
+    <AppHistoryProvider controller={floatingNav.controller}>
+      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col"
+        style={activeTab === 'profile' ? profileOledTheme : undefined}>
       {/* Top Header: Optically Dead-Center For You | Following + Left City Pill + Right Search & Bell */}
       <header
         className={`sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px ${
@@ -1447,9 +1384,6 @@ export default function HydCircleApp({
                 className="hidden 2xl:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-bold text-[var(--text)] transition hover:border-[var(--text)]/40"
               >
                 <Shield className="h-3.5 w-3.5" />
-                <RoleBadge
-                  role={getPlatformRoleBadge(profile.role, profile.username)}
-                />
               </Link>
             )}
 
@@ -1520,7 +1454,7 @@ export default function HydCircleApp({
         className={`relative mx-auto w-full flex-1 ${
           activeTab === 'messages'
             ? 'max-w-none px-0 pt-0 pb-20 md:max-w-4xl md:px-4 md:pt-3 md:pb-24 lg:pb-12'
-            : 'max-w-2xl px-3 sm:px-4 pt-2.5 pb-24 lg:pb-12'
+            : 'max-w-2xl px-3 sm:px-4 pt-2.5 pb-[calc(9rem_+_env(safe-area-inset-bottom))] lg:pb-12'
         }`}
       >
         {/* Tap-Home-to-Refresh Rotating Circular Spinner */}
@@ -1599,7 +1533,7 @@ export default function HydCircleApp({
           </p>
         )}
         {activeTab === 'public' && city?.is_live && (
-          <MotionStage scene={activeChannel ?? ''} base="" className="cc-channel">
+          <MotionStage scene={activeChannel ?? ''} base="" className="cc-channel -mx-3 px-3 sm:-mx-4 sm:px-4">
             {activeChannel && (
               <button
                 type="button"
@@ -1633,14 +1567,7 @@ export default function HydCircleApp({
                     <button
                       key={prompt}
                       type="button"
-                      onClick={() => {
-                        setCreateVisibility('public');
-                        setComposerPrefill({
-                          id: crypto.randomUUID(),
-                          text: prompt,
-                        });
-                        setComposerModalOpen(true);
-                      }}
+                      onClick={() => router.push(`${postHref}${composeParams.size ? '&' : '?'}prompt=${encodeURIComponent(prompt)}`)}
                       className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2 text-left text-xs font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
                     >
                       {prompt}
@@ -1664,11 +1591,12 @@ export default function HydCircleApp({
                 )}
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="-mx-3 border-t border-white/10 bg-black sm:-mx-4">
                 {visiblePublicPosts.map((post) => (
                   <PostCard
                     key={post.id}
                     post={post}
+                    onSelectCircle={openTaggedCircle}
                     author={profilesById[post.author_id]}
                     currentUserId={profile.id}
                     currentUsername={profile.username}
@@ -1801,11 +1729,12 @@ export default function HydCircleApp({
                 </div>
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="-mx-3 border-t border-white/10 bg-black sm:-mx-4">
                 {visibleFollowingPosts.map((post) => (
                   <PostCard
                     key={post.id}
                     post={post}
+                    onSelectCircle={openTaggedCircle}
                     author={profilesById[post.author_id]}
                     currentUserId={profile.id}
                     currentUsername={profile.username}
@@ -2195,6 +2124,7 @@ export default function HydCircleApp({
 
         {activeTab === 'profile' && (
           <ProfileView
+            onSelectCircle={openTaggedCircle}
             profile={profile}
             posts={posts}
             follows={follows}
@@ -2246,272 +2176,18 @@ export default function HydCircleApp({
       </main>
       </MotionStage>
 
-      {/* Option G 5-Icon Bottom Navigation Bar */}
-      <nav
-        aria-label="Mobile bottom navigation"
-        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pb safe-px"
-      >
-        <div className="mx-auto grid max-w-md grid-cols-5 items-center px-2 pt-2 pb-1">
-          <button
-            type="button"
-            aria-label="Home feed"
-            data-testid="bottom-nav-home"
-            onClick={() => {
-              if (isFeedTab) {
-                void triggerHomeFeedRefresh();
-              } else {
-                navigateTab('public');
-              }
-            }}
-            className={`flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
-              isFeedTab ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'
-            }`}
-          >
-            <Home
-              className={`h-6 w-6 ${isFeedTab ? 'fill-current stroke-[1.8]' : ''}`}
-            />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Circles"
-            data-testid="bottom-nav-circles"
-            onClick={() => navigateTab('circles')}
-            className={`flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
-              activeTab === 'circles'
-                ? 'text-[var(--text)]'
-                : 'text-[var(--text-muted)]'
-            }`}
-          >
-            <CirclesNavIcon
-              active={activeTab === 'circles'}
-              className="h-6 w-6"
-            />
-          </button>
-
-          <div className="flex items-center justify-center">
-            <button
-              type="button"
-              aria-label="Create post or story"
-              onClick={openCreateSheet}
-              className="relative inline-flex h-10 w-12 items-center justify-center rounded-xl bg-gradient-to-r from-sky-400 via-white to-pink-500 p-[2px] shadow-md active:scale-95 transition cursor-pointer"
-            >
-              <span className="flex h-full w-full items-center justify-center rounded-[10px] bg-white text-black">
-                <Plus className="h-5 w-5 stroke-[2.75]" />
-              </span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            aria-label="Chat messages"
-            data-testid="bottom-nav-chat"
-            onClick={() => navigateTab('messages')}
-            className={`relative flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer ${
-              activeTab === 'messages'
-                ? 'text-[var(--text)]'
-                : 'text-[var(--text-muted)]'
-            }`}
-          >
-            <DirectMessageNavIcon
-              active={activeTab === 'messages'}
-              className="h-6 w-6"
-            />
-            {unreadMessageCount > 0 && (
-              <span className="absolute right-3.5 top-2 h-2 w-2 rounded-full bg-[var(--accent)]" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            aria-label={`Open @${profile.username} profile`}
-            onClick={() => navigateTab('profile')}
-            className="flex min-h-[44px] items-center justify-center rounded-xl transition cursor-pointer"
-          >
-            <span
-              className={`rounded-full p-[2px] ${
-                activeTab === 'profile'
-                  ? 'ring-2 ring-[var(--text)]'
-                  : 'ring-1 ring-[var(--border)]'
-              }`}
-            >
-              <UserAvatar
-                avatarUrl={profile.avatar_url}
-                avatarIcon={profile.avatar_icon}
-                username={profile.username}
-                size="xs"
-              />
-            </span>
-          </button>
-        </div>
-      </nav>
-
-      {/* Option G Create (+) Bottom Action Sheet */}
-      <Motion kind="sheet">{createSheetOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create in CityCircle"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
-          onClick={() => setCreateSheetOpen(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 pb-7 safe-pb shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mx-auto h-1 w-10 rounded-full bg-[var(--border)] sm:hidden" />
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div
-                  role="group"
-                  aria-label="Post audience"
-                  className="mx-auto inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setCreateVisibility('public')}
-                    aria-pressed={createVisibility === 'public'}
-                    className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
-                      createVisibility === 'public'
-                        ? 'bg-[var(--text)] text-[var(--bg)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    Public
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCreateVisibility('both')}
-                    aria-label="Both Public and Following"
-                    title="Post to both Public & Following"
-                    aria-pressed={createVisibility === 'both'}
-                    className={`inline-flex min-h-[34px] min-w-[38px] items-center justify-center rounded-full px-2.5 text-xs font-bold transition cursor-pointer ${
-                      createVisibility === 'both'
-                        ? 'bg-[var(--text)] text-[var(--bg)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    <InfinityIcon className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCreateVisibility('private')}
-                    aria-pressed={createVisibility === 'private'}
-                    className={`min-h-[34px] rounded-full px-4 text-xs font-bold transition cursor-pointer ${
-                      createVisibility === 'private'
-                        ? 'bg-[var(--text)] text-[var(--bg)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    Following
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCreateSheetOpen(false)}
-                  aria-label="Close create sheet"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              {createVisibility === 'both' && (
-                <p className="text-center text-[11px] leading-tight text-[var(--text-muted)]">
-                  Posts to both Public & Following feeds
-                </p>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              {CREATE_SHEET_ACTIONS.map((action) => {
-                const Icon = action.icon;
-                return (
-                  <button
-                    key={action.id}
-                    type="button"
-                    onClick={() => handleSelectCreateAction(action)}
-                    className="flex min-h-[72px] flex-col items-center justify-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-3 text-xs font-bold text-[var(--text)] transition hover:border-[var(--text)]/40 active:scale-[0.98] cursor-pointer"
-                  >
-                    <Icon className="h-5 w-5 text-[var(--text)]" />
-                    <span>{action.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}</Motion>
-
-      {/* Composer Modal */}
-      <Motion kind="sheet">{composerModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create post"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
-          onClick={() => setComposerModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border)] bg-[var(--bg)] p-4 shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-1">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-extrabold text-[var(--text)]">
-                  Create{' '}
-                  {createVisibility === 'private'
-                    ? 'Following'
-                    : createVisibility === 'both'
-                      ? 'Public + Following'
-                      : 'Public'}{' '}
-                  Post
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setComposerModalOpen(false)}
-                aria-label="Close composer"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <Composer
-              key={activeCity}
-              activeCity={activeCity}
-              userId={profile.id}
-              username={profile.username}
-              avatarUrl={profile.avatar_url}
-              avatarIcon={profile.avatar_icon}
-              initialAudience={createVisibility}
-              onAudienceChange={setCreateVisibility}
-              channels={cityChannels}
-              activeChannelFilter={
-                createVisibility === 'private' ? null : activeChannel
-              }
-              externalPrefill={composerPrefill}
-              isLocalPreview={isLocalPreview}
-              onPostsCreated={(created) => {
-                feedRequest.current?.created.push(...created);
-                setPosts((prev) => mergePosts(prev, created));
-                setComposerModalOpen(false);
-                const publicPost = created.find((post) => post.visibility === 'public');
-                if (publicPost) {
-                  setSearchQuery('');
-                  if (activeChannel && !publicPost.hashtags.includes(activeChannel)) {
-                    setActiveChannel(null);
-                  }
-                }
-                navigateTab(publicPost ? 'public' : 'private');
-                window.scrollTo({ top: 0, behavior: 'instant' });
-              }}
-              onNotify={notify}
-            />
-          </div>
-        </div>
-      )}</Motion>
+      <FloatingNavShell
+        activeTab={activeTab}
+        onNavigate={navigateTab}
+        onRefreshHome={triggerHomeFeedRefresh}
+        hasUnreadChat={unreadMessageCount > 0}
+        hidden={floatingNav.hidden || globalSearchOpen || notificationsOpen}
+        createOpen={createSheetOpen}
+        postHref={postHref}
+        onOpenCreate={openCreateSheet}
+        onClose={() => setCreateSheetOpen(false)}
+        onCreate={handleSelectCreateAction}
+      />
 
       {/* Dedicated Full-Screen @ / # Global Search */}
       <Motion kind="screen">
@@ -2560,7 +2236,7 @@ export default function HydCircleApp({
           onSelectPopupUser={(uid) => setSelectedPopupUserId(uid)}
           onMessageUser={handleMessageUser}
           onUserBlocked={handleUserBlockedWithPurge}
-          onOpenOwnProfileTab={() => navigateTab('profile')}
+          onSelectCircle={openTaggedCircle}
           onNotify={notify}
         />
       )}</Motion>

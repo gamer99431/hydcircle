@@ -5,28 +5,25 @@ import { Motion } from '@/components/Motion';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
-  Grid,
-  Image as ImageIcon,
   Lock,
   MessageCircle,
   Share2,
   ShieldBan,
-  Sparkles,
-  UserCheck,
   X,
 } from 'lucide-react';
 import FollowListModal, {
   FollowActionButton,
 } from '@/components/FollowListModal';
 import UserAvatar from '@/components/UserAvatar';
-import { INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
-import { formatRelativeTime, mergePosts } from '@/lib/feed-utils';
+import { mergePosts } from '@/lib/feed-utils';
+import {
+  loadProfileHistory, ProfileFeed, ProfileHeader, profileOledTheme, ShareProfile, useProfileCounts,
+} from '@/features/profile-and-posts';
 import {
   deriveFollowSets,
   getFollowPair,
   isProfileLockedForViewer,
 } from '@/lib/follows';
-import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
@@ -51,7 +48,7 @@ interface UserPopupsProps {
   onSelectPopupUser?: (userId: string) => void;
   onMessageUser: (userId: string) => void;
   onUserBlocked: (userId: string, username: string) => void;
-  onOpenOwnProfileTab: () => void;
+  onSelectCircle: (id: string) => void;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
@@ -70,18 +67,14 @@ export default function UserPopups({
   onSelectPopupUser,
   onMessageUser,
   onUserBlocked,
-  onOpenOwnProfileTab,
+  onSelectCircle,
   onNotify,
 }: UserPopupsProps) {
   const [history, setHistory] = useState<Post[] | null>(null);
-  const [remoteCounts, setRemoteCounts] = useState<ProfileCounts | null>(null);
   const [listModalMode, setListModalMode] = useState<
     'followers' | 'following' | null
   >(null);
   const [pfpLightbox, setPfpLightbox] = useState(false);
-  const [profileTab, setProfileTab] = useState<'all' | 'media' | 'private'>(
-    'all'
-  );
   const [confirmBlock, setConfirmBlock] = useState(false);
   const [working, setWorking] = useState(false);
 
@@ -106,7 +99,7 @@ export default function UserPopups({
   const emptyBlocked = useMemo(() => new Set<string>(), []);
   const activeBlockedSet = blockedIds ?? emptyBlocked;
 
-  const { acceptedFollowingIds, acceptedFollowerIds } = useMemo(
+  const { acceptedFollowingIds } = useMemo(
     () => deriveFollowSets(follows, currentUserId, activeBlockedSet),
     [activeBlockedSet, currentUserId, follows]
   );
@@ -130,37 +123,10 @@ export default function UserPopups({
     if (!targetId || isLocalPreview) return;
     const controller = new AbortController();
 
-    void supabase
-      .rpc('get_profile_counts', { target_uid: targetId })
-      .abortSignal(controller.signal)
-      .then(({ data }) => {
-        if (controller.signal.aborted || !data) return;
-        const row = Array.isArray(data) ? data[0] : data;
-        if (row) {
-          setRemoteCounts({
-            posts_count: Number(row.posts_count ?? 0),
-            followers_count: Number(row.followers_count ?? 0),
-            following_count: Number(row.following_count ?? 0),
-          });
-        }
-      });
-
     if (!isLockedPrivate) {
       void Promise.all([
-        supabase
-          .rpc('profile_public_posts', { author: targetId })
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: false })
-          .abortSignal(controller.signal),
-        supabase
-          .from('posts')
-          .select('*')
-          .eq('author_id', targetId)
-          .eq('visibility', 'private')
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: false })
-          .limit(120)
-          .abortSignal(controller.signal),
+        loadProfileHistory(targetId, false, controller.signal),
+        canSeePrivatePosts ? loadProfileHistory(targetId, true, controller.signal) : { data: [] },
       ]).then(([publicPosts, followerPosts]) => {
         if (
           !controller.signal.aborted &&
@@ -173,7 +139,7 @@ export default function UserPopups({
     }
 
     return () => controller.abort();
-  }, [isLocalPreview, isLockedPrivate, targetId]);
+  }, [isLocalPreview, isLockedPrivate, targetId, canSeePrivatePosts]);
 
   useEffect(() => {
     if (!targetUser || listModalMode) return;
@@ -216,52 +182,11 @@ export default function UserPopups({
     };
   }, [authorPosts, canSeePrivatePosts, follows, targetUser]);
 
+  const displayCounts = useProfileCounts(targetId ?? '', isLocalPreview || !targetId, localCounts);
   if (!targetUser) return null;
-
-  const displayCounts =
-    !isLocalPreview && !isSelf && remoteCounts ? remoteCounts : localCounts;
 
   const incomingPendingRequest =
     followPair.incoming?.status === 'pending' ? followPair.incoming : null;
-  const followsViewer = acceptedFollowerIds.has(targetUser.id);
-  const viewerFollowsTarget = acceptedFollowingIds.has(targetUser.id);
-
-  const authorPublicPosts = isLockedPrivate
-    ? []
-    : authorPosts.filter((p) => p.visibility === 'public');
-
-  const authorMediaPosts = authorPublicPosts.filter(
-    (p) =>
-      p.post_type === 'image' ||
-      p.post_type === 'video' ||
-      p.post_type === 'gif'
-  );
-
-  const authorPrivatePosts = canSeePrivatePosts
-    ? authorPosts.filter((p) => p.visibility === 'private')
-    : [];
-
-  const presenceOpt =
-    PRESENCE_OPTIONS.find((p) => p.id === targetUser.presence) ??
-    PRESENCE_OPTIONS[2];
-  const roleBadge = getPlatformRoleBadge(
-    targetUser.role,
-    targetUser.username
-  );
-
-  async function handleShareProfile() {
-    if (!targetUser) return;
-    const shareUrl = `${window.location.origin}/?u=${encodeURIComponent(
-      targetUser.username
-    )}`;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      onNotify(`Copied @${targetUser.username}’s CityCircle profile link!`, 'success');
-    } catch {
-      onNotify(`Share link: ${shareUrl}`, 'info');
-    }
-  }
-
   async function handleRespondIncomingRequest(action: 'confirm' | 'delete') {
     if (!incomingPendingRequest || !targetUser) return;
     setWorking(true);
@@ -353,119 +278,20 @@ export default function UserPopups({
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl space-y-4"
+          style={profileOledTheme}
+          className="max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-white/10 bg-black p-4 text-white shadow-2xl"
         >
-          {/* Member Profile Header */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setPfpLightbox((prev) => !prev)}
-                aria-label="View enlarged profile picture"
-                className="relative shrink-0 cursor-pointer"
-              >
-                <UserAvatar
-                  avatarUrl={targetUser.avatar_url}
-                  avatarIcon={targetUser.avatar_icon}
-                  username={targetUser.username}
-                  size="xl"
-                />
-                <span
-                  className={`absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full ring-2 ring-[var(--surface)] ${presenceOpt.dotClass}`}
-                />
+          <ProfileHeader profile={targetUser} postCount={displayCounts.posts_count}
+            followerCount={displayCounts.followers_count} followingCount={displayCounts.following_count}
+            onAvatar={() => setPfpLightbox(prev => !prev)}
+            onOpenList={isLockedPrivate ? undefined : setListModalMode}
+            trailing={
+              <button type="button" aria-label="Close user profile" onClick={onClose}
+                className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-white/10">
+                <X size={18} />
               </button>
-
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <h2 className="truncate text-base sm:text-lg font-extrabold text-[var(--text)]">
-                    @{targetUser.username}
-                  </h2>
-                  {targetUser.is_private && (
-                    <Lock
-                      aria-label="Private account"
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
-                    />
-                  )}
-                  <RoleBadge role={roleBadge} />
-                  {!isSelf && followsViewer && (
-                    <span className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
-                      {viewerFollowsTarget ? 'Mutuals' : 'Follows you'}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {targetUser.presence === 'online'
-                    ? 'Active now'
-                    : presenceOpt.label}
-                  {isSelf ? ' · Your profile' : ''}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              aria-label="Close user profile"
-              onClick={onClose}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          {/* Instagram 3-Column Counters: Posts · Followers · Following */}
-          {!pfpLightbox && (
-            <div className="grid grid-cols-3 divide-x divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/65 py-2.5 text-center">
-              <div className="flex flex-col items-center px-2">
-                <span className="text-sm sm:text-base font-extrabold text-[var(--text)]">
-                  {displayCounts.posts_count}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  posts
-                </span>
-              </div>
-
-              <button
-                type="button"
-                disabled={isLockedPrivate}
-                onClick={() => {
-                  if (!isLockedPrivate) setListModalMode('followers');
-                }}
-                className={`flex flex-col items-center px-2 transition ${
-                  isLockedPrivate
-                    ? 'cursor-default opacity-80'
-                    : 'hover:opacity-80 cursor-pointer'
-                }`}
-              >
-                <span className="text-sm sm:text-base font-extrabold text-[var(--text)]">
-                  {displayCounts.followers_count}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  followers
-                </span>
-              </button>
-
-              <button
-                type="button"
-                disabled={isLockedPrivate}
-                onClick={() => {
-                  if (!isLockedPrivate) setListModalMode('following');
-                }}
-                className={`flex flex-col items-center px-2 transition ${
-                  isLockedPrivate
-                    ? 'cursor-default opacity-80'
-                    : 'hover:opacity-80 cursor-pointer'
-                }`}
-              >
-                <span className="text-sm sm:text-base font-extrabold text-[var(--text)]">
-                  {displayCounts.following_count}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  following
-                </span>
-              </button>
-            </div>
-          )}
-
+            }
+          />
           {/* Incoming Follow Request Banner when targetUser requested currentUserId */}
           {!pfpLightbox && !confirmBlock && incomingPendingRequest && (
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5">
@@ -520,104 +346,51 @@ export default function UserPopups({
           {/* Primary Action Row: Follow/Follow Back/Requested/Following + Message + Share + Block */}
           {!pfpLightbox && !confirmBlock && (
             <div className="flex flex-wrap items-center gap-2">
-              {isSelf ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenOwnProfileTab();
-                  }}
-                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-contrast)] cursor-pointer"
-                >
-                  <UserCheck className="h-4 w-4" />
-                  <span>Edit My Profile</span>
-                </button>
-              ) : (
-                <>
-                  <FollowActionButton
-                    currentUserId={currentUserId}
-                    targetUser={targetUser}
-                    follows={follows}
-                    isLocalPreview={isLocalPreview}
-                    size="md"
-                    fullWidth
-                    onFollowUpserted={(row) => {
-                      onFollowUpserted(row);
-                      if (row.status === 'accepted') {
-                        setRemoteCounts((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                followers_count: prev.followers_count + 1,
-                              }
-                            : prev
-                        );
-                      }
-                    }}
-                    onFollowRemoved={(id) => {
-                      const wasAccepted =
-                        followPair.outgoing?.id === id &&
-                        followPair.outgoing.status === 'accepted';
-                      onFollowRemoved(id);
-                      if (wasAccepted) {
-                        setRemoteCounts((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                followers_count: Math.max(
-                                  0,
-                                  prev.followers_count - 1
-                                ),
-                              }
-                            : prev
-                        );
-                      }
-                    }}
-                    onNotify={onNotify}
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const uid = targetUser.id;
-                      onClose();
-                      onMessageUser(uid);
-                    }}
-                    className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    <span>Message</span>
-                  </button>
-                </>
-              )}
+              <FollowActionButton
+                currentUserId={currentUserId}
+                targetUser={targetUser}
+                follows={follows}
+                isLocalPreview={isLocalPreview}
+                size="md"
+                fullWidth
+                onFollowUpserted={onFollowUpserted}
+                onFollowRemoved={onFollowRemoved}
+                onNotify={onNotify}
+              />
 
               <button
                 type="button"
-                aria-label="Share profile"
-                title="Share Profile"
-                onClick={() => void handleShareProfile()}
+                onClick={() => {
+                  const uid = targetUser.id;
+                  onClose();
+                  onMessageUser(uid);
+                }}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>Message</span>
+              </button>
+              <ShareProfile username={targetUser.username}
                 className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
               >
                 <Share2 className="h-4 w-4" />
-              </button>
+              </ShareProfile>
 
-              {!isSelf && (
-                <button
-                  type="button"
-                  aria-label="Block user"
-                  title="Block User"
-                  onClick={() => setConfirmBlock(true)}
-                  className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-[var(--danger)] hover:bg-rose-500/15 cursor-pointer"
-                >
-                  <ShieldBan className="h-4 w-4" />
-                </button>
-              )}
+              <button
+                type="button"
+                aria-label="Block user"
+                title="Block User"
+                onClick={() => setConfirmBlock(true)}
+                className="grid size-[42px] shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/80 hover:bg-white/10"
+              >
+                <ShieldBan className="h-4 w-4" />
+              </button>
             </div>
           )}
 
           {/* In-Popup Block Confirmation */}
           <Motion kind="modal">{confirmBlock && !isSelf && (
-            <div className="cc-panel rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 space-y-3">
+            <div className="cc-panel space-y-3 rounded-2xl border border-white/15 bg-white/5 p-4">
               <h3 className="text-sm font-extrabold text-[var(--text)]">
                 Block @{targetUser.username}?
               </h3>
@@ -637,7 +410,7 @@ export default function UserPopups({
                   type="button"
                   disabled={working}
                   onClick={() => void handleConfirmBlock()}
-                  className="min-h-[38px] rounded-xl bg-rose-600 px-3.5 text-xs font-bold text-white cursor-pointer"
+                  className="min-h-[38px] rounded-xl bg-white px-3.5 text-xs font-bold text-black cursor-pointer"
                 >
                   {working ? 'Blocking…' : `Block @${targetUser.username}`}
                 </button>
@@ -645,75 +418,9 @@ export default function UserPopups({
             </div>
           )}</Motion>
 
-          {/* About, Circles & Recent Activity / Private Lock Gate */}
+          {/* Keep private history behind the existing follow gate. */}
           {!pfpLightbox && !confirmBlock && (
             <div className="space-y-4">
-              {(targetUser.bio || targetUser.status_text) && (
-                <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/65 p-3.5">
-                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
-                    About
-                  </p>
-                  {targetUser.bio && (
-                    <p className="text-xs sm:text-sm leading-relaxed text-[var(--text)]">
-                      {targetUser.bio}
-                    </p>
-                  )}
-                  {targetUser.status_text && (
-                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent-text)]">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>Up for it today: {targetUser.status_text}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Circles / Interests */}
-              {targetUser.interests.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
-                    Circles
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {targetUser.interests.map((id) => {
-                      const meta = INTERESTS.find((i) => i.id === id);
-                      return (
-                        <span
-                          key={id}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-xs font-semibold text-[var(--text-muted)]"
-                        >
-                          <span>{meta?.emoji || '✨'}</span>
-                          <span>{meta?.label || id}</span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Optional Public Social Handles */}
-              {(targetUser.socials?.instagram ||
-                targetUser.socials?.linkedin ||
-                targetUser.socials?.reddit) && (
-                <div className="flex flex-wrap gap-2 text-xs">
-                  {targetUser.socials.instagram && (
-                    <span className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 font-semibold text-[var(--text)]">
-                      IG: @{targetUser.socials.instagram}
-                    </span>
-                  )}
-                  {targetUser.socials.linkedin && (
-                    <span className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 font-semibold text-[var(--text)]">
-                      LinkedIn: {targetUser.socials.linkedin}
-                    </span>
-                  )}
-                  {targetUser.socials.reddit && (
-                    <span className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 font-semibold text-[var(--text)]">
-                      Reddit: u/{targetUser.socials.reddit}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Instagram Private Account Lock Gate vs Recent Activity */}
               {isLockedPrivate ? (
                 <div
                   data-testid="private-account-lock-card"
@@ -731,111 +438,11 @@ export default function UserPopups({
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-muted)]">
-                    Recent Activity
-                  </p>
-
-                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setProfileTab('all')}
-                      className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                        profileTab === 'all'
-                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <Grid className="h-3.5 w-3.5" />
-                      <span>All ({authorPublicPosts.length})</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setProfileTab('media')}
-                      className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                        profileTab === 'media'
-                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <ImageIcon className="h-3.5 w-3.5" />
-                      <span>Media ({authorMediaPosts.length})</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setProfileTab('private')}
-                      className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                        profileTab === 'private'
-                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>Following</span>
-                    </button>
-                  </div>
-
-                  {profileTab === 'private' && !canSeePrivatePosts ? (
-                    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-6 text-center space-y-2">
-                      <Lock className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
-                      <p className="text-sm font-bold">Followers-Only Posts</p>
-                      <p className="text-xs text-[var(--text-muted)]">
-                        Follow @{targetUser.username} to see posts shared with
-                        their followers.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {(profileTab === 'all'
-                        ? authorPublicPosts
-                        : profileTab === 'media'
-                          ? authorMediaPosts
-                          : authorPrivatePosts
-                      ).map((p) => (
-                        <div
-                          key={p.id}
-                          className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5 space-y-2"
-                        >
-                          <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                            <span className="font-bold uppercase tracking-wide text-[var(--accent-text)]">
-                              {p.post_type}
-                            </span>
-                            <span>
-                              {formatRelativeTime(p.created_at, nowMs)}
-                            </span>
-                          </div>
-                          {p.content && (
-                            <p className="text-xs leading-relaxed text-[var(--text)]">
-                              {p.content}
-                            </p>
-                          )}
-                          {p.media_url &&
-                            (p.post_type === 'image' ||
-                              p.post_type === 'gif') && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={p.media_url}
-                                alt="Post media"
-                                className="max-h-48 w-full rounded-lg object-cover"
-                              />
-                            )}
-                        </div>
-                      ))}
-
-                      {(profileTab === 'all'
-                        ? authorPublicPosts
-                        : profileTab === 'media'
-                          ? authorMediaPosts
-                          : authorPrivatePosts
-                      ).length === 0 && (
-                        <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                          No posts in this tab yet.
-                        </p>
-                      )}
-                    </div>
-                  )}
+                <div className="-mx-4">
+                  <ProfileFeed author={targetUser} currentUserId={currentUserId}
+                    posts={authorPosts.filter(post => post.visibility === 'public' || canSeePrivatePosts)}
+                    nowMs={nowMs} profilesById={profilesById} onSelectPerson={onSelectPopupUser}
+                    onSelectCircle={onSelectCircle} />
                 </div>
               )}
             </div>
