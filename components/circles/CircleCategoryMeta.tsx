@@ -59,20 +59,49 @@ export function CirclesNavIcon({
         cy="12"
         r="9.25"
         stroke="currentColor"
-        strokeWidth={active ? 2.25 : 1.8}
+        strokeWidth={active ? 2.25 : 2}
       />
       <circle
         cx="12"
         cy="12"
         r="5.5"
         stroke="currentColor"
-        strokeWidth={active ? 2.25 : 1.8}
+        strokeWidth={active ? 2.25 : 2}
       />
       <circle
         cx="12"
         cy="12"
         r={active ? 2.3 : 1.9}
         fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Clean, modern paper-plane / direct-message arrow icon (2px stroke)
+ * matching the 5-icon OLED bottom navigation bar.
+ */
+export function DirectMessageNavIcon({
+  active = false,
+  className = 'h-6 w-6',
+}: {
+  active?: boolean;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={active ? 'currentColor' : 'none'}
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M21.4 3.4a.85.85 0 0 0-1.08-.24L2.95 10.35a.85.85 0 0 0 .06 1.6l7.15 2.42 4.35-4.35-3.32 4.92 2.42 6.08a.85.85 0 0 0 1.59-.02L21.66 4.46a.85.85 0 0 0-.26-1.06Z"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
     </svg>
   );

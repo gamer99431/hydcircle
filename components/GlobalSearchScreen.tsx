@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, AtSign, Hash, Lock, Search, X } from 'lucide-react';
 import { FollowActionButton } from '@/components/FollowListModal';
 import UserAvatar from '@/components/UserAvatar';
+import { deriveEffectivePresence } from '@/lib/presence';
 import {
   applyGlobalSearchPrefix,
   parseGlobalSearchQuery,
@@ -11,6 +12,7 @@ import {
   searchUsersForPrefix,
 } from '@/lib/search-utils';
 import { useAppBackLayer } from '@/lib/use-app-history';
+import { useBodyScrollLock } from '@/lib/use-body-scroll-lock';
 import type { Channel, Follow, Post, PublicProfile } from '@/lib/types';
 
 interface GlobalSearchScreenProps {
@@ -23,6 +25,7 @@ interface GlobalSearchScreenProps {
   posts: readonly Post[];
   follows: readonly Follow[];
   blockedIds: ReadonlySet<string>;
+  nowMs?: number;
   isLocalPreview?: boolean;
   initialQuery?: string;
   onClose: () => void;
@@ -43,6 +46,7 @@ export default function GlobalSearchScreen({
   posts,
   follows,
   blockedIds,
+  nowMs = 1798300000000,
   isLocalPreview = false,
   initialQuery = '',
   onClose,
@@ -54,6 +58,8 @@ export default function GlobalSearchScreen({
 }: GlobalSearchScreenProps) {
   const [query, setQuery] = useState(initialQuery);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useBodyScrollLock(open);
 
   useAppBackLayer({
     kind: 'global-search',
@@ -314,7 +320,7 @@ export default function GlobalSearchScreen({
                           username={person.username}
                           size="md"
                         />
-                        {person.presence === 'online' && (
+                        {deriveEffectivePresence(person, nowMs) === 'online' && (
                           <span
                             aria-label="Online"
                             className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full bg-[#22C55E] ring-2 ring-[var(--surface)]"

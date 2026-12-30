@@ -10,6 +10,7 @@ import {
   Briefcase,
   Calendar,
   FileUp,
+  Film,
   Gamepad2,
   Hash,
   Image as ImageIcon,
@@ -38,11 +39,17 @@ import {
   normalizeContentType,
   uploadHydCircleMedia,
 } from '@/lib/media';
+import {
+  MAX_POST_MEDIA_ITEMS,
+  resolvePostFrameAspect,
+  validateMultiMediaBatch,
+} from '@/lib/post-media';
 import { supabase } from '@/lib/supabase';
 import type {
   Channel,
   Post,
   PostAudience,
+  PostMediaItem,
   PostPayload,
   PostType,
   PostVisibility,
@@ -127,8 +134,9 @@ export default function Composer({
     return () => window.clearTimeout(timer);
   }, [externalPrefill]);
 
-  // Uploaded media / file / GIF state
+  // Uploaded media (up to 10 photos/videos) / file / GIF state
   const [uploading, setUploading] = useState(false);
+  const [mediaItems, setMediaItems] = useState<PostMediaItem[]>([]);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<string | null>(null);
   const [gifLabel, setGifLabel] = useState('');
@@ -212,6 +220,7 @@ export default function Composer({
 
   function resetAttachments() {
     setMode('text');
+    setMediaItems([]);
     setMediaUrl(null);
     setMediaType(null);
     setGifLabel('');
@@ -253,26 +262,81 @@ export default function Composer({
   }
 
   async function handleMediaSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const selectedFiles = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file) return;
+    if (selectedFiles.length === 0) return;
+
+    const currentMedia = mode === 'media' ? mediaItems : [];
+    const check = validateMultiMediaBatch(
+      currentMedia.length,
+      selectedFiles.length
+    );
+    if (!check.ok) {
+      setError(check.error);
+      onNotify(check.error, 'error');
+      return;
+    }
 
     setError('');
     setUploading(true);
     try {
-      const isVid = file.type.startsWith('video/');
-      const uploaded = await uploadHydCircleMedia({
-        file,
-        filename: file.name,
-        folder: 'posts',
-        userId,
-        compressMaxDim: isVid ? undefined : 1400,
-      });
+      const uploadedItems: PostMediaItem[] = [];
+      for (const file of selectedFiles) {
+        const cleanMime = normalizeContentType(file.type, file.name);
+        const isVid = cleanMime.startsWith('video/');
+        const isImg = cleanMime.startsWith('image/');
+        if (!isVid && !isImg) {
+          throw new Error('Only image or video files can be added to a media post.');
+        }
+
+        let url = '';
+        let persistedMime = cleanMime;
+        if (isLocalPreview) {
+          url = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ''));
+            reader.onerror = () =>
+              reject(new Error('Failed to encode local media preview.'));
+            reader.readAsDataURL(file);
+          });
+        } else {
+          const uploaded = await uploadHydCircleMedia({
+            file,
+            filename: file.name,
+            folder: 'posts',
+            userId,
+            compressMaxDim: isVid ? undefined : 1600,
+            contentType: cleanMime,
+          });
+          url = uploaded.url;
+          persistedMime = uploaded.contentType;
+        }
+
+        uploadedItems.push({
+          url,
+          type: isVid ? 'video' : 'image',
+          mime_type: persistedMime,
+        });
+      }
+
+      const combined = [...currentMedia, ...uploadedItems].slice(
+        0,
+        MAX_POST_MEDIA_ITEMS
+      );
+      const targetAspect = resolvePostFrameAspect(combined);
+      const normalized = combined.map((item) => ({
+        ...item,
+        aspect: targetAspect,
+      }));
+
       setMode('media');
-      setMediaUrl(uploaded.url);
-      setMediaType(uploaded.contentType);
+      setMediaItems(normalized);
+      setMediaUrl(normalized[0]?.url ?? null);
+      setMediaType(normalized[0]?.mime_type ?? null);
       onNotify(
-        `${isVid ? 'Video' : 'Photo'} uploaded and attached!`,
+        normalized.length > 1
+          ? `Attached ${normalized.length} / ${MAX_POST_MEDIA_ITEMS} media items!`
+          : `${normalized[0]?.type === 'video' ? 'Video' : 'Photo'} attached!`,
         'success'
       );
     } catch (err) {
@@ -283,6 +347,22 @@ export default function Composer({
     } finally {
       setUploading(false);
     }
+  }
+
+  function handleRemoveMediaItem(index: number) {
+    const remaining = mediaItems.filter((_, idx) => idx !== index);
+    if (remaining.length === 0) {
+      resetAttachments();
+      return;
+    }
+    const nextAspect = resolvePostFrameAspect(remaining);
+    const normalized = remaining.map((item) => ({
+      ...item,
+      aspect: nextAspect,
+    }));
+    setMediaItems(normalized);
+    setMediaUrl(normalized[0].url);
+    setMediaType(normalized[0].mime_type ?? null);
   }
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -419,13 +499,28 @@ export default function Composer({
     const payload: PostPayload = {};
     let finalMediaUrl: string | null = mediaUrl;
     let finalMediaType: string | null = mediaType;
+    let finalMediaItems: PostMediaItem[] = [];
 
     if (mode === 'media') {
-      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl)) {
-        setError('Please select an image or video to upload.');
+      if (
+        mediaItems.length === 0 ||
+        mediaItems.some((item) => !isSafePersistedMediaUrl(item.url))
+      ) {
+        setError('Please select up to 10 photos or videos to upload.');
         return;
       }
-      postType = finalMediaType?.startsWith('video/') ? 'video' : 'image';
+      const frameAspect = resolvePostFrameAspect(mediaItems);
+      finalMediaItems = mediaItems.map((item) => ({
+        url: item.url,
+        type: item.type,
+        aspect: frameAspect,
+        mime_type: item.mime_type,
+      }));
+      finalMediaUrl = finalMediaItems[0].url;
+      finalMediaType =
+        finalMediaItems[0].mime_type ??
+        (finalMediaItems[0].type === 'video' ? 'video/mp4' : 'image/jpeg');
+      postType = finalMediaItems[0].type === 'video' ? 'video' : 'image';
     } else if (mode === 'voice') {
       if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl)) {
         setError('Record and finish uploading your voice note before posting.');
@@ -530,6 +625,7 @@ export default function Composer({
         content: content.trim(),
         media_url: finalMediaUrl,
         media_type: finalMediaType,
+        media_items: finalMediaItems,
         payload,
         hashtags,
         mentions,
@@ -580,6 +676,7 @@ export default function Composer({
       content: content.trim(),
       media_url: finalMediaUrl,
       media_type: finalMediaType,
+      media_items: finalMediaItems,
       payload,
       hashtags,
       mentions,
@@ -795,31 +892,89 @@ export default function Composer({
       )}</Motion>
 
       {/* Structured / Rich Attachment Panels */}
-      {mode === 'media' && mediaUrl && (
-        <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
-          <button
-            type="button"
-            aria-label="Remove attachment"
-            onClick={resetAttachments}
-            className="absolute right-3 top-3 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          {mediaType?.startsWith('video/') ? (
-            <video
-              src={mediaUrl}
-              controls
-              playsInline
-              className="max-h-64 w-full rounded-lg bg-black object-contain"
-            />
-          ) : (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={mediaUrl}
-              alt="Upload preview"
-              className="max-h-64 w-full rounded-lg object-contain"
-            />
-          )}
+      {mode === 'media' && mediaItems.length > 0 && (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                data-testid="composer-media-counter"
+                className="inline-flex items-center rounded-full bg-[var(--text)] px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums text-[var(--bg)]"
+              >
+                {mediaItems.length} / {MAX_POST_MEDIA_ITEMS}
+              </span>
+              <span className="text-xs font-semibold text-[var(--text-muted)]">
+                {mediaItems.length > 1
+                  ? '1:1 Square Carousel'
+                  : '9:16 Vertical Framing'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {mediaItems.length < MAX_POST_MEDIA_ITEMS && (
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => mediaInputRef.current?.click()}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--text)] hover:border-[var(--text)] cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Add</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={resetAttachments}
+                className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+              >
+                Clear all
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            {mediaItems.map((item, idx) => (
+              <div
+                key={`${item.url.slice(0, 24)}-${idx}`}
+                data-testid={`composer-media-thumb-${idx}`}
+                className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--border)] bg-black"
+              >
+                {item.type === 'video' ? (
+                  <>
+                    <video
+                      src={item.url}
+                      muted
+                      playsInline
+                      className="h-full w-full object-cover"
+                    />
+                    <span className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                      <Film className="h-2.5 w-2.5" />
+                      <span>Video</span>
+                    </span>
+                  </>
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={item.url}
+                    alt={`Attachment ${idx + 1}`}
+                    className="h-full w-full object-cover"
+                  />
+                )}
+
+                <span className="pointer-events-none absolute left-1 top-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                  {idx + 1}
+                </span>
+
+                <button
+                  type="button"
+                  aria-label={`Remove attachment ${idx + 1}`}
+                  onClick={() => handleRemoveMediaItem(idx)}
+                  className="absolute right-1 top-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-white hover:bg-rose-600 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -1230,7 +1385,9 @@ export default function Composer({
       {/* Hidden File Inputs */}
       <input
         ref={mediaInputRef}
+        data-testid="composer-media-input"
         type="file"
+        multiple
         accept="image/*,video/*"
         onChange={(e) => void handleMediaSelect(e)}
         className="hidden"

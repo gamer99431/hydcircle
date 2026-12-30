@@ -50,10 +50,18 @@ create table if not exists public.profiles (
   suspended_reason text not null default '',
   suspended_at timestamptz,
   profile_completed boolean not null default false,
+  presence_state text not null default 'offline'
+    check (presence_state in ('online', 'away', 'offline')),
+  manual_offline boolean not null default false,
   last_seen_at timestamptz not null default now(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.profiles
+  add column if not exists presence_state text not null default 'offline'
+    check (presence_state in ('online', 'away', 'offline')),
+  add column if not exists manual_offline boolean not null default false;
 
 create unique index if not exists profiles_instagram_id_unique_idx
   on public.profiles (instagram_id)
@@ -89,6 +97,8 @@ create table if not exists public.posts (
   content text not null default '',
   media_url text,
   media_type text,
+  media_items jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(media_items) = 'array' and jsonb_array_length(media_items) <= 10),
   payload jsonb not null default '{}'::jsonb,
   hashtags text[] not null default '{}',
   mentions text[] not null default '{}',
@@ -96,6 +106,22 @@ create table if not exists public.posts (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.posts
+  add column if not exists media_items jsonb not null default '[]'::jsonb;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.posts'::regclass
+      and conname = 'posts_media_items_max_check'
+  ) then
+    alter table public.posts
+      add constraint posts_media_items_max_check
+      check (jsonb_typeof(media_items) = 'array' and jsonb_array_length(media_items) <= 10);
+  end if;
+end $$;
 
 create index if not exists posts_created_at_idx on public.posts (created_at desc);
 create index if not exists posts_author_id_idx on public.posts (author_id);
@@ -471,7 +497,9 @@ select
   last_seen_at,
   created_at,
   active_city,
-  joined_cities
+  joined_cities,
+  presence_state,
+  manual_offline
 from public.profiles;
 
 grant select on public.public_profiles to anon, authenticated;
@@ -1745,17 +1773,104 @@ create table if not exists public.notifications (
     kind in (
       'circle_join_request',
       'circle_join_approved',
-      'circle_join_declined'
+      'circle_join_declined',
+      'post_like',
+      'post_comment',
+      'comment_reply',
+      'comment_like',
+      'follow_request',
+      'follow_accepted',
+      'story_like',
+      'story_reply'
     )
   ),
   circle_id uuid references public.circles(id) on delete cascade,
+  post_id uuid references public.posts(id) on delete cascade,
+  comment_id uuid references public.comments(id) on delete cascade,
+  story_id uuid references public.stories(id) on delete cascade,
   message text not null check (char_length(trim(message)) between 1 and 300),
   read_at timestamptz,
   created_at timestamptz not null default now()
 );
 
+alter table public.notifications
+  add column if not exists post_id uuid references public.posts(id) on delete cascade,
+  add column if not exists comment_id uuid references public.comments(id) on delete cascade,
+  add column if not exists story_id uuid references public.stories(id) on delete cascade;
+
+do $$
+declare
+  con_rec record;
+begin
+  for con_rec in
+    select c.conname
+    from pg_constraint c
+    where c.conrelid = 'public.notifications'::regclass
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%kind%'
+  loop
+    execute format('alter table public.notifications drop constraint if exists %I', con_rec.conname);
+  end loop;
+end $$;
+
+alter table public.notifications
+  add constraint notifications_kind_check
+  check (
+    kind in (
+      'circle_join_request',
+      'circle_join_approved',
+      'circle_join_declined',
+      'post_like',
+      'post_comment',
+      'comment_reply',
+      'comment_like',
+      'follow_request',
+      'follow_accepted',
+      'story_like',
+      'story_reply'
+    )
+  );
+
 create index if not exists notifications_recipient_created_idx
   on public.notifications (recipient_id, created_at desc);
+
+-- STORY LIKES
+create table if not exists public.story_likes (
+  story_id uuid not null references public.stories(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (story_id, user_id)
+);
+
+create index if not exists story_likes_story_idx
+  on public.story_likes (story_id, created_at desc);
+
+alter table public.story_likes enable row level security;
+
+drop policy if exists "story_likes_select_visible" on public.story_likes;
+create policy "story_likes_select_visible"
+  on public.story_likes for select
+  to authenticated
+  using (
+    not public.is_blocked(auth.uid(), user_id)
+    and exists (select 1 from public.stories s where s.id = story_id)
+  );
+
+drop policy if exists "story_likes_insert_own" on public.story_likes;
+create policy "story_likes_insert_own"
+  on public.story_likes for insert
+  to authenticated
+  with check (
+    auth.uid() = user_id
+    and public.is_not_suspended(auth.uid())
+    and exists (select 1 from public.stories s where s.id = story_id)
+  );
+
+drop policy if exists "story_likes_delete_own" on public.story_likes;
+create policy "story_likes_delete_own"
+  on public.story_likes for delete
+  to authenticated
+  using (auth.uid() = user_id);
 
 -- Circle Membership Helper Functions (SECURITY DEFINER to avoid RLS recursion)
 create or replace function public.is_circle_member(
@@ -2302,12 +2417,23 @@ create policy "circle_discussions_delete_author_or_admin"
     or public.is_staff(auth.uid())
   );
 
--- NOTIFICATIONS RLS
+-- NOTIFICATIONS RLS & AUTOMATIC SOCIAL ACTIVITY TRIGGERS
 drop policy if exists "notifications_select_recipient" on public.notifications;
 create policy "notifications_select_recipient"
   on public.notifications for select
   to authenticated
   using (auth.uid() = recipient_id);
+
+drop policy if exists "notifications_insert_actor" on public.notifications;
+create policy "notifications_insert_actor"
+  on public.notifications for insert
+  to authenticated
+  with check (
+    auth.uid() = actor_id
+    and recipient_id <> auth.uid()
+    and public.is_not_suspended(auth.uid())
+    and not public.is_blocked(auth.uid(), recipient_id)
+  );
 
 drop policy if exists "notifications_update_recipient" on public.notifications;
 create policy "notifications_update_recipient"
@@ -2321,6 +2447,168 @@ create policy "notifications_delete_recipient"
   on public.notifications for delete
   to authenticated
   using (auth.uid() = recipient_id);
+
+create or replace function public.notify_on_post_like()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  post_owner uuid;
+  actor_handle text;
+begin
+  select p.author_id into post_owner from public.posts p where p.id = new.post_id;
+  if post_owner is null or post_owner = new.user_id or public.is_blocked(post_owner, new.user_id) then
+    return new;
+  end if;
+
+  select pr.username into actor_handle from public.profiles pr where pr.id = new.user_id;
+  insert into public.notifications (recipient_id, actor_id, kind, post_id, message)
+  values (
+    post_owner,
+    new.user_id,
+    'post_like',
+    new.post_id,
+    format('@%s liked your post', coalesce(actor_handle, 'member'))
+  );
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_post_likes_notify on public.post_likes;
+create trigger trg_post_likes_notify
+  after insert on public.post_likes
+  for each row execute function public.notify_on_post_like();
+
+create or replace function public.notify_on_comment_created()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  post_owner uuid;
+  parent_owner uuid;
+  actor_handle text;
+  snippet text;
+begin
+  select pr.username into actor_handle from public.profiles pr where pr.id = new.author_id;
+  snippet := left(coalesce(nullif(trim(new.content), ''), 'sent a GIF'), 120);
+
+  if new.parent_comment_id is not null then
+    select c.author_id into parent_owner from public.comments c where c.id = new.parent_comment_id;
+    if parent_owner is not null and parent_owner <> new.author_id and not public.is_blocked(parent_owner, new.author_id) then
+      insert into public.notifications (recipient_id, actor_id, kind, post_id, comment_id, message)
+      values (
+        parent_owner,
+        new.author_id,
+        'comment_reply',
+        new.post_id,
+        new.id,
+        left(format('@%s replied: %s', coalesce(actor_handle, 'member'), snippet), 280)
+      );
+    end if;
+  end if;
+
+  select p.author_id into post_owner from public.posts p where p.id = new.post_id;
+  if post_owner is not null
+     and post_owner <> new.author_id
+     and (parent_owner is null or post_owner <> parent_owner)
+     and not public.is_blocked(post_owner, new.author_id) then
+    insert into public.notifications (recipient_id, actor_id, kind, post_id, comment_id, message)
+    values (
+      post_owner,
+      new.author_id,
+      'post_comment',
+      new.post_id,
+      new.id,
+      left(format('@%s commented: %s', coalesce(actor_handle, 'member'), snippet), 280)
+    );
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_comments_notify on public.comments;
+create trigger trg_comments_notify
+  after insert on public.comments
+  for each row execute function public.notify_on_comment_created();
+
+create or replace function public.notify_on_comment_reaction()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  comment_owner uuid;
+  target_post uuid;
+  actor_handle text;
+begin
+  if new.emoji <> '❤️' then
+    return new;
+  end if;
+  select c.author_id, c.post_id into comment_owner, target_post
+  from public.comments c
+  where c.id = new.comment_id;
+
+  if comment_owner is null or comment_owner = new.user_id or public.is_blocked(comment_owner, new.user_id) then
+    return new;
+  end if;
+
+  select pr.username into actor_handle from public.profiles pr where pr.id = new.user_id;
+  insert into public.notifications (recipient_id, actor_id, kind, post_id, comment_id, message)
+  values (
+    comment_owner,
+    new.user_id,
+    'comment_like',
+    target_post,
+    new.comment_id,
+    format('@%s liked your comment', coalesce(actor_handle, 'member'))
+  );
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_comment_reactions_notify on public.comment_reactions;
+create trigger trg_comment_reactions_notify
+  after insert on public.comment_reactions
+  for each row execute function public.notify_on_comment_reaction();
+
+create or replace function public.notify_on_story_like()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  story_owner uuid;
+  actor_handle text;
+begin
+  select s.author_id into story_owner from public.stories s where s.id = new.story_id;
+  if story_owner is null or story_owner = new.user_id or public.is_blocked(story_owner, new.user_id) then
+    return new;
+  end if;
+
+  select pr.username into actor_handle from public.profiles pr where pr.id = new.user_id;
+  insert into public.notifications (recipient_id, actor_id, kind, story_id, message)
+  values (
+    story_owner,
+    new.user_id,
+    'story_like',
+    new.story_id,
+    format('@%s liked your story', coalesce(actor_handle, 'member'))
+  );
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_story_likes_notify on public.story_likes;
+create trigger trg_story_likes_notify
+  after insert on public.story_likes
+  for each row execute function public.notify_on_story_like();
 
 -- ============================================================================
 -- 6. SUPABASE REALTIME PUBLICATION
@@ -2348,7 +2636,8 @@ begin
     'circle_members',
     'circle_join_requests',
     'circle_discussions',
-    'notifications'
+    'notifications',
+    'story_likes'
   ]
   loop
     begin

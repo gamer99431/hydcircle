@@ -56,6 +56,8 @@ export interface PublicProfile {
   is_private: boolean;
   dm_policy: DmPolicy;
   presence: PresenceStatus;
+  presence_state?: PresenceStatus;
+  manual_offline?: boolean;
   status_text: string;
   role: UserRole;
   is_suspended: boolean;
@@ -108,6 +110,15 @@ export interface PostPayload {
   folder_files?: { name: string; size_label: string }[];
 }
 
+export type PostMediaAspect = '9:16' | '1:1';
+
+export interface PostMediaItem {
+  url: string;
+  type: 'image' | 'video';
+  aspect?: PostMediaAspect;
+  mime_type?: string;
+}
+
 export interface Post {
   city_slug?: string;
   id: string;
@@ -117,6 +128,7 @@ export interface Post {
   content: string;
   media_url: string | null;
   media_type: string | null;
+  media_items?: PostMediaItem[];
   payload: PostPayload;
   hashtags: string[];
   mentions: string[];
@@ -231,10 +243,24 @@ export interface CircleDiscussion {
   created_at: string;
 }
 
+export interface StoryLike {
+  story_id: string;
+  user_id: string;
+  created_at: string;
+}
+
 export type NotificationKind =
   | 'circle_join_request'
   | 'circle_join_approved'
-  | 'circle_join_declined';
+  | 'circle_join_declined'
+  | 'post_like'
+  | 'post_comment'
+  | 'comment_reply'
+  | 'comment_like'
+  | 'follow_request'
+  | 'follow_accepted'
+  | 'story_like'
+  | 'story_reply';
 
 export interface AppNotification {
   id: string;
@@ -242,6 +268,9 @@ export interface AppNotification {
   actor_id: string | null;
   kind: NotificationKind;
   circle_id: string | null;
+  post_id?: string | null;
+  comment_id?: string | null;
+  story_id?: string | null;
   message: string;
   read_at: string | null;
   created_at: string;

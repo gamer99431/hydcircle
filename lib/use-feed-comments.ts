@@ -34,9 +34,10 @@ export function useFeedComments(
   userId: string,
   preview: boolean,
   suspended: boolean,
-  notify: (message: string, tone: 'error' | 'success') => void
+  notify: (message: string, tone: 'error' | 'success') => void,
+  initialComments: Comment[] = []
 ) {
-  const [comments, setComments] = useState<Comment[]>([]);
+  const [comments, setComments] = useState<Comment[]>(() => initialComments);
   const pending = useRef(new Set<string>());
   const generation = useRef(0);
   const [revision, refresh] = useState(0);

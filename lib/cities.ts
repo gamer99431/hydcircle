@@ -1,4 +1,5 @@
 import { DEFAULT_CITY } from './constants';
+import { isEffectivelyOnline, type PresenceDerivationInput } from './presence';
 
 export function joinedCities(profile?: { active_city?: string | null; joined_cities?: string[] | null } | null): string[] {
   const active = profile?.active_city || DEFAULT_CITY;
@@ -25,16 +26,15 @@ export function inFeed(
   return matchesTab && (tab !== 'public' || inCity(row, city));
 }
 
-export interface PresenceProfileLike {
+export interface PresenceProfileLike extends PresenceDerivationInput {
   id: string;
-  presence?: string | null;
-  is_suspended?: boolean | null;
   active_city?: string | null;
   joined_cities?: string[] | null;
 }
 
 /**
  * Computes the live count of online/active users scoped to `city` (`city_slug`).
+ * Respects `manual_offline`, `< 90s` online heartbeat window, and blocks/suspensions.
  * Always returns a finite integer >= 0 (never NaN).
  */
 export function countCityOnlineUsers(input: {
@@ -42,6 +42,7 @@ export function countCityOnlineUsers(input: {
   currentProfile?: PresenceProfileLike | null;
   city: string;
   blockedIds?: ReadonlySet<string>;
+  nowMs?: number;
 }): number {
   const targetCity = (input.city || DEFAULT_CITY).trim() || DEFAULT_CITY;
   const blocked = input.blockedIds;
@@ -53,14 +54,14 @@ export function countCityOnlineUsers(input: {
   for (const p of Object.values(input.profilesById || {})) {
     if (!p || typeof p.id !== 'string') continue;
     if (blocked?.has(p.id) || p.is_suspended) continue;
-    if (p.presence === 'online' && belongsToCity(p)) {
+    if (belongsToCity(p) && isEffectivelyOnline(p, input.nowMs)) {
       onlineIds.add(p.id);
     }
   }
 
   const me = input.currentProfile;
   if (me && typeof me.id === 'string') {
-    if (me.presence === 'online' && !me.is_suspended && belongsToCity(me)) {
+    if (belongsToCity(me) && isEffectivelyOnline(me, input.nowMs)) {
       onlineIds.add(me.id);
     } else {
       onlineIds.delete(me.id);

@@ -15,6 +15,7 @@ import UserAvatar from '@/components/UserAvatar';
 import { joinedCities } from '@/lib/cities';
 import { DEFAULT_CITY, INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
 import { deriveFollowSets } from '@/lib/follows';
+import { deriveEffectivePresence } from '@/lib/presence';
 import { getRoleMeta, isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
 import type { Follow, PresenceStatus, PublicProfile } from '@/lib/types';
@@ -27,6 +28,7 @@ interface PeopleViewProps {
   profilesById: Record<string, PublicProfile>;
   follows: Follow[];
   blockedIds: string[];
+  nowMs?: number;
   isLocalPreview?: boolean;
   onPresenceChange: (next: PresenceStatus) => void;
   onStatusTextSaved: (nextStatusText: string) => void;
@@ -46,6 +48,7 @@ export default function PeopleView({
   profilesById,
   follows,
   blockedIds,
+  nowMs,
   isLocalPreview = false,
   onPresenceChange,
   onStatusTextSaved,
@@ -122,13 +125,18 @@ export default function PeopleView({
           away: 1,
           offline: 2,
         };
-        return order[a.presence] - order[b.presence];
+        const effA =
+          nowMs !== undefined ? deriveEffectivePresence(a, nowMs) : a.presence;
+        const effB =
+          nowMs !== undefined ? deriveEffectivePresence(b, nowMs) : b.presence;
+        return order[effA] - order[effB];
       });
   }, [
     activeCity,
     blockedSet,
     currentUserId,
     interestFilter,
+    nowMs,
     profilesById,
     query,
   ]);
@@ -268,6 +276,10 @@ export default function PeopleView({
     const followsMe = acceptedFollowerIds.has(member.id);
     const iFollow = acceptedFollowingIds.has(member.id);
     const roleMeta = isStaffRole(member.role) ? getRoleMeta(member.role) : null;
+    const effectivePresence =
+      nowMs !== undefined
+        ? deriveEffectivePresence(member, nowMs)
+        : member.presence;
 
     return (
       <div
@@ -288,7 +300,7 @@ export default function PeopleView({
                 size="lg"
               />
               <span className="absolute bottom-0 right-0">
-                {renderPresenceDot(member.presence)}
+                {renderPresenceDot(effectivePresence)}
               </span>
             </span>
 
@@ -323,7 +335,7 @@ export default function PeopleView({
               </div>
 
               <p className="mt-0.5 text-xs capitalize text-[var(--text-muted)]">
-                {member.presence}
+                {effectivePresence}
                 {member.bio ? ` · ${member.bio}` : ''}
               </p>
             </div>

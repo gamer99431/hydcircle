@@ -11,6 +11,7 @@ import type {
   CircleDiscussion,
   CircleJoinRequest,
   CircleMember,
+  Comment,
   Follow,
   Friendship,
   Message,
@@ -18,6 +19,7 @@ import type {
   Profile,
   PublicProfile,
   Story,
+  StoryLike,
 } from './types';
 
 export function isPreviewShellAllowed(
@@ -64,6 +66,8 @@ export const LOCAL_PREVIEW_PROFILE: Profile = {
   is_private: false,
   dm_policy: 'request',
   presence: 'online',
+  presence_state: 'online',
+  manual_offline: false,
   status_text: 'Shipping CityCircle 🚀',
   role: 'founder',
   is_suspended: false,
@@ -87,6 +91,8 @@ export const LOCAL_PREVIEW_PEERS: PublicProfile[] = [
     is_private: false,
     dm_policy: 'request',
     presence: 'online',
+    presence_state: 'online',
+    manual_offline: false,
     status_text: 'Irani chai & demo jam @ 6 PM ☕',
     role: 'admin',
     is_suspended: false,
@@ -105,6 +111,8 @@ export const LOCAL_PREVIEW_PEERS: PublicProfile[] = [
     is_private: false,
     dm_policy: 'everyone',
     presence: 'away',
+    presence_state: 'away',
+    manual_offline: false,
     status_text: 'Valorant 5-stack tonight 🎮',
     role: 'member',
     is_suspended: false,
@@ -123,6 +131,8 @@ export const LOCAL_PREVIEW_PEERS: PublicProfile[] = [
     is_private: true,
     dm_policy: 'request',
     presence: 'online',
+    presence_state: 'online',
+    manual_offline: false,
     status_text: 'Editing weekend film roll 🎞️',
     role: 'member',
     is_suspended: false,
@@ -133,6 +143,112 @@ export const LOCAL_PREVIEW_PEERS: PublicProfile[] = [
 ];
 
 export const LOCAL_PREVIEW_POSTS: Post[] = [
+  {
+    id: 'local-seed-post-photo-single',
+    city_slug: DEFAULT_CITY,
+    author_id: '00000000-0000-0000-0000-000000000001',
+    visibility: 'public',
+    post_type: 'image',
+    content:
+      'Golden hour rooftop session with the Hyderabad builders circle #hyd-builders',
+    media_url: '/landing/hero-rooftop.png',
+    media_type: 'image/png',
+    media_items: [
+      {
+        url: '/landing/hero-rooftop.png',
+        type: 'image',
+        aspect: '9:16',
+      },
+    ],
+    payload: {},
+    hashtags: ['hyd-builders'],
+    mentions: [],
+    is_pinned: false,
+    created_at: '2026-12-26T12:18:00.000Z',
+    updated_at: '2026-12-26T12:18:00.000Z',
+  },
+  {
+    id: 'local-seed-post-carousel',
+    city_slug: DEFAULT_CITY,
+    author_id: '00000000-0000-0000-0000-000000000002',
+    visibility: 'public',
+    post_type: 'image',
+    content:
+      'Weekend scenes across Deccan dawn rides & HITEC coffee jams #meetups #hyd-builders',
+    media_url: '/landing/circles-rides.png',
+    media_type: 'image/png',
+    media_items: [
+      {
+        url: '/landing/circles-rides.png',
+        type: 'image',
+        aspect: '1:1',
+      },
+      {
+        url: '/landing/city-meetup.png',
+        type: 'image',
+        aspect: '1:1',
+      },
+      {
+        url: '/landing/hero-rooftop.png',
+        type: 'image',
+        aspect: '1:1',
+      },
+    ],
+    payload: {},
+    hashtags: ['meetups', 'hyd-builders'],
+    mentions: [],
+    is_pinned: false,
+    created_at: '2026-12-26T12:12:00.000Z',
+    updated_at: '2026-12-26T12:12:00.000Z',
+  },
+  {
+    id: 'local-seed-post-video',
+    city_slug: DEFAULT_CITY,
+    author_id: '00000000-0000-0000-0000-000000000002',
+    visibility: 'public',
+    post_type: 'video',
+    content:
+      'Quick clip from tonight’s HITEC City demo jam — tap Full Screen! #hyd-builders',
+    media_url: '/landing/demo-clip.webm',
+    media_type: 'video/webm',
+    media_items: [
+      {
+        url: '/landing/demo-clip.webm',
+        type: 'video',
+        aspect: '9:16',
+      },
+    ],
+    payload: {},
+    hashtags: ['hyd-builders'],
+    mentions: [],
+    is_pinned: false,
+    created_at: '2026-12-26T12:06:00.000Z',
+    updated_at: '2026-12-26T12:06:00.000Z',
+  },
+  {
+    id: 'local-seed-post-following-1',
+    city_slug: DEFAULT_CITY,
+    author_id: '00000000-0000-0000-0000-000000000003',
+    visibility: 'private',
+    post_type: 'image',
+    content:
+      'Followers-only table booked for late-night specialty coffee & code review ☕',
+    media_url: '/landing/city-meetup.png',
+    media_type: 'image/png',
+    media_items: [
+      {
+        url: '/landing/city-meetup.png',
+        type: 'image',
+        aspect: '9:16',
+      },
+    ],
+    payload: {},
+    hashtags: [],
+    mentions: [],
+    is_pinned: false,
+    created_at: '2026-12-26T12:02:00.000Z',
+    updated_at: '2026-12-26T12:02:00.000Z',
+  },
   {
     id: 'local-seed-post-own',
     author_id: '00000000-0000-0000-0000-000000000001',
@@ -163,6 +279,28 @@ export const LOCAL_PREVIEW_POSTS: Post[] = [
     is_pinned: false,
     created_at: '2026-12-26T11:45:00.000Z',
     updated_at: '2026-12-26T11:45:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_COMMENTS: Comment[] = [
+  {
+    id: '00000000-0000-0000-0000-000000000501',
+    post_id: 'local-seed-post-photo-single',
+    parent_comment_id: null,
+    author_id: '00000000-0000-0000-0000-000000000002',
+    content: 'Rooftop golden hour in Jubilee Hills looks unreal 🔥',
+    gif_url: null,
+    created_at: '2026-12-26T12:20:00.000Z',
+    updated_at: '2026-12-26T12:20:00.000Z',
+    comment_reactions: [],
+  },
+];
+
+export const LOCAL_PREVIEW_STORY_LIKES: StoryLike[] = [
+  {
+    story_id: 'local-seed-story-1',
+    user_id: '00000000-0000-0000-0000-000000000003',
+    created_at: '2026-12-26T11:58:00.000Z',
   },
 ];
 
@@ -444,13 +582,42 @@ export const LOCAL_PREVIEW_CIRCLE_DISCUSSIONS: CircleDiscussion[] = [
 
 export const LOCAL_PREVIEW_NOTIFICATIONS: AppNotification[] = [
   {
+    id: '00000000-0000-0000-0000-000000000902',
+    recipient_id: '00000000-0000-0000-0000-000000000001',
+    actor_id: '00000000-0000-0000-0000-000000000002',
+    kind: 'post_comment',
+    circle_id: null,
+    post_id: 'local-seed-post-photo-single',
+    comment_id: '00000000-0000-0000-0000-000000000501',
+    story_id: null,
+    message: '@ananya_ai commented on your post',
+    read_at: null,
+    created_at: '2026-12-26T12:20:00.000Z',
+  },
+  {
     id: '00000000-0000-0000-0000-000000000901',
     recipient_id: '00000000-0000-0000-0000-000000000001',
     actor_id: '00000000-0000-0000-0000-000000000004',
     kind: 'circle_join_request',
     circle_id: '00000000-0000-0000-0000-000000000603',
+    post_id: null,
+    comment_id: null,
+    story_id: null,
     message: '@meera_ux requested to join HITEC Founders & Referrals',
     read_at: null,
     created_at: '2026-12-26T11:40:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000903',
+    recipient_id: '00000000-0000-0000-0000-000000000001',
+    actor_id: '00000000-0000-0000-0000-000000000003',
+    kind: 'post_like',
+    circle_id: null,
+    post_id: 'local-seed-post-own',
+    comment_id: null,
+    story_id: null,
+    message: '@karthik_dev liked your post',
+    read_at: '2026-12-25T09:10:00.000Z',
+    created_at: '2026-12-24T09:00:00.000Z',
   },
 ];

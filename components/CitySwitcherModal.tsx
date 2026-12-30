@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef } from 'react';
 import { useIsPresent } from '@/lib/use-animated-presence';
+import { useBodyScrollLock } from '@/lib/use-body-scroll-lock';
 import { Check, X } from 'lucide-react';
 import type { City } from '@/lib/types';
 import { useAppBackLayer } from '@/lib/use-app-history';
@@ -23,6 +24,7 @@ export default function CitySwitcherModal({ cities, joined, active, error, onClo
   });
   const dialog = useRef<HTMLDialogElement>(null);
   const present = useIsPresent();
+  useBodyScrollLock(present);
   useLayoutEffect(() => {
     const sheet = dialog.current;
     if (present) sheet?.showModal();
@@ -30,9 +32,19 @@ export default function CitySwitcherModal({ cities, joined, active, error, onClo
   }, [present]);
   const mine = cities.filter(city => city.is_live && joined.includes(city.slug));
   return (
-    <dialog ref={dialog} aria-labelledby="switch-city-title" onCancel={event => { event.preventDefault(); onClose(); }}
+    <dialog
+      ref={dialog}
+      data-testid="city-switcher-dialog"
+      aria-labelledby="switch-city-title"
+      onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
-      className="fixed inset-x-0 top-auto bottom-0 mx-auto max-h-[85dvh] w-full max-w-lg rounded-t-3xl border border-zinc-800 bg-black text-white backdrop:bg-black/75">
+      onTouchMove={event => {
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+        }
+      }}
+      className="fixed inset-x-0 top-auto bottom-0 mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl border border-zinc-800 bg-black text-white backdrop:bg-black/75"
+    >
       <div className="space-y-5 p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         <header className="flex items-center justify-between">
           <h2 id="switch-city-title" className="text-lg font-bold">Switch City Server</h2>

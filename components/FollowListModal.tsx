@@ -14,7 +14,9 @@ import {
 import UserAvatar from '@/components/UserAvatar';
 import { getFollowButtonState, getFollowPair } from '@/lib/follows';
 import { supabase } from '@/lib/supabase';
+import { useIsPresent } from '@/lib/use-animated-presence';
 import { useAppBackLayer } from '@/lib/use-app-history';
+import { useBodyScrollLock } from '@/lib/use-body-scroll-lock';
 import type { Follow, PublicProfile } from '@/lib/types';
 
 interface FollowActionButtonProps {
@@ -240,9 +242,12 @@ export default function FollowListModal({
   onOpenUserPopup,
   onNotify,
 }: FollowListModalProps) {
+  const present = useIsPresent();
+  useBodyScrollLock(present);
+
   useAppBackLayer({
     kind: 'follow-list',
-    active: true,
+    active: present,
     onClose,
   });
 

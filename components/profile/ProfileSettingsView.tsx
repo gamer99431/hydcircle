@@ -470,7 +470,17 @@ export default function ProfileSettingsView({
   }
 
   async function persistProfilePatch(
-    patch: Partial<Pick<Profile, 'is_private' | 'dm_policy'>>,
+    patch: Partial<
+      Pick<
+        Profile,
+        | 'is_private'
+        | 'dm_policy'
+        | 'manual_offline'
+        | 'presence_state'
+        | 'presence'
+        | 'last_seen_at'
+      >
+    >,
     successMessage: string,
     key: string
   ) {
@@ -1051,6 +1061,64 @@ export default function ProfileSettingsView({
             />
           </div>
 
+          {/* Appear Offline Lock */}
+          <div
+            data-testid="settings-appear-offline-row"
+            className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <IconBadge>
+                <Activity className="h-4 w-4" />
+              </IconBadge>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-white">Appear Offline</p>
+                <p className="text-xs text-zinc-500">
+                  {profile.manual_offline
+                    ? 'You appear Offline across all devices until switched back to Online (Auto).'
+                    : 'Automatically shows Online while active, Away after closing, and Offline after 5 minutes.'}
+                </p>
+              </div>
+            </div>
+            <div data-testid="settings-appear-offline-toggle">
+              <SegmentedControl<'auto' | 'offline'>
+                ariaLabel="Appear offline setting"
+                value={profile.manual_offline ? 'offline' : 'auto'}
+                disabled={updatingKey === 'manual_offline'}
+                onChange={(next) => {
+                  const nextOffline = next === 'offline';
+                  const nowIso = new Date().toISOString();
+                  const nextState: PresenceStatus = nextOffline
+                    ? 'offline'
+                    : 'online';
+                  void persistProfilePatch(
+                    {
+                      manual_offline: nextOffline,
+                      presence_state: nextState,
+                      presence: nextState,
+                      last_seen_at: nowIso,
+                    },
+                    nextOffline
+                      ? 'Appear Offline enabled across all sessions.'
+                      : 'Automatic Online presence restored.',
+                    'manual_offline'
+                  );
+                }}
+                options={[
+                  {
+                    value: 'auto',
+                    label: 'Online (Auto)',
+                    dotClass: 'bg-[#22C55E]',
+                  },
+                  {
+                    value: 'offline',
+                    label: 'Offline',
+                    dotClass: 'bg-zinc-500',
+                  },
+                ]}
+              />
+            </div>
+          </div>
+
           {/* Online Status */}
           <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -1058,15 +1126,18 @@ export default function ProfileSettingsView({
                 <Activity className="h-4 w-4" />
               </IconBadge>
               <div className="min-w-0">
-                <p className="text-sm font-bold text-white">Online Status</p>
+                <p className="text-sm font-bold text-white">Status Override</p>
                 <p className="text-xs text-zinc-500">
-                  Show whether you&apos;re Online, Away, or Offline.
+                  {profile.manual_offline
+                    ? 'Locked to Offline while Appear Offline is active.'
+                    : "Show whether you're Online, Away, or Offline."}
                 </p>
               </div>
             </div>
             <SegmentedControl<PresenceStatus>
               ariaLabel="Online status"
-              value={profile.presence}
+              value={profile.manual_offline ? 'offline' : profile.presence}
+              disabled={Boolean(profile.manual_offline)}
               onChange={(next) => onPresenceChange(next)}
               options={PRESENCE_OPTIONS.map((option) => ({
                 value: option.id,

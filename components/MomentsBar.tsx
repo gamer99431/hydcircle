@@ -1,10 +1,12 @@
 'use client';
 
 import { Motion } from '@/components/Motion';
+import { DirectMessageNavIcon } from '@/components/circles/CircleCategoryMeta';
 
 import { filterStoriesForFeed } from '@/lib/cities';
 import { DEFAULT_CITY } from '@/lib/constants';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   Check,
@@ -14,6 +16,7 @@ import {
   ChevronUp,
   Flag,
   Globe,
+  Heart,
   Image as ImageIcon,
   Infinity as InfinityIcon,
   Loader2,
@@ -41,9 +44,11 @@ import {
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
+import { useBodyScrollLock } from '@/lib/use-body-scroll-lock';
 import type {
   PublicProfile,
   Story,
+  StoryLike,
   StoryVisibility,
   UserRole,
 } from '@/lib/types';
@@ -51,9 +56,12 @@ import type {
 interface MomentsBarProps {
   activeCity?: string;
   stories: Story[];
+  storyLikes?: readonly StoryLike[];
   visibility?: StoryVisibility;
   openCreatorRequest?: { id: string; audience?: StoryVisibility } | null;
   onOpenCreatorRequestHandled?: () => void;
+  openStoryRequest?: { id: string; storyId: string } | null;
+  onOpenStoryRequestHandled?: () => void;
   acceptedFollowingIds?: Set<string>;
   currentUserId: string;
   currentUsername: string;
@@ -66,6 +74,8 @@ interface MomentsBarProps {
   isLocalPreview?: boolean;
   onStoryCreated: (story: Story) => void;
   onStoryDeleted: (storyId: string) => void;
+  onToggleStoryLike?: (story: Story) => void;
+  onSendStoryReply?: (story: Story, replyText: string) => Promise<boolean>;
   onOpenUserPopup: (userId: string) => void;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -313,9 +323,12 @@ async function renderTextStoryToBlob(params: {
 export default function MomentsBar({
   activeCity = DEFAULT_CITY,
   stories,
+  storyLikes = [],
   visibility = 'public',
   openCreatorRequest = null,
   onOpenCreatorRequestHandled,
+  openStoryRequest = null,
+  onOpenStoryRequestHandled,
   acceptedFollowingIds,
   currentUserId,
   currentUsername,
@@ -328,6 +341,8 @@ export default function MomentsBar({
   isLocalPreview = false,
   onStoryCreated,
   onStoryDeleted,
+  onToggleStoryLike,
+  onSendStoryReply,
   onOpenUserPopup,
   onNotify,
 }: MomentsBarProps) {
@@ -385,6 +400,13 @@ export default function MomentsBar({
   // Viewer modal state
   const [viewerAuthorId, setViewerAuthorId] = useState<string | null>(null);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [viewerPaused, setViewerPaused] = useState(false);
+  const [replyInputFocused, setReplyInputFocused] = useState(false);
+  const [storyReplyDraft, setStoryReplyDraft] = useState('');
+  const [sendingStoryReply, setSendingStoryReply] = useState(false);
+  const [storyHeartPopKey, setStoryHeartPopKey] = useState(0);
+  const [likersDrawerOpen, setLikersDrawerOpen] = useState(false);
+  const holdStartedAtRef = useRef<number>(0);
   const [confirmDeleteStoryId, setConfirmDeleteStoryId] = useState<
     string | null
   >(null);
@@ -392,6 +414,8 @@ export default function MomentsBar({
   const [reportReason, setReportReason] = useState<string>(
     STORY_REPORT_REASONS[0]
   );
+
+  useBodyScrollLock(createOpen || Boolean(viewerAuthorId));
 
   // Hydrate camera prefs client-side only
   useEffect(() => {
@@ -497,7 +521,15 @@ export default function MomentsBar({
   useAppBackLayer({
     kind: 'story-viewer',
     active: Boolean(viewerAuthorId),
-    onClose: () => setViewerAuthorId(null),
+    onClose: () => {
+      setLikersDrawerOpen(false);
+      setViewerAuthorId(null);
+    },
+  });
+  useAppBackLayer({
+    kind: 'story-likers',
+    active: Boolean(viewerAuthorId && likersDrawerOpen),
+    onClose: () => setLikersDrawerOpen(false),
   });
   useAppBackLayer({
     kind: 'story-delete-confirm',
@@ -788,9 +820,44 @@ export default function MomentsBar({
     }
   }
 
-  // Auto-advance photo stories after duration
+  // Open specific story when requested from Notifications
   useEffect(() => {
-    if (!currentStory || reportOpenForId || confirmDeleteStoryId) return;
+    if (!openStoryRequest) return;
+    const match = activeStories.find((s) => s.id === openStoryRequest.storyId);
+    if (!match) return;
+    const list = storiesByAuthor.get(match.author_id) ?? [];
+    const idx = Math.max(
+      0,
+      list.findIndex((item) => item.id === match.id)
+    );
+    const timer = window.setTimeout(() => {
+      setViewerAuthorId(match.author_id);
+      setViewerIndex(idx);
+      setConfirmDeleteStoryId(null);
+      setReportOpenForId(null);
+      setLikersDrawerOpen(false);
+      onOpenStoryRequestHandled?.();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeStories,
+    onOpenStoryRequestHandled,
+    openStoryRequest,
+    storiesByAuthor,
+  ]);
+
+  // Auto-advance photo stories after duration (pauses on press-and-hold, reply focus, or open drawers)
+  useEffect(() => {
+    if (
+      !currentStory ||
+      viewerPaused ||
+      replyInputFocused ||
+      likersDrawerOpen ||
+      reportOpenForId ||
+      confirmDeleteStoryId
+    ) {
+      return;
+    }
     if (currentStory.media_type === 'video') return;
     const durationMs =
       Math.min(15, Math.max(4, currentStory.duration_sec || 6)) * 1000;
@@ -798,7 +865,15 @@ export default function MomentsBar({
       advanceViewer();
     }, durationMs);
     return () => window.clearTimeout(timer);
-  }, [advanceViewer, confirmDeleteStoryId, currentStory, reportOpenForId]);
+  }, [
+    advanceViewer,
+    confirmDeleteStoryId,
+    currentStory,
+    likersDrawerOpen,
+    replyInputFocused,
+    reportOpenForId,
+    viewerPaused,
+  ]);
 
   function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -1223,6 +1298,40 @@ export default function MomentsBar({
     onNotify('Story reported to CityCircle moderators.', 'success');
   }
 
+  const currentStoryLikes = currentStory
+    ? storyLikes.filter(
+        (item) =>
+          item.story_id === currentStory.id && !blockedIds.has(item.user_id)
+      )
+    : [];
+
+  const currentStoryLikedByMe = currentStoryLikes.some(
+    (item) => item.user_id === currentUserId
+  );
+
+  async function handleStoryReplySubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!currentStory || sendingStoryReply) return;
+    const clean = storyReplyDraft.trim();
+    if (!clean) return;
+    if (!onSendStoryReply) return;
+    setSendingStoryReply(true);
+    const ok = await onSendStoryReply(currentStory, clean);
+    setSendingStoryReply(false);
+    if (ok) {
+      setStoryReplyDraft('');
+      setReplyInputFocused(false);
+    }
+  }
+
+  function handleStoryHeartClick() {
+    if (!currentStory || !onToggleStoryLike) return;
+    if (!currentStoryLikedByMe) {
+      setStoryHeartPopKey((prev) => prev + 1);
+    }
+    onToggleStoryLike(currentStory);
+  }
+
   const myActiveStories = storiesByAuthor.get(currentUserId) ?? [];
   const otherAuthorIds = orderedAuthorIds.filter((id) => id !== currentUserId);
   const progressRatio =
@@ -1445,10 +1554,12 @@ export default function MomentsBar({
       </section>
 
       {/* ================================================================
-          FULL-SCREEN INSTAGRAM-STYLE STORY CREATOR
-          Views: picker | camera | create | preview
+          PORTALED FULL-SCREEN STORY CREATOR & 100dvh OLED STORY VIEWER
          ================================================================ */}
-      <Motion kind="sheet">{createOpen && (
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <>
+      <Motion kind="sheet" scrollLock>{createOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2266,143 +2377,183 @@ export default function MomentsBar({
         </div>
       )}</Motion>
 
-      {/* Full-Screen Story Viewer Modal */}
-      <Motion kind="sheet">{currentStory && viewerAuthorId && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Story viewer"
-          onClick={() => setViewerAuthorId(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-3 sm:p-4 backdrop-blur-xs"
-        >
+      {/* 100dvh Full-Screen Dedicated Pure OLED Story Viewer Page */}
+      <Motion kind="screen" scrollLock>
+        {currentStory && viewerAuthorId && (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0c1014] text-white shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Full-screen story viewer"
+            data-testid="fullscreen-story-viewer"
+            className="cc-panel fixed inset-0 z-[75] flex h-[100dvh] w-full flex-col bg-[#000000] text-white select-none"
           >
-            {/* Multi-segment progress bar */}
-            <div className="flex gap-1 px-3 pt-3">
-              {viewerStories.map((seg, idx) => (
+            {/* Top Gradient Header Overlay: Segmented Progress Bars + Author + Badges + Close */}
+            <div className="relative z-20 bg-gradient-to-b from-black/85 via-black/40 to-transparent px-3.5 pt-3 pb-3 safe-pt">
+              <div className="mx-auto flex w-full max-w-lg flex-col gap-2.5">
+                {/* Multi-segment progress bars */}
                 <div
-                  key={seg.id}
-                  className="h-1 flex-1 overflow-hidden rounded-full bg-white/25"
+                  data-testid="story-progress-bars"
+                  className="flex gap-1"
                 >
-                  <div
-                    className={`h-full origin-left rounded-full bg-white transition-transform ${
-                      idx <= viewerIndex ? 'scale-x-100' : 'scale-x-0'
-                    }`}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Viewer Header: Author @username + Scope badge + timestamp + Delete/Report/Close */}
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = currentStory.author_id;
-                  setViewerAuthorId(null);
-                  onOpenUserPopup(target);
-                }}
-                className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
-              >
-                <UserAvatar
-                  avatarUrl={profilesById[currentStory.author_id]?.avatar_url}
-                  avatarIcon={profilesById[currentStory.author_id]?.avatar_icon}
-                  username={profilesById[currentStory.author_id]?.username}
-                  size="sm"
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="truncate text-xs font-bold hover:underline">
-                      @
-                      {profilesById[currentStory.author_id]?.username ||
-                        (currentStory.author_id === currentUserId
-                          ? currentUsername
-                          : 'member')}
-                    </p>
-                    {((currentStory.visibility ?? 'public') === 'followers' ||
-                      currentStory.visibility === 'private') && (
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-bold">
-                        <Lock className="h-2.5 w-2.5" />
-                        <span>Followers Only</span>
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-white/70">
-                    {formatRelativeTime(currentStory.created_at, nowMs)}
-                  </p>
-                </div>
-              </button>
-
-              <div className="flex items-center gap-1.5">
-                {(currentStory.author_id === currentUserId ||
-                  isStaffRole(currentUserRole)) &&
-                  (confirmDeleteStoryId === currentStory.id ? (
-                    <span className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteStory(currentStory)}
-                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteStoryId(null)}
-                        className="rounded-lg bg-white/15 px-2 py-1 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      aria-label="Delete story"
-                      onClick={() => setConfirmDeleteStoryId(currentStory.id)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-rose-300 hover:bg-white/20 cursor-pointer"
+                  {viewerStories.map((seg, idx) => (
+                    <div
+                      key={seg.id}
+                      className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/28"
                     >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                      <div
+                        className={`h-full origin-left rounded-full bg-white transition-transform duration-300 ${
+                          idx < viewerIndex
+                            ? 'scale-x-100'
+                            : idx === viewerIndex
+                              ? 'scale-x-100'
+                              : 'scale-x-0'
+                        }`}
+                      />
+                    </div>
                   ))}
+                </div>
 
-                {currentStory.author_id !== currentUserId && (
+                {/* Author Row + Visibility Badge + Actions */}
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    aria-label="Report story"
-                    onClick={() =>
-                      setReportOpenForId((prev) =>
-                        prev === currentStory.id ? null : currentStory.id
-                      )
-                    }
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-amber-300 hover:bg-white/20 cursor-pointer"
+                    onClick={() => {
+                      const target = currentStory.author_id;
+                      setLikersDrawerOpen(false);
+                      setViewerAuthorId(null);
+                      onOpenUserPopup(target);
+                    }}
+                    className="flex min-w-0 items-center gap-2.5 text-left cursor-pointer"
                   >
-                    <Flag className="h-4 w-4" />
+                    <UserAvatar
+                      avatarUrl={profilesById[currentStory.author_id]?.avatar_url}
+                      avatarIcon={profilesById[currentStory.author_id]?.avatar_icon}
+                      username={profilesById[currentStory.author_id]?.username}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-extrabold text-white">
+                          @
+                          {profilesById[currentStory.author_id]?.username ||
+                            (currentStory.author_id === currentUserId
+                              ? currentUsername
+                              : 'member')}
+                        </span>
+                        <span className="text-[11px] font-medium text-white/65">
+                          {formatRelativeTime(currentStory.created_at, nowMs)}
+                        </span>
+                        {(currentStory.visibility ?? 'public') === 'followers' ||
+                        currentStory.visibility === 'private' ? (
+                          <span
+                            data-testid="story-viewer-visibility-badge"
+                            className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/12 px-2 py-0.5 text-[10px] font-bold text-white"
+                          >
+                            <Lock className="h-2.5 w-2.5" />
+                            <span>Followers Only</span>
+                          </span>
+                        ) : (
+                          <span
+                            data-testid="story-viewer-visibility-badge"
+                            className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/90"
+                          >
+                            <Globe className="h-2.5 w-2.5" />
+                            <span>Public</span>
+                          </span>
+                        )}
+                        {viewerPaused && (
+                          <span className="rounded-full bg-white/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white/85">
+                            Paused
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  aria-label="Close story viewer"
-                  onClick={() => setViewerAuthorId(null)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {(currentStory.author_id === currentUserId ||
+                      isStaffRole(currentUserRole)) &&
+                      (confirmDeleteStoryId === currentStory.id ? (
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteStory(currentStory)}
+                            className="rounded-full bg-rose-600 px-3 py-1 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteStoryId(null)}
+                            className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="Delete story"
+                          onClick={() =>
+                            setConfirmDeleteStoryId(currentStory.id)
+                          }
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-rose-300 hover:bg-white/20 cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      ))}
+
+                    {currentStory.author_id !== currentUserId && (
+                      <button
+                        type="button"
+                        aria-label="Report story"
+                        onClick={() =>
+                          setReportOpenForId((prev) =>
+                            prev === currentStory.id ? null : currentStory.id
+                          )
+                        }
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-amber-300 hover:bg-white/20 cursor-pointer"
+                      >
+                        <Flag className="h-4 w-4" />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      aria-label="Close story viewer"
+                      data-testid="story-viewer-close"
+                      onClick={() => {
+                        setLikersDrawerOpen(false);
+                        setViewerAuthorId(null);
+                      }}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/22 cursor-pointer"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Story Media */}
-            <div className="relative flex min-h-[320px] flex-1 items-center justify-center bg-black">
+            {/* Edge-to-Edge Story Media Stage with Left/Right Tap Edges & Press-and-Hold Pause */}
+            <div
+              onPointerDown={() => {
+                holdStartedAtRef.current = Date.now();
+                setViewerPaused(true);
+              }}
+              onPointerUp={() => setViewerPaused(false)}
+              onPointerCancel={() => setViewerPaused(false)}
+              onPointerLeave={() => setViewerPaused(false)}
+              className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#000000]"
+            >
               {currentStory.media_type === 'video' ? (
                 <video
                   key={currentStory.id}
                   src={currentStory.media_url}
                   autoPlay
-                  controls
                   playsInline
                   onEnded={advanceViewer}
-                  className="max-h-[64dvh] w-full object-contain"
+                  className="h-full w-full max-w-lg object-contain"
                 />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -2410,73 +2561,271 @@ export default function MomentsBar({
                   key={currentStory.id}
                   src={currentStory.media_url}
                   alt={currentStory.caption || 'Story'}
-                  className="max-h-[64dvh] w-full object-contain"
+                  className="h-full w-full max-w-lg object-contain"
                 />
               )}
 
+              {/* Left 32% / Right 68% Invisible Tap Zones for Prev / Next Story */}
               <button
                 type="button"
                 aria-label="Previous story"
-                onClick={stepViewerBack}
-                className="absolute left-2 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 cursor-pointer"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-
+                data-testid="story-prev-zone"
+                onClick={() => {
+                  if (Date.now() - holdStartedAtRef.current > 260) return;
+                  stepViewerBack();
+                }}
+                className="absolute inset-y-0 left-0 z-10 w-[32%] cursor-pointer bg-transparent"
+              />
               <button
                 type="button"
                 aria-label="Next story"
+                data-testid="story-next-zone"
+                onClick={() => {
+                  if (Date.now() - holdStartedAtRef.current > 260) return;
+                  advanceViewer();
+                }}
+                className="absolute inset-y-0 right-0 z-10 w-[68%] cursor-pointer bg-transparent"
+              />
+
+              {/* Desktop subtle chevrons */}
+              <button
+                type="button"
+                aria-label="Previous story arrow"
+                onClick={stepViewerBack}
+                className="hidden sm:inline-flex absolute left-4 top-1/2 z-20 -translate-y-1/2 h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white backdrop-blur-xs hover:bg-white/20 cursor-pointer"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next story arrow"
                 onClick={advanceViewer}
-                className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 cursor-pointer"
+                className="hidden sm:inline-flex absolute right-4 top-1/2 z-20 -translate-y-1/2 h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white backdrop-blur-xs hover:bg-white/20 cursor-pointer"
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
+
+              {currentStory.caption && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 mx-auto max-w-md px-5 text-center">
+                  <p className="inline-block rounded-2xl border border-white/12 bg-black/65 px-4 py-2 text-xs font-medium leading-relaxed text-white backdrop-blur-md">
+                    {currentStory.caption}
+                  </p>
+                </div>
+              )}
             </div>
 
-            {currentStory.caption && (
-              <div className="border-t border-white/10 bg-[#14181d] px-4 py-3 text-center text-xs font-medium text-white">
-                {currentStory.caption}
-              </div>
-            )}
-
-            {/* Inline Report Drawer */}
-            <Motion kind="modal">{reportOpenForId === currentStory.id && (
-              <form
-                onSubmit={(e) => void handleReportStory(e, currentStory)}
-                className="cc-panel border-t border-white/15 bg-[#14181d] p-3.5 space-y-2.5"
-              >
-                <p className="text-xs font-bold">Report this story</p>
-                <select
-                  value={reportReason}
-                  onChange={(e) => setReportReason(e.target.value)}
-                  className="min-h-[38px] w-full rounded-xl border border-white/20 bg-[#25292e] px-3 text-xs text-white"
-                >
-                  {STORY_REPORT_REASONS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex justify-end gap-2">
+            {/* Bottom Interaction Bar: Unified Reply Pill + Circular Send + Heart Like (+ Author Likes Drawer Pill) */}
+            <div
+              data-testid="story-viewer-bottom-bar"
+              className="relative z-20 border-t border-white/10 bg-[#000000]/95 px-3.5 py-3 safe-pb"
+            >
+              <div className="mx-auto flex w-full max-w-lg items-center gap-2.5">
+                {currentStory.author_id === currentUserId ? (
                   <button
                     type="button"
-                    onClick={() => setReportOpenForId(null)}
-                    className="min-h-[36px] rounded-xl bg-white/10 px-3 text-xs font-semibold cursor-pointer"
+                    data-testid="story-likers-btn"
+                    onClick={() => setLikersDrawerOpen(true)}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-between rounded-full border border-white/18 bg-white/[0.08] px-4 text-xs font-bold text-white transition hover:bg-white/[0.14] cursor-pointer"
                   >
-                    Cancel
+                    <span className="inline-flex items-center gap-2">
+                      <Heart className="h-4 w-4 fill-[#EF4444] text-[#EF4444]" />
+                      <span>
+                        {currentStoryLikes.length}{' '}
+                        {currentStoryLikes.length === 1 ? 'like' : 'likes'}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-white/65">
+                      View who liked
+                    </span>
                   </button>
-                  <button
-                    type="submit"
-                    className="min-h-[36px] rounded-xl bg-white px-3.5 text-xs font-bold text-black cursor-pointer"
+                ) : (
+                  <form
+                    onSubmit={(e) => void handleStoryReplySubmit(e)}
+                    className="flex flex-1 items-center gap-2"
                   >
-                    Submit Report
-                  </button>
+                    <div className="flex min-h-[44px] flex-1 items-center rounded-full border border-white/20 bg-white/[0.08] pl-4 pr-1.5 backdrop-blur-md focus-within:border-white/55">
+                      <input
+                        type="text"
+                        data-testid="story-reply-input"
+                        value={storyReplyDraft}
+                        onFocus={() => setReplyInputFocused(true)}
+                        onBlur={() => setReplyInputFocused(false)}
+                        onChange={(e) => setStoryReplyDraft(e.target.value)}
+                        maxLength={280}
+                        placeholder={`Reply to @${
+                          profilesById[currentStory.author_id]?.username ||
+                          'member'
+                        }...`}
+                        className="min-w-0 flex-1 bg-transparent text-xs font-medium text-white placeholder:text-white/55 outline-none sm:text-sm"
+                      />
+                      <button
+                        type="submit"
+                        data-testid="story-reply-send-btn"
+                        aria-label="Send story reply"
+                        disabled={!storyReplyDraft.trim() || sendingStoryReply}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:opacity-90 active:scale-95 disabled:opacity-35 cursor-pointer"
+                      >
+                        {sendingStoryReply ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <DirectMessageNavIcon className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="story-like-btn"
+                  aria-label={
+                    currentStoryLikedByMe ? 'Unlike story' : 'Like story'
+                  }
+                  aria-pressed={currentStoryLikedByMe}
+                  onClick={handleStoryHeartClick}
+                  className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/18 bg-white/[0.08] px-3 text-xs font-bold text-white transition hover:bg-white/[0.15] active:scale-95 cursor-pointer"
+                >
+                  <Heart
+                    key={storyHeartPopKey}
+                    className={`h-5 w-5 transition ${
+                      storyHeartPopKey > 0 ? 'animate-cc-heart-pop' : ''
+                    } ${
+                      currentStoryLikedByMe
+                        ? 'fill-[#EF4444] text-[#EF4444]'
+                        : 'text-white'
+                    }`}
+                  />
+                  {currentStoryLikes.length > 0 && (
+                    <span className="tabular-nums">
+                      {currentStoryLikes.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Author Story Likers Sheet */}
+            <Motion kind="sheet">
+              {likersDrawerOpen && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Story likes"
+                  data-testid="story-likers-sheet"
+                  onClick={() => setLikersDrawerOpen(false)}
+                  className="fixed inset-0 z-30 flex items-end justify-center bg-black/70 backdrop-blur-xs"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-lg rounded-t-3xl border-t border-white/15 bg-[#0a0a0a] p-4 pb-6 safe-pb text-white space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-extrabold">
+                        Liked by ({currentStoryLikes.length})
+                      </h3>
+                      <button
+                        type="button"
+                        aria-label="Close story likes"
+                        onClick={() => setLikersDrawerOpen(false)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {currentStoryLikes.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-white/55">
+                        No likes on this story yet.
+                      </p>
+                    ) : (
+                      <div className="max-h-[46dvh] space-y-2 overflow-y-auto">
+                        {currentStoryLikes.map((like) => {
+                          const liker = profilesById[like.user_id];
+                          const handle = liker?.username || 'member';
+                          return (
+                            <button
+                              key={`${like.story_id}:${like.user_id}`}
+                              type="button"
+                              onClick={() => {
+                                setLikersDrawerOpen(false);
+                                setViewerAuthorId(null);
+                                onOpenUserPopup(like.user_id);
+                              }}
+                              className="flex w-full items-center justify-between rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-left hover:bg-white/[0.08] cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2.5">
+                                <UserAvatar
+                                  avatarUrl={liker?.avatar_url}
+                                  avatarIcon={liker?.avatar_icon}
+                                  username={handle}
+                                  size="sm"
+                                />
+                                <span className="text-xs font-extrabold">
+                                  @{handle}
+                                </span>
+                              </span>
+                              <Heart className="h-4 w-4 fill-[#EF4444] text-[#EF4444]" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </form>
-            )}</Motion>
+              )}
+            </Motion>
+
+            {/* Inline Report Drawer */}
+            <Motion kind="modal">
+              {reportOpenForId === currentStory.id && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Report story"
+                  onClick={() => setReportOpenForId(null)}
+                  className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+                >
+                  <form
+                    onClick={(e) => e.stopPropagation()}
+                    onSubmit={(e) => void handleReportStory(e, currentStory)}
+                    className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#121214] p-4 space-y-3"
+                  >
+                    <p className="text-sm font-extrabold">Report this story</p>
+                    <select
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      className="min-h-[40px] w-full rounded-xl border border-white/20 bg-[#1c1c20] px-3 text-xs text-white"
+                    >
+                      {STORY_REPORT_REASONS.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReportOpenForId(null)}
+                        className="min-h-[38px] rounded-xl bg-white/10 px-3.5 text-xs font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="min-h-[38px] rounded-xl bg-white px-4 text-xs font-bold text-black cursor-pointer"
+                      >
+                        Submit Report
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </Motion>
           </div>
-        </div>
-      )}</Motion>
+        )}
+      </Motion>
+          </>,
+          document.body
+        )}
     </>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { PresentContext, useAnimatedPresence } from '@/lib/use-animated-presence';
+import { useBodyScrollLock } from '@/lib/use-body-scroll-lock';
 
 type MotionKind = 'sheet' | 'modal' | 'screen' | 'tab' | 'base';
 
@@ -10,12 +11,17 @@ export function Motion({
   kind,
   children,
   panel = false,
+  scrollLock,
 }: {
   kind: MotionKind;
   children: ReactNode;
   panel?: boolean;
+  scrollLock?: boolean;
 }) {
   const { container, present, content } = useAnimatedPresence(children);
+  const lockActive =
+    scrollLock ?? (!panel && (kind === 'sheet' || kind === 'modal'));
+  useBodyScrollLock(Boolean(content) && present && lockActive);
   if (!content) return null;
   return (
     <PresentContext.Provider value={present}>
