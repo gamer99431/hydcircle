@@ -17,6 +17,7 @@ import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
   AppNotification,
   Circle,
+  CircleAdmin,
   CircleDiscussion,
   CircleJoinRequest,
   CircleMember,
@@ -37,6 +38,7 @@ interface CirclesViewProps {
   currentUsername: string;
   circles: readonly Circle[];
   members: readonly CircleMember[];
+  circleAdmins: readonly CircleAdmin[];
   joinRequests: readonly CircleJoinRequest[];
   discussions: readonly CircleDiscussion[];
   profilesById: Record<string, PublicProfile>;
@@ -48,6 +50,10 @@ interface CirclesViewProps {
   onOpenUserPopup: (userId: string) => void;
   onCircleCreated: (circle: Circle, creatorMember: CircleMember) => void;
   onCircleUpdated: (circle: Circle) => void;
+  onCircleAdminsChanged: (
+    circleId: string,
+    nextAdmins: CircleAdmin[]
+  ) => void;
   onVisibilityChanged: (
     circleId: string,
     nextVisibility: CircleVisibility
@@ -74,6 +80,7 @@ export default function CirclesView({
   currentUsername,
   circles,
   members,
+  circleAdmins,
   joinRequests,
   discussions,
   profilesById,
@@ -85,6 +92,7 @@ export default function CirclesView({
   onOpenUserPopup,
   onCircleCreated,
   onCircleUpdated,
+  onCircleAdminsChanged,
   onVisibilityChanged,
   onJoinedPublic,
   onLeftCircle,
@@ -166,9 +174,10 @@ export default function CirclesView({
             userId: currentUserId,
             members,
             joinRequests,
+            circleAdmins,
           })
         : null,
-    [currentUserId, joinRequests, members, selectedCircle]
+    [circleAdmins, currentUserId, joinRequests, members, selectedCircle]
   );
 
   const activeScene = createOpen
@@ -391,6 +400,7 @@ export default function CirclesView({
           currentUserId={currentUserId}
           currentUsername={currentUsername}
           members={members}
+          circleAdmins={circleAdmins}
           joinRequests={joinRequests}
           discussions={discussions}
           profilesById={profilesById}
@@ -419,7 +429,9 @@ export default function CirclesView({
           <CircleAdminPortal
             circle={selectedCircle}
             currentUserId={currentUserId}
+            currentUsername={currentUsername}
             members={members}
+            circleAdmins={circleAdmins}
             joinRequests={joinRequests}
             profilesById={profilesById}
             nowMs={nowMs}
@@ -427,6 +439,7 @@ export default function CirclesView({
             onBack={() => setAdminOpen(false)}
             onOpenUserPopup={onOpenUserPopup}
             onCircleUpdated={onCircleUpdated}
+            onCircleAdminsChanged={onCircleAdminsChanged}
             onVisibilityChanged={onVisibilityChanged}
             onRequestApproved={onRequestApproved}
             onRequestDeclined={onRequestDeclined}

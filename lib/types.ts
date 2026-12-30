@@ -223,6 +223,14 @@ export interface CircleMember {
   joined_at: string;
 }
 
+export interface CircleAdmin {
+  id: string;
+  circle_id: string;
+  user_id: string;
+  granted_by: string | null;
+  created_at: string;
+}
+
 export interface CircleJoinRequest {
   id: string;
   circle_id: string;

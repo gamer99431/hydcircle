@@ -28,9 +28,14 @@ import {
 import { formatRelativeTime } from '@/lib/feed-utils';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
+import {
+  getCircleMemberRoleBadge,
+  RoleBadge,
+} from '@/features/admin-roles';
 import type {
   AppNotification,
   Circle,
+  CircleAdmin,
   CircleDiscussion,
   CircleJoinRequest,
   CircleMember,
@@ -42,6 +47,7 @@ interface CircleDetailScreenProps {
   currentUserId: string;
   currentUsername: string;
   members: readonly CircleMember[];
+  circleAdmins: readonly CircleAdmin[];
   joinRequests: readonly CircleJoinRequest[];
   discussions: readonly CircleDiscussion[];
   profilesById: Record<string, PublicProfile>;
@@ -68,6 +74,7 @@ export default function CircleDetailScreen({
   currentUserId,
   currentUsername,
   members,
+  circleAdmins,
   joinRequests,
   discussions,
   profilesById,
@@ -144,21 +151,34 @@ export default function CircleDetailScreen({
         userId: currentUserId,
         members,
         joinRequests,
+        circleAdmins,
       }),
-    [circle, currentUserId, joinRequests, members]
+    [circle, circleAdmins, currentUserId, joinRequests, members]
   );
 
   const visibleMembers = useMemo(
-    () =>
-      members
+    () => {
+      const adminIds = new Set(
+        circleAdmins
+          .filter((admin) => admin.circle_id === circle.id)
+          .map((admin) => admin.user_id)
+      );
+      const rank = (member: CircleMember) => {
+        if (circle.created_by === member.user_id) return 0;
+        if (adminIds.has(member.user_id) || member.role === 'admin') return 1;
+        return 2;
+      };
+      return members
         .filter(
           (m) => m.circle_id === circle.id && !blockedIds.has(m.user_id)
         )
         .sort((a, b) => {
-          if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+          const rankDiff = rank(a) - rank(b);
+          if (rankDiff !== 0) return rankDiff;
           return Date.parse(a.joined_at) - Date.parse(b.joined_at);
-        }),
-    [blockedIds, circle.id, members]
+        });
+    },
+    [blockedIds, circle.created_by, circle.id, circleAdmins, members]
   );
 
   const totalMemberCount = Math.max(circle.member_count, visibleMembers.length);
@@ -229,24 +249,32 @@ export default function CircleDetailScreen({
         created_at: nowIso,
         reviewed_at: null,
       };
-      const adminMembers = members.filter(
-        (m) =>
-          m.circle_id === circle.id &&
-          m.role === 'admin' &&
-          m.user_id !== currentUserId
-      );
-      const adminNotifications: AppNotification[] = adminMembers.map(
-        (admin) => ({
-          id: `local-notif-${crypto.randomUUID()}`,
-          recipient_id: admin.user_id,
-          actor_id: currentUserId,
-          kind: 'circle_join_request',
-          circle_id: circle.id,
-          message: `@${currentUsername} requested to join ${circle.name}`,
-          read_at: null,
-          created_at: nowIso,
-        })
-      );
+      const adminMemberIds = new Set<string>();
+      if (circle.created_by) adminMemberIds.add(circle.created_by);
+      for (const admin of circleAdmins) {
+        if (admin.circle_id === circle.id) adminMemberIds.add(admin.user_id);
+      }
+      for (const member of members) {
+        if (
+          member.circle_id === circle.id &&
+          member.role === 'admin'
+        ) {
+          adminMemberIds.add(member.user_id);
+        }
+      }
+      adminMemberIds.delete(currentUserId);
+      const adminNotifications: AppNotification[] = [
+        ...adminMemberIds,
+      ].map((recipientId) => ({
+        id: `local-notif-${crypto.randomUUID()}`,
+        recipient_id: recipientId,
+        actor_id: currentUserId,
+        kind: 'circle_join_request',
+        circle_id: circle.id,
+        message: `@${currentUsername} requested to join ${circle.name}`,
+        read_at: null,
+        created_at: nowIso,
+      }));
       setSubmittingAction(false);
       setAnswerDraft('');
       setJoinSheetOpen(false);
@@ -310,12 +338,31 @@ export default function CircleDetailScreen({
 
   async function handleLeaveCircle() {
     if (submittingAction) return;
-    const otherAdmins = members.filter(
-      (m) =>
+    const otherAdminIds = new Set(
+      circleAdmins
+        .filter(
+          (admin) =>
+            admin.circle_id === circle.id &&
+            admin.user_id !== currentUserId
+        )
+        .map((admin) => admin.user_id)
+    );
+    if (
+      circle.created_by &&
+      circle.created_by !== currentUserId
+    ) {
+      otherAdminIds.add(circle.created_by);
+    }
+    for (const m of members) {
+      if (
         m.circle_id === circle.id &&
         m.role === 'admin' &&
         m.user_id !== currentUserId
-    );
+      ) {
+        otherAdminIds.add(m.user_id);
+      }
+    }
+    const otherAdmins = [...otherAdminIds];
     if (access.isAdmin && otherAdmins.length === 0 && totalMemberCount > 1) {
       setConfirmLeaveOpen(false);
       onNotify(
@@ -767,6 +814,12 @@ export default function CircleDetailScreen({
                 {threads.map(({ root, replies }) => {
                   const rootAuthor = profilesById[root.user_id];
                   const rootHandle = rootAuthor?.username || 'member';
+                  const rootRoleBadge = getCircleMemberRoleBadge({
+                    circle,
+                    memberUserId: root.user_id,
+                    profile: rootAuthor,
+                    circleAdmins,
+                  });
                   const canDeleteRoot =
                     root.user_id === currentUserId || access.isAdmin;
 
@@ -804,6 +857,7 @@ export default function CircleDetailScreen({
                                 >
                                   @{rootHandle}
                                 </button>
+                                <RoleBadge role={rootRoleBadge} />
                                 <span className="text-[var(--thread-muted)]">
                                   · {formatRelativeTime(root.created_at, nowMs)}
                                 </span>
@@ -883,6 +937,12 @@ export default function CircleDetailScreen({
                       {replies.map((reply, idx) => {
                         const replyAuthor = profilesById[reply.user_id];
                         const replyHandle = replyAuthor?.username || 'member';
+                        const replyRoleBadge = getCircleMemberRoleBadge({
+                          circle,
+                          memberUserId: reply.user_id,
+                          profile: replyAuthor,
+                          circleAdmins,
+                        });
                         const canDeleteReply =
                           reply.user_id === currentUserId || access.isAdmin;
 
@@ -934,6 +994,7 @@ export default function CircleDetailScreen({
                                     >
                                       @{replyHandle}
                                     </button>
+                                    <RoleBadge role={replyRoleBadge} />
                                     <span className="text-[var(--thread-muted)]">
                                       ·{' '}
                                       {formatRelativeTime(
@@ -1140,6 +1201,12 @@ export default function CircleDetailScreen({
                         {visibleMembers.map((m) => {
                           const person = profilesById[m.user_id];
                           const handle = person?.username || 'member';
+                          const roleBadge = getCircleMemberRoleBadge({
+                            circle,
+                            memberUserId: m.user_id,
+                            profile: person,
+                            circleAdmins,
+                          });
                           return (
                             <button
                               key={m.user_id}
@@ -1158,9 +1225,12 @@ export default function CircleDetailScreen({
                                   size="sm"
                                 />
                                 <div className="min-w-0">
-                                  <p className="truncate text-xs font-extrabold text-[var(--text)]">
-                                    @{handle}
-                                  </p>
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <p className="truncate text-xs font-extrabold text-[var(--text)]">
+                                      @{handle}
+                                    </p>
+                                    <RoleBadge role={roleBadge} />
+                                  </div>
                                   {person?.bio && (
                                     <p className="line-clamp-1 text-[11px] text-[var(--text-muted)]">
                                       {person.bio}
@@ -1168,10 +1238,6 @@ export default function CircleDetailScreen({
                                   )}
                                 </div>
                               </div>
-
-                              <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[10px] font-bold uppercase text-[var(--text-muted)]">
-                                {m.role}
-                              </span>
                             </button>
                           );
                         })}

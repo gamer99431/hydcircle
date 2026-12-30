@@ -38,7 +38,8 @@ import {
   LOCAL_PREVIEW_PROFILE,
   LOCAL_PREVIEW_STORIES,
 } from '@/lib/preview-fixtures';
-import { getRoleMeta, isStaffRole, normalizeRole } from '@/lib/rbac';
+import { isStaffRole, normalizeRole } from '@/lib/rbac';
+import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import { supabase } from '@/lib/supabase';
 import type {
   AdminAuditLog,
@@ -181,6 +182,7 @@ export default function AdminPortalPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isLocalPreview, setIsLocalPreview] = useState(false);
+  const [fromSettings, setFromSettings] = useState(false);
 
   const [actorProfile, setActorProfile] = useState<Profile | null>(null);
   const [accessRestricted, setAccessRestricted] = useState(false);
@@ -217,6 +219,14 @@ export default function AdminPortalPage() {
       window.clearTimeout(timeout);
       window.clearInterval(interval);
     };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const timer = window.setTimeout(() => {
+      setFromSettings(params.get('from') === 'settings');
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const fetchAdminTables = useCallback(async () => {
@@ -421,6 +431,14 @@ export default function AdminPortalPage() {
     };
   }, [auditLogs.length, channels.length, posts, reports, stories.length, users]);
 
+  const backHref = fromSettings
+    ? isLocalPreview
+      ? '/?preview_shell=1&tab=profile&settings=1'
+      : '/?tab=profile&settings=1'
+    : isLocalPreview
+      ? '/?preview_shell=1'
+      : '/';
+
   if (loading) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] text-[var(--text)]">
@@ -460,7 +478,7 @@ export default function AdminPortalPage() {
               Co-Founders, and Admins.
             </p>
             <Link
-              href={isLocalPreview ? '/?preview_shell=1' : '/'}
+              href={backHref}
               className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-bold text-[var(--accent-contrast)] hover:opacity-95"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -471,8 +489,6 @@ export default function AdminPortalPage() {
       </div>
     );
   }
-
-  const actorRoleMeta = getRoleMeta(actorProfile.role);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
@@ -486,12 +502,12 @@ export default function AdminPortalPage() {
                 <h1 className="truncate text-sm sm:text-base font-extrabold">
                   CityCircle Admin
                 </h1>
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${actorRoleMeta.badgeClass}`}
-                >
-                  <span>{actorRoleMeta.emoji}</span>
-                  <span>{actorRoleMeta.label}</span>
-                </span>
+                <RoleBadge
+                  role={getPlatformRoleBadge(
+                    actorProfile.role,
+                    actorProfile.username
+                  )}
+                />
               </div>
               <p className="truncate text-[11px] text-[var(--text-muted)]">
                 Signed in as @{actorProfile.username}
@@ -523,7 +539,7 @@ export default function AdminPortalPage() {
             <ThemeToggle showPalettes denseHeader />
 
             <Link
-              href={isLocalPreview ? '/?preview_shell=1' : '/'}
+              href={backHref}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-contrast)] hover:opacity-95"
             >
               <ArrowLeft className="h-3.5 w-3.5" />

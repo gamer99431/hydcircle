@@ -14,6 +14,12 @@ import {
 import { CircleCategoryIcon } from '@/components/circles/CircleCategoryMeta';
 import UserAvatar from '@/components/UserAvatar';
 import {
+  CircleAdminManager,
+  getCircleMemberRoleBadge,
+  isPlatformFounderRole,
+  RoleBadge,
+} from '@/features/admin-roles';
+import {
   CIRCLE_CATEGORIES,
   DEFAULT_CIRCLE_JOIN_QUESTION,
 } from '@/lib/circles';
@@ -21,6 +27,7 @@ import { formatRelativeTime } from '@/lib/feed-utils';
 import { supabase } from '@/lib/supabase';
 import type {
   Circle,
+  CircleAdmin,
   CircleCategory,
   CircleJoinRequest,
   CircleMember,
@@ -31,7 +38,9 @@ import type {
 interface CircleAdminPortalProps {
   circle: Circle;
   currentUserId: string;
+  currentUsername?: string;
   members: readonly CircleMember[];
+  circleAdmins: readonly CircleAdmin[];
   joinRequests: readonly CircleJoinRequest[];
   profilesById: Record<string, PublicProfile>;
   nowMs: number;
@@ -39,6 +48,10 @@ interface CircleAdminPortalProps {
   onBack: () => void;
   onOpenUserPopup: (userId: string) => void;
   onCircleUpdated: (updated: Circle) => void;
+  onCircleAdminsChanged: (
+    circleId: string,
+    nextAdmins: CircleAdmin[]
+  ) => void;
   onVisibilityChanged: (
     circleId: string,
     nextVisibility: CircleVisibility
@@ -52,7 +65,9 @@ interface CircleAdminPortalProps {
 export default function CircleAdminPortal({
   circle,
   currentUserId,
+  currentUsername,
   members,
+  circleAdmins,
   joinRequests,
   profilesById,
   nowMs,
@@ -60,6 +75,7 @@ export default function CircleAdminPortal({
   onBack,
   onOpenUserPopup,
   onCircleUpdated,
+  onCircleAdminsChanged,
   onVisibilityChanged,
   onRequestApproved,
   onRequestDeclined,
@@ -84,15 +100,29 @@ export default function CircleAdminPortal({
   );
   const [removingUserId, setRemovingUserId] = useState<string | null>(null);
 
-  const circleMembers = useMemo(
-    () =>
-      members
-        .filter((m) => m.circle_id === circle.id)
-        .sort((a, b) => {
-          if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
-          return Date.parse(a.joined_at) - Date.parse(b.joined_at);
-        }),
-    [circle.id, members]
+  const circleMembers = useMemo(() => {
+    const adminIds = new Set(
+      circleAdmins
+        .filter((admin) => admin.circle_id === circle.id)
+        .map((admin) => admin.user_id)
+    );
+    const rank = (member: CircleMember) => {
+      if (circle.created_by === member.user_id) return 0;
+      if (adminIds.has(member.user_id) || member.role === 'admin') return 1;
+      return 2;
+    };
+    return members
+      .filter((m) => m.circle_id === circle.id)
+      .sort((a, b) => {
+        const rankDiff = rank(a) - rank(b);
+        if (rankDiff !== 0) return rankDiff;
+        return Date.parse(a.joined_at) - Date.parse(b.joined_at);
+      });
+  }, [circle.created_by, circle.id, circleAdmins, members]);
+
+  const scopedCircleAdmins = useMemo(
+    () => circleAdmins.filter((admin) => admin.circle_id === circle.id),
+    [circle.id, circleAdmins]
   );
 
   const pendingRequests = useMemo(
@@ -263,6 +293,21 @@ export default function CircleAdminPortal({
         onNotify(error.message, 'error');
         return;
       }
+      if (
+        circleAdmins.some(
+          (admin) =>
+            admin.circle_id === circle.id && admin.user_id === targetUserId
+        )
+      ) {
+        const { error: revokeError } = await supabase
+          .from('circle_admins')
+          .delete()
+          .eq('circle_id', circle.id)
+          .eq('user_id', targetUserId);
+        if (revokeError) {
+          onNotify(revokeError.message, 'error');
+        }
+      }
     }
 
     onMemberRemoved(circle.id, targetUserId);
@@ -401,7 +446,23 @@ export default function CircleAdminPortal({
         )}
       </div>
 
-      {/* 2. Visibility Switch */}
+      {/* 2. Scoped Circle Admins */}
+      <CircleAdminManager
+        circle={circle}
+        currentUserId={currentUserId}
+        currentUserRole={profilesById[currentUserId]?.role ?? null}
+        currentUsername={
+          currentUsername ?? profilesById[currentUserId]?.username ?? null
+        }
+        members={members}
+        admins={scopedCircleAdmins}
+        profilesById={profilesById}
+        isLocalPreview={isLocalPreview}
+        onAdminsChange={onCircleAdminsChanged}
+        onNotify={onNotify}
+      />
+
+      {/* 3. Visibility Switch */}
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
         <div className="space-y-0.5">
           <h2 className="text-sm font-extrabold text-[var(--text)]">
@@ -581,6 +642,15 @@ export default function CircleAdminPortal({
             const handle = person?.username || 'member';
             const isSelf = member.user_id === currentUserId;
             const confirming = confirmRemoveUserId === member.user_id;
+            const isProtected =
+              member.user_id === circle.created_by ||
+              isPlatformFounderRole(person?.role, person?.username);
+            const roleBadge = getCircleMemberRoleBadge({
+              circle,
+              memberUserId: member.user_id,
+              profile: person,
+              circleAdmins,
+            });
 
             return (
               <div
@@ -603,14 +673,12 @@ export default function CircleAdminPortal({
                       <span className="truncate text-xs font-extrabold text-[var(--text)]">
                         @{handle}
                       </span>
-                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--text-muted)]">
-                        {member.role}
-                      </span>
+                      <RoleBadge role={roleBadge} />
                     </div>
                   </div>
                 </button>
 
-                {!isSelf && (
+                {!isSelf && !isProtected && (
                   <div className="shrink-0">
                     {confirming ? (
                       <div className="flex items-center gap-1">

@@ -8,6 +8,7 @@ import { DEFAULT_CITY } from './constants';
 import type {
   AppNotification,
   Circle,
+  CircleAdmin,
   CircleDiscussion,
   CircleJoinRequest,
   CircleMember,
@@ -526,6 +527,23 @@ export const LOCAL_PREVIEW_CIRCLE_MEMBERS: CircleMember[] = [
     user_id: '00000000-0000-0000-0000-000000000003',
     role: 'member',
     joined_at: '2026-12-26T09:40:00.000Z',
+  },
+];
+
+export const LOCAL_PREVIEW_CIRCLE_ADMINS: CircleAdmin[] = [
+  {
+    id: '00000000-0000-0000-0000-000000000651',
+    circle_id: '00000000-0000-0000-0000-000000000603',
+    user_id: '00000000-0000-0000-0000-000000000002',
+    granted_by: '00000000-0000-0000-0000-000000000001',
+    created_at: '2026-12-26T09:05:00.000Z',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000652',
+    circle_id: '00000000-0000-0000-0000-000000000605',
+    user_id: '00000000-0000-0000-0000-000000000003',
+    granted_by: '00000000-0000-0000-0000-000000000001',
+    created_at: '2026-12-26T09:40:00.000Z',
   },
 ];
 

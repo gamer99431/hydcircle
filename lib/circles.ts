@@ -2,6 +2,7 @@ import { DEFAULT_CITY } from './constants';
 import type {
   AppNotification,
   Circle,
+  CircleAdmin,
   CircleCategory,
   CircleDiscussion,
   CircleJoinRequest,
@@ -94,13 +95,24 @@ export function getCircleAccessState(input: {
   userId: string;
   members: readonly CircleMember[];
   joinRequests: readonly CircleJoinRequest[];
+  circleAdmins?: readonly CircleAdmin[];
 }): CircleAccessState {
-  const { circle, userId, members, joinRequests } = input;
+  const { circle, userId, members, joinRequests, circleAdmins } = input;
   const membership = members.find(
     (m) => m.circle_id === circle.id && m.user_id === userId
   );
-  const isMember = Boolean(membership);
-  const isAdmin = membership?.role === 'admin';
+  const isCreator = Boolean(
+    circle.created_by && circle.created_by === userId
+  );
+  const isMember = Boolean(membership) || isCreator;
+  const isAdmin =
+    isCreator ||
+    (circleAdmins
+      ? circleAdmins.some(
+          (admin) =>
+            admin.circle_id === circle.id && admin.user_id === userId
+        )
+      : membership?.role === 'admin');
   const pendingRequest =
     !isMember
       ? (joinRequests.find(

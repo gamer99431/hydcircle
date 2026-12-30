@@ -75,6 +75,7 @@ import {
 } from '@/lib/notifications-utils';
 import {
   LOCAL_PREVIEW_CIRCLES,
+  LOCAL_PREVIEW_CIRCLE_ADMINS,
   LOCAL_PREVIEW_CIRCLE_DISCUSSIONS,
   LOCAL_PREVIEW_CIRCLE_MEMBERS,
   LOCAL_PREVIEW_CIRCLE_REQUESTS,
@@ -89,6 +90,7 @@ import {
 } from '@/lib/preview-fixtures';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
+import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import {
   AppHistoryProvider,
   useAppBackLayer,
@@ -102,6 +104,7 @@ import type {
   AppNotification,
   Channel,
   Circle,
+  CircleAdmin,
   CircleDiscussion,
   CircleJoinRequest,
   CircleMember,
@@ -288,6 +291,9 @@ export default function HydCircleApp({
   const [circleMembers, setCircleMembers] = useState<CircleMember[]>(() =>
     isLocalPreview ? LOCAL_PREVIEW_CIRCLE_MEMBERS : []
   );
+  const [circleAdmins, setCircleAdmins] = useState<CircleAdmin[]>(() =>
+    isLocalPreview ? LOCAL_PREVIEW_CIRCLE_ADMINS : []
+  );
   const [circleJoinRequests, setCircleJoinRequests] = useState<
     CircleJoinRequest[]
   >(() => (isLocalPreview ? LOCAL_PREVIEW_CIRCLE_REQUESTS : []));
@@ -460,6 +466,7 @@ export default function HydCircleApp({
       blocksRes,
       circlesRes,
       circleMembersRes,
+      circleAdminsRes,
       circleRequestsRes,
       circleDiscussionsRes,
       notificationsRes,
@@ -496,6 +503,10 @@ export default function HydCircleApp({
         .eq('city_slug', storedCity)
         .order('created_at', { ascending: false }),
       supabase.from('circle_members').select('*'),
+      supabase
+        .from('circle_admins')
+        .select('*')
+        .order('created_at', { ascending: true }),
       supabase
         .from('circle_join_requests')
         .select('*')
@@ -543,6 +554,9 @@ export default function HydCircleApp({
     if (circlesRes.data) setCircles(circlesRes.data as Circle[]);
     if (circleMembersRes.data) {
       setCircleMembers(circleMembersRes.data as CircleMember[]);
+    }
+    if (circleAdminsRes.data) {
+      setCircleAdmins(circleAdminsRes.data as CircleAdmin[]);
     }
     if (circleRequestsRes.data) {
       setCircleJoinRequests(circleRequestsRes.data as CircleJoinRequest[]);
@@ -610,6 +624,11 @@ export default function HydCircleApp({
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'circle_members' },
+        () => void fetchCommunityData()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'circle_admins' },
         () => void fetchCommunityData()
       )
       .on(
@@ -1423,11 +1442,14 @@ export default function HydCircleApp({
 
             {isStaffRole(profile.role) && (
               <Link
-                href="/admin"
-                className="hidden 2xl:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 text-xs font-bold text-[var(--warning)] hover:opacity-90"
+                href={isLocalPreview ? '/admin?preview_shell=1' : '/admin'}
+                aria-label="Open CityCircle Admin Portal"
+                className="hidden 2xl:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-bold text-[var(--text)] transition hover:border-[var(--text)]/40"
               >
                 <Shield className="h-3.5 w-3.5" />
-                <span>Admin</span>
+                <RoleBadge
+                  role={getPlatformRoleBadge(profile.role, profile.username)}
+                />
               </Link>
             )}
 
@@ -1888,6 +1910,7 @@ export default function HydCircleApp({
             currentUsername={profile.username}
             circles={circles}
             members={circleMembers}
+            circleAdmins={circleAdmins}
             joinRequests={circleJoinRequests}
             discussions={circleDiscussions}
             profilesById={profilesById}
@@ -1918,6 +1941,12 @@ export default function HydCircleApp({
                 prev.map((c) => (c.id === updated.id ? updated : c))
               )
             }
+            onCircleAdminsChanged={(circleId, nextAdmins) => {
+              setCircleAdmins((prev) => [
+                ...prev.filter((admin) => admin.circle_id !== circleId),
+                ...nextAdmins.filter((admin) => admin.circle_id === circleId),
+              ]);
+            }}
             onVisibilityChanged={(circleId: string, nextVis: CircleVisibility) => {
               const nowIso = new Date().toISOString();
               const next = applyCircleVisibilityChange({
@@ -1960,6 +1989,12 @@ export default function HydCircleApp({
               setCircleMembers((prev) =>
                 prev.filter(
                   (m) => !(m.circle_id === circleId && m.user_id === uid)
+                )
+              );
+              setCircleAdmins((prev) =>
+                prev.filter(
+                  (admin) =>
+                    !(admin.circle_id === circleId && admin.user_id === uid)
                 )
               );
               setCircles((prev) =>
@@ -2017,6 +2052,15 @@ export default function HydCircleApp({
                 prev.filter(
                   (m) =>
                     !(m.circle_id === circleId && m.user_id === targetUserId)
+                )
+              );
+              setCircleAdmins((prev) =>
+                prev.filter(
+                  (admin) =>
+                    !(
+                      admin.circle_id === circleId &&
+                      admin.user_id === targetUserId
+                    )
                 )
               );
               setCircles((prev) =>

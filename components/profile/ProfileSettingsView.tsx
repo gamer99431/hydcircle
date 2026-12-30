@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -51,6 +51,11 @@ interface ProfileSettingsViewProps {
 
 const INPUT_CLASS =
   'min-h-[44px] w-full rounded-xl border border-white/10 bg-black px-3.5 text-sm text-white placeholder:text-zinc-600 outline-none transition focus:border-white/35';
+
+const SETTINGS_SCROLL_KEY = 'hydcircle:settings:scroll';
+
+let pendingSettingsScrollY: number | null = null;
+let settingsRestoreGeneration = 0;
 
 function IconBadge({
   children,
@@ -181,6 +186,119 @@ export default function ProfileSettingsView({
   const [blockedOpen, setBlockedOpen] = useState(false);
   const [removedBlockedIds, setRemovedBlockedIds] = useState<string[]>([]);
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const savedRaw = window.sessionStorage.getItem(SETTINGS_SCROLL_KEY);
+      if (savedRaw) {
+        window.sessionStorage.removeItem(SETTINGS_SCROLL_KEY);
+        const parsed = Number(savedRaw);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          pendingSettingsScrollY = parsed;
+        }
+      }
+    } catch {
+      // Storage can be unavailable in hardened browser contexts.
+    }
+    const initialTarget = pendingSettingsScrollY;
+    if (initialTarget === null || initialTarget <= 0) return;
+    const targetY: number = initialTarget;
+
+    const generation = ++settingsRestoreGeneration;
+    let frame = 0;
+    let cancelled = false;
+    const startedAt = performance.now();
+
+    function clearPendingTarget() {
+      if (pendingSettingsScrollY === targetY) {
+        pendingSettingsScrollY = null;
+      }
+    }
+
+    function cancelRestore() {
+      if (cancelled) return;
+      cancelled = true;
+      if (frame) window.cancelAnimationFrame(frame);
+      clearPendingTarget();
+    }
+
+    function handleUserKey(event: KeyboardEvent) {
+      if (
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown' ||
+        event.key === 'PageUp' ||
+        event.key === 'PageDown' ||
+        event.key === 'Home' ||
+        event.key === 'End' ||
+        event.key === ' '
+      ) {
+        cancelRestore();
+      }
+    }
+
+    function tick() {
+      if (cancelled) return;
+      const currentY = window.scrollY || window.pageYOffset || 0;
+      if (Math.abs(currentY - targetY) > 1) {
+        window.scrollTo(0, targetY);
+      }
+      // Next.js can reset scroll after the route transition commits, so keep
+      // restoring for a short window while allowing immediate user override.
+      if (performance.now() - startedAt < 600) {
+        frame = window.requestAnimationFrame(tick);
+      } else {
+        clearPendingTarget();
+      }
+    }
+
+    window.addEventListener('wheel', cancelRestore, { passive: true });
+    window.addEventListener('touchstart', cancelRestore, { passive: true });
+    window.addEventListener('pointerdown', cancelRestore, { passive: true });
+    window.addEventListener('keydown', handleUserKey);
+    frame = window.requestAnimationFrame(tick);
+
+    return () => {
+      cancelled = true;
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener('wheel', cancelRestore);
+      window.removeEventListener('touchstart', cancelRestore);
+      window.removeEventListener('pointerdown', cancelRestore);
+      window.removeEventListener('keydown', handleUserKey);
+      const cleanupGeneration = generation;
+      window.setTimeout(() => {
+        if (settingsRestoreGeneration === cleanupGeneration) {
+          clearPendingTarget();
+        }
+      }, 0);
+    };
+  }, []);
+
+  function handleOpenAdmin(event: React.MouseEvent<HTMLAnchorElement>) {
+    const scrollY =
+      typeof window === 'undefined'
+        ? 0
+        : window.scrollY || window.pageYOffset || 0;
+    try {
+      window.sessionStorage.setItem(SETTINGS_SCROLL_KEY, String(scrollY));
+    } catch {
+      // Storage can be unavailable in hardened browser contexts.
+    }
+    setOpenRow(null);
+    setBlockedOpen(false);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', 'profile');
+      url.searchParams.set('settings', '1');
+      if (isLocalPreview) url.searchParams.set('preview_shell', '1');
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${url.pathname}?${url.searchParams.toString()}`
+      );
+    }
+    if (event.defaultPrevented) return;
+  }
 
   const displayEmail = profile.email || 'Not set';
   const visibleBlockedIds = blockedIds.filter(
@@ -1276,23 +1394,29 @@ export default function ProfileSettingsView({
         <div className="space-y-3">
           {isStaffRole(profile.role) && (
             <Link
-              href="/admin"
-              className="flex min-h-[58px] w-full items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3 text-left transition hover:border-amber-500/45 hover:bg-amber-500/[0.1]"
+              href={
+                isLocalPreview
+                  ? '/admin?preview_shell=1&from=settings'
+                  : '/admin?from=settings'
+              }
+              onClick={handleOpenAdmin}
+              data-testid="settings-open-admin-link"
+              className="flex min-h-[58px] w-full items-center justify-between gap-3 rounded-2xl border border-white/15 bg-white/[0.04] px-4 py-3 text-left transition hover:border-white/35 hover:bg-white/[0.07]"
             >
               <span className="flex min-w-0 items-center gap-3">
-                <IconBadge tone="amber">
+                <IconBadge>
                   <Shield className="h-4 w-4" />
                 </IconBadge>
                 <span className="min-w-0">
-                  <span className="block text-sm font-bold text-amber-300">
+                  <span className="block text-sm font-bold text-white">
                     Open CityCircle Admin
                   </span>
-                  <span className="block truncate text-xs text-amber-200/55">
+                  <span className="block truncate text-xs text-zinc-500">
                     Moderation, staff &amp; community tools
                   </span>
                 </span>
               </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-amber-300/70" />
+              <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
             </Link>
           )}
 

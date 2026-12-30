@@ -16,7 +16,7 @@ import { joinedCities } from '@/lib/cities';
 import { DEFAULT_CITY, INTERESTS, PRESENCE_OPTIONS } from '@/lib/constants';
 import { deriveFollowSets } from '@/lib/follows';
 import { deriveEffectivePresence } from '@/lib/presence';
-import { getRoleMeta, isStaffRole } from '@/lib/rbac';
+import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import { supabase } from '@/lib/supabase';
 import type { Follow, PresenceStatus, PublicProfile } from '@/lib/types';
 
@@ -275,7 +275,7 @@ export default function PeopleView({
     const isMutual = mutualFollowIds.has(member.id);
     const followsMe = acceptedFollowerIds.has(member.id);
     const iFollow = acceptedFollowingIds.has(member.id);
-    const roleMeta = isStaffRole(member.role) ? getRoleMeta(member.role) : null;
+    const roleBadge = getPlatformRoleBadge(member.role, member.username);
     const effectivePresence =
       nowMs !== undefined
         ? deriveEffectivePresence(member, nowMs)
@@ -315,14 +315,7 @@ export default function PeopleView({
                     className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
                   />
                 )}
-                {roleMeta && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${roleMeta.badgeClass}`}
-                  >
-                    <span>{roleMeta.emoji}</span>
-                    <span>{roleMeta.label}</span>
-                  </span>
-                )}
+                <RoleBadge role={roleBadge} />
                 {isMutual ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-[var(--success)]">
                     <span>Mutuals</span>

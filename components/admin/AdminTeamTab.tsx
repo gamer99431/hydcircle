@@ -5,6 +5,7 @@ import { Motion } from '@/components/Motion';
 import { useMemo, useState } from 'react';
 import { Lock, Search, Shield, UserPlus, X } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
+import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import {
   canManageAdminTeam,
   getAssignableRoles,
@@ -178,12 +179,9 @@ export default function AdminTeamTab({
                         @{staff.username}
                         {staff.id === actorId ? ' (You)' : ''}
                       </span>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${meta.badgeClass}`}
-                      >
-                        <span>{meta.emoji}</span>
-                        <span>{meta.label}</span>
-                      </span>
+                      <RoleBadge
+                        role={getPlatformRoleBadge(staff.role, staff.username)}
+                      />
                     </div>
                     <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                       {meta.description}
@@ -219,7 +217,7 @@ export default function AdminTeamTab({
                 ) : (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--text-muted)]">
                     <Shield className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                    <span>{meta.label}</span>
+                    <span>Read-only</span>
                   </span>
                 )}
               </div>
@@ -255,7 +253,7 @@ export default function AdminTeamTab({
                 const m = getRoleMeta(r);
                 return (
                   <option key={r} value={r}>
-                    Grant {m.emoji} {m.label}
+                    Grant {m.label}
                   </option>
                 );
               })}

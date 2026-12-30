@@ -10,8 +10,6 @@ export const ROLE_RANK: Record<UserRole, number> = {
 export interface RoleMeta {
   id: UserRole;
   label: string;
-  emoji: string;
-  badgeClass: string;
   description: string;
 }
 
@@ -19,36 +17,24 @@ export const ROLE_META: Record<UserRole, RoleMeta> = {
   founder: {
     id: 'founder',
     label: 'Founder',
-    emoji: '👑',
-    badgeClass:
-      'bg-amber-500/14 border border-amber-500/35 text-[var(--warning)]',
     description:
       'Full platform owner. Manages Co-Founders & Admins, moderates all content, and audits all staff actions.',
   },
   co_founder: {
     id: 'co_founder',
     label: 'Co-Founder',
-    emoji: '⭐',
-    badgeClass:
-      'bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent-text)]',
     description:
       'Executive lead. Adds and revokes Admins, moderates content, suspends Admins/Members, and views audit logs.',
   },
   admin: {
     id: 'admin',
     label: 'Admin',
-    emoji: '🛡️',
-    badgeClass:
-      'bg-emerald-500/14 border border-emerald-500/35 text-[var(--success)]',
     description:
       'Community moderator. Reviews reports, removes violating content, manages channels, and suspends Members.',
   },
   member: {
     id: 'member',
     label: 'Member',
-    emoji: '👤',
-    badgeClass:
-      'bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-muted)]',
     description: 'CityCircle community member.',
   },
 };

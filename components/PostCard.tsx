@@ -49,7 +49,8 @@ import {
   normalizePostMediaItems,
   resolvePostFrameAspect,
 } from '@/lib/post-media';
-import { getRoleMeta, isStaffRole } from '@/lib/rbac';
+import { isStaffRole } from '@/lib/rbac';
+import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
 import type { CommentActions } from '@/lib/use-feed-comments';
@@ -148,8 +149,9 @@ export default function PostCard({
     author?.username || (isOwnPost ? currentUsername : 'member');
   const authorIcon = author?.avatar_icon || '🦊';
   const authorAvatarUrl = author?.avatar_url || null;
-  const authorRoleMeta =
-    author && isStaffRole(author.role) ? getRoleMeta(author.role) : null;
+  const authorRoleBadge = author
+    ? getPlatformRoleBadge(author.role, author.username)
+    : null;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -886,14 +888,7 @@ export default function PostCard({
                     @{authorUsername}
                   </button>
 
-                  {authorRoleMeta && (
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${authorRoleMeta.badgeClass}`}
-                    >
-                      <span>{authorRoleMeta.emoji}</span>
-                      <span>{authorRoleMeta.label}</span>
-                    </span>
-                  )}
+                  <RoleBadge role={authorRoleBadge} />
 
                   {post.visibility === 'private' && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
@@ -1307,14 +1302,7 @@ export default function PostCard({
                     @{authorUsername}
                   </button>
 
-                  {authorRoleMeta && (
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${authorRoleMeta.badgeClass}`}
-                    >
-                      <span>{authorRoleMeta.emoji}</span>
-                      <span>{authorRoleMeta.label}</span>
-                    </span>
-                  )}
+                  <RoleBadge role={authorRoleBadge} />
 
                   {post.visibility === 'private' && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">

@@ -54,6 +54,11 @@ export interface UseAppHistoryControllerResult {
 
 const AppHistoryContext = createContext<AppHistoryController | null>(null);
 
+function isOnAppRootPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname === '/';
+}
+
 function getBaseHistoryState(): Record<string, unknown> {
   if (typeof window === 'undefined') return {};
   const raw = window.history.state;
@@ -106,6 +111,7 @@ export function useAppHistoryController(
   const suppressGuardRef = useRef(false);
   const exitingRef = useRef(false);
   const scheduledRef = useRef(false);
+  const disposedRef = useRef(false);
   const toastRef = useRef(options.onHomeBackToast);
 
   useEffect(() => {
@@ -141,7 +147,14 @@ export function useAppHistoryController(
   }, []);
 
   const syncNow = useCallback(() => {
-    if (!readyRef.current || typeof window === 'undefined') return;
+    if (
+      !readyRef.current ||
+      disposedRef.current ||
+      typeof window === 'undefined' ||
+      !isOnAppRootPath()
+    ) {
+      return;
+    }
     const depth = getNavDepth(modelRef.current);
     let physical = physicalIndexRef.current;
 
@@ -194,7 +207,8 @@ export function useAppHistoryController(
 
   const handlePopState = useCallback(
     (event: PopStateEvent) => {
-      if (!readyRef.current) return;
+      if (!readyRef.current || disposedRef.current) return;
+      if (!isOnAppRootPath()) return;
       if (exitingRef.current) {
         exitingRef.current = false;
         return;
@@ -259,6 +273,7 @@ export function useAppHistoryController(
 
   const navigateTab = useCallback(
     (nextTab: AppTabId) => {
+      if (disposedRef.current || !isOnAppRootPath()) return;
       const current = modelRef.current;
       const nextModel = navigateTabModel(current, nextTab);
       if (nextModel === current) return;
@@ -276,7 +291,7 @@ export function useAppHistoryController(
       kind?: string;
       onClose: () => void;
     }): (() => void) => {
-      if (!input.id) return () => {};
+      if (!input.id || disposedRef.current) return () => {};
       suppressGuardRef.current = false;
       const existing = layerEntriesRef.current.get(input.id);
       if (existing) {
@@ -298,7 +313,9 @@ export function useAppHistoryController(
         if (current !== entry) return;
         layerEntriesRef.current.delete(entry.id);
         modelRef.current = removeLayer(modelRef.current, entry.id);
-        scheduleSync();
+        if (!disposedRef.current && isOnAppRootPath()) {
+          scheduleSync();
+        }
       };
     },
     [scheduleSync]
@@ -313,6 +330,7 @@ export function useAppHistoryController(
   );
 
   useEffect(() => {
+    disposedRef.current = false;
     if (!readyRef.current) {
       window.history.replaceState(
         makeRootState(),
@@ -327,6 +345,7 @@ export function useAppHistoryController(
 
     window.addEventListener('popstate', handlePopState);
     return () => {
+      disposedRef.current = true;
       window.removeEventListener('popstate', handlePopState);
     };
   }, [handlePopState, syncNow]);

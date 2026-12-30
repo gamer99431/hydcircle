@@ -26,7 +26,7 @@ import {
   getFollowPair,
   isProfileLockedForViewer,
 } from '@/lib/follows';
-import { getRoleMeta, isStaffRole } from '@/lib/rbac';
+import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
 import type {
@@ -244,9 +244,10 @@ export default function UserPopups({
   const presenceOpt =
     PRESENCE_OPTIONS.find((p) => p.id === targetUser.presence) ??
     PRESENCE_OPTIONS[2];
-  const roleMeta = isStaffRole(targetUser.role)
-    ? getRoleMeta(targetUser.role)
-    : null;
+  const roleBadge = getPlatformRoleBadge(
+    targetUser.role,
+    targetUser.username
+  );
 
   async function handleShareProfile() {
     if (!targetUser) return;
@@ -385,14 +386,7 @@ export default function UserPopups({
                       className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
                     />
                   )}
-                  {roleMeta && (
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${roleMeta.badgeClass}`}
-                    >
-                      <span>{roleMeta.emoji}</span>
-                      <span>{roleMeta.label}</span>
-                    </span>
-                  )}
+                  <RoleBadge role={roleBadge} />
                   {!isSelf && followsViewer && (
                     <span className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
                       {viewerFollowsTarget ? 'Mutuals' : 'Follows you'}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { MotionStage } from '@/components/Motion';
 import EditProfileView from '@/components/profile/EditProfileView';
 import ProfileOverview from '@/components/profile/ProfileOverview';
@@ -72,6 +72,17 @@ export default function ProfileView({
   onNotify,
 }: ProfileViewProps) {
   const [view, setView] = useState<ProfileViewMode>('profile');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('settings') !== '1' && params.get('view') !== 'settings') {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setView('settings');
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useAppBackLayer({
     kind: 'profile-edit',

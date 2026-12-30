@@ -11,7 +11,8 @@ import {
 } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
 import { PRESENCE_OPTIONS } from '@/lib/constants';
-import { canSuspendUser, getRoleMeta, ROLE_RANK } from '@/lib/rbac';
+import { canSuspendUser, ROLE_RANK } from '@/lib/rbac';
+import { getPlatformRoleBadge, RoleBadge } from '@/features/admin-roles';
 import { supabase } from '@/lib/supabase';
 import type { AdminAuditLog, Profile, UserRole } from '@/lib/types';
 
@@ -35,7 +36,9 @@ export default function AdminUsersTab({
   onNotify,
 }: AdminUsersTabProps) {
   const [query, setQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [roleFilter, setRoleFilter] = useState<
+    'all' | 'founder' | 'admin' | 'member'
+  >('all');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'active' | 'suspended'
   >('all');
@@ -48,7 +51,15 @@ export default function AdminUsersTab({
     const q = query.trim().toLowerCase().replace(/^@/, '');
     return users
       .filter((u) => {
-        if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+        if (roleFilter === 'founder' && u.role !== 'founder') return false;
+        if (
+          roleFilter === 'admin' &&
+          u.role !== 'admin' &&
+          u.role !== 'co_founder'
+        ) {
+          return false;
+        }
+        if (roleFilter === 'member' && u.role !== 'member') return false;
         if (statusFilter === 'active' && u.is_suspended) return false;
         if (statusFilter === 'suspended' && !u.is_suspended) return false;
         if (!q) return true;
@@ -174,12 +185,15 @@ export default function AdminUsersTab({
           <select
             aria-label="Filter by role"
             value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
+            onChange={(e) =>
+              setRoleFilter(
+                e.target.value as 'all' | 'founder' | 'admin' | 'member'
+              )
+            }
             className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs font-bold text-[var(--text)] outline-none focus:border-[var(--accent)]"
           >
             <option value="all">All Roles</option>
             <option value="founder">Founder</option>
-            <option value="co_founder">Co-Founder</option>
             <option value="admin">Admin</option>
             <option value="member">Member</option>
           </select>
@@ -214,7 +228,6 @@ export default function AdminUsersTab({
 
       <div className="space-y-2.5">
         {filteredUsers.map((u) => {
-          const meta = getRoleMeta(u.role);
           const presenceOpt =
             PRESENCE_OPTIONS.find((p) => p.id === u.presence) ??
             PRESENCE_OPTIONS[2];
@@ -247,12 +260,9 @@ export default function AdminUsersTab({
                     <span className="truncate text-sm font-extrabold text-[var(--text)]">
                       @{u.username}
                     </span>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
-                    >
-                      <span>{meta.emoji}</span>
-                      <span>{meta.label}</span>
-                    </span>
+                    <RoleBadge
+                      role={getPlatformRoleBadge(u.role, u.username)}
+                    />
                     <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
                       {u.is_private ? 'Private' : 'Public'}
                     </span>
