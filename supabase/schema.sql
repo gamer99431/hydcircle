@@ -177,7 +177,7 @@ create trigger trg_comments_updated_at
   before update on public.comments
   for each row execute function public.set_updated_at();
 
--- PUBLIC & FOLLOWERS-ONLY STORIES (24h Photo & 30s Video Stories)
+-- PUBLIC & FOLLOWERS-ONLY STORIES (24h Photo & up to 90s Video Stories — no file size cap)
 create table if not exists public.stories (
   id uuid primary key default gen_random_uuid(),
   author_id uuid not null references public.profiles(id) on delete cascade,
@@ -186,10 +186,30 @@ create table if not exists public.stories (
   caption text not null default '',
   media_url text not null,
   media_type text not null check (media_type in ('image', 'video')),
-  duration_sec integer not null default 15 check (duration_sec > 0 and duration_sec <= 30),
+  duration_sec integer not null default 15 check (duration_sec > 0 and duration_sec <= 90),
   expires_at timestamptz not null default (now() + interval '24 hours'),
   created_at timestamptz not null default now()
 );
+
+-- Safe idempotent migration widening stories.duration_sec from <= 30s to <= 90s
+do $$
+declare
+  dur_con record;
+begin
+  for dur_con in
+    select c.conname
+    from pg_constraint c
+    where c.conrelid = 'public.stories'::regclass
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%duration_sec%'
+  loop
+    execute format('alter table public.stories drop constraint if exists %I', dur_con.conname);
+  end loop;
+end $$;
+
+alter table public.stories
+  add constraint stories_duration_sec_check
+  check (duration_sec > 0 and duration_sec <= 90);
 
 -- Safe idempotent migration for existing databases (migrates legacy 'private' stories -> 'followers')
 alter table public.stories
@@ -1608,13 +1628,15 @@ values (
   'hydcircle-media',
   'hydcircle-media',
   true,
-  26214400, -- 25 MB limit
+  null, -- No file size cap on uploads; videos bounded strictly by duration (<= 90s)
   array[
     'image/jpeg',
     'image/png',
     'image/gif',
     'image/webp',
     'image/avif',
+    'image/heic',
+    'image/heif',
     'video/mp4',
     'video/webm',
     'video/quicktime',

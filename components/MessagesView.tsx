@@ -40,8 +40,12 @@ import {
 } from '@/lib/follows';
 import {
   isSafePersistedMediaUrl,
+  MAX_VIDEO_DURATION_SEC,
   normalizeContentType,
+  probeVideoDurationSec,
   uploadHydCircleMedia,
+  validateMediaFile,
+  validateVideoDuration,
 } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { useAppBackLayer } from '@/lib/use-app-history';
@@ -610,26 +614,39 @@ export default function MessagesView({
       let persistedUrl = '';
       let cleanMime = normalizeContentType(file.type, file.name);
 
+      const fileCheck = validateMediaFile(file, file.name, cleanMime);
+      if (!fileCheck.ok) {
+        throw new Error(fileCheck.error);
+      }
+
+      if (cleanMime.startsWith('video/')) {
+        const durSec = await probeVideoDurationSec(file);
+        const durCheck = validateVideoDuration(durSec, MAX_VIDEO_DURATION_SEC);
+        if (!durCheck.ok) {
+          throw new Error(durCheck.error);
+        }
+      }
+
       if (isLocalPreview) {
-        persistedUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.onerror = () => reject(new Error('Failed to read file.'));
-          reader.readAsDataURL(file);
-        });
+        persistedUrl = URL.createObjectURL(file);
       } else {
         const uploaded = await uploadHydCircleMedia({
           file,
           filename: file.name,
           folder: 'dms',
           userId: currentUserId,
-          compressMaxDim: cleanMime.startsWith('image/') ? 1200 : undefined,
+          contentType: cleanMime,
+          skipDurationCheck: true,
         });
         persistedUrl = uploaded.url;
         cleanMime = uploaded.contentType;
       }
 
-      if (!isSafePersistedMediaUrl(persistedUrl)) {
+      if (
+        !isSafePersistedMediaUrl(persistedUrl, {
+          allowBlobUrl: isLocalPreview,
+        })
+      ) {
         throw new Error('Attachment URL invalid.');
       }
 

@@ -36,8 +36,12 @@ import {
 import {
   formatBytes,
   isSafePersistedMediaUrl,
+  MAX_VIDEO_DURATION_SEC,
   normalizeContentType,
+  probeVideoDurationSec,
   uploadHydCircleMedia,
+  validateMediaFile,
+  validateVideoDuration,
 } from '@/lib/media';
 import {
   MAX_POST_MEDIA_ITEMS,
@@ -289,24 +293,34 @@ export default function Composer({
           throw new Error('Only image or video files can be added to a media post.');
         }
 
+        const fileCheck = validateMediaFile(file, file.name, cleanMime);
+        if (!fileCheck.ok) {
+          throw new Error(fileCheck.error);
+        }
+
+        if (isVid) {
+          const durationSec = await probeVideoDurationSec(file);
+          const durCheck = validateVideoDuration(
+            durationSec,
+            MAX_VIDEO_DURATION_SEC
+          );
+          if (!durCheck.ok) {
+            throw new Error(durCheck.error);
+          }
+        }
+
         let url = '';
         let persistedMime = cleanMime;
         if (isLocalPreview) {
-          url = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result ?? ''));
-            reader.onerror = () =>
-              reject(new Error('Failed to encode local media preview.'));
-            reader.readAsDataURL(file);
-          });
+          url = URL.createObjectURL(file);
         } else {
           const uploaded = await uploadHydCircleMedia({
             file,
             filename: file.name,
             folder: 'posts',
             userId,
-            compressMaxDim: isVid ? undefined : 1600,
             contentType: cleanMime,
+            skipDurationCheck: true,
           });
           url = uploaded.url;
           persistedMime = uploaded.contentType;
@@ -373,15 +387,38 @@ export default function Composer({
     setError('');
     setUploading(true);
     try {
-      const uploaded = await uploadHydCircleMedia({
-        file,
-        filename: file.name,
-        folder: 'posts',
-        userId,
-      });
+      const cleanMime = normalizeContentType(file.type, file.name);
+      const fileCheck = validateMediaFile(file, file.name, cleanMime);
+      if (!fileCheck.ok) {
+        throw new Error(fileCheck.error);
+      }
+      if (cleanMime.startsWith('video/')) {
+        const durSec = await probeVideoDurationSec(file);
+        const durCheck = validateVideoDuration(durSec, MAX_VIDEO_DURATION_SEC);
+        if (!durCheck.ok) {
+          throw new Error(durCheck.error);
+        }
+      }
+
+      let persistedUrl = '';
+      let persistedMime = cleanMime;
+      if (isLocalPreview) {
+        persistedUrl = URL.createObjectURL(file);
+      } else {
+        const uploaded = await uploadHydCircleMedia({
+          file,
+          filename: file.name,
+          folder: 'posts',
+          userId,
+          contentType: cleanMime,
+          skipDurationCheck: true,
+        });
+        persistedUrl = uploaded.url;
+        persistedMime = uploaded.contentType;
+      }
       setMode('file');
-      setMediaUrl(uploaded.url);
-      setMediaType(uploaded.contentType);
+      setMediaUrl(persistedUrl);
+      setMediaType(persistedMime);
       setFileMeta({ name: file.name, sizeBytes: file.size });
       onNotify(`Attached ${file.name}`, 'success');
     } catch (err) {
@@ -501,10 +538,12 @@ export default function Composer({
     let finalMediaType: string | null = mediaType;
     let finalMediaItems: PostMediaItem[] = [];
 
+    const urlOpts = { allowBlobUrl: isLocalPreview };
+
     if (mode === 'media') {
       if (
         mediaItems.length === 0 ||
-        mediaItems.some((item) => !isSafePersistedMediaUrl(item.url))
+        mediaItems.some((item) => !isSafePersistedMediaUrl(item.url, urlOpts))
       ) {
         setError('Please select up to 10 photos or videos to upload.');
         return;
@@ -522,14 +561,14 @@ export default function Composer({
         (finalMediaItems[0].type === 'video' ? 'video/mp4' : 'image/jpeg');
       postType = finalMediaItems[0].type === 'video' ? 'video' : 'image';
     } else if (mode === 'voice') {
-      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl)) {
+      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl, urlOpts)) {
         setError('Record and finish uploading your voice note before posting.');
         return;
       }
       postType = 'voice';
       payload.duration_sec = Math.max(1, voiceSeconds);
     } else if (mode === 'gif') {
-      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl)) {
+      if (!finalMediaUrl || !isSafePersistedMediaUrl(finalMediaUrl, urlOpts)) {
         setError('Pick a reaction GIF or paste a valid https:// GIF URL.');
         return;
       }
@@ -538,7 +577,7 @@ export default function Composer({
     } else if (mode === 'file') {
       if (
         !finalMediaUrl ||
-        !isSafePersistedMediaUrl(finalMediaUrl) ||
+        !isSafePersistedMediaUrl(finalMediaUrl, urlOpts) ||
         !fileMeta
       ) {
         setError('Choose a file to attach first.');

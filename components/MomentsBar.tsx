@@ -38,8 +38,12 @@ import UserAvatar from '@/components/UserAvatar';
 import { formatRelativeTime } from '@/lib/feed-utils';
 import {
   isSafePersistedMediaUrl,
+  MAX_VIDEO_DURATION_SEC,
   normalizeContentType,
+  probeVideoDurationSec,
   uploadHydCircleMedia,
+  validateMediaFile,
+  validateVideoDuration,
 } from '@/lib/media';
 import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
@@ -104,7 +108,7 @@ interface TextCardTheme {
 }
 
 const CAM_PREFS_KEY = 'hydcircle_story_cam_prefs';
-const MAX_VIDEO_STORY_SEC = 30;
+const MAX_VIDEO_STORY_SEC = MAX_VIDEO_DURATION_SEC;
 const BOOMERANG_SEC = 3;
 
 const FILTER_PRESETS: readonly FilterPreset[] = [
@@ -875,7 +879,7 @@ export default function MomentsBar({
     viewerPaused,
   ]);
 
-  function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -886,30 +890,45 @@ export default function MomentsBar({
     const isImg = cleanMime.startsWith('image/');
 
     if (!isVid && !isImg) {
-      setFormError('Please select a photo or video file for your story.');
+      const msg = 'Please select a photo or video file for your story.';
+      setFormError(msg);
+      onNotify(msg, 'error');
       return;
+    }
+
+    const fileCheck = validateMediaFile(file, file.name, cleanMime);
+    if (!fileCheck.ok) {
+      setFormError(fileCheck.error);
+      onNotify(fileCheck.error, 'error');
+      return;
+    }
+
+    let nextDurationSec = 6;
+    if (isVid) {
+      try {
+        const dur = await probeVideoDurationSec(file);
+        const durCheck = validateVideoDuration(dur, MAX_VIDEO_STORY_SEC);
+        if (!durCheck.ok) {
+          setFormError(durCheck.error);
+          onNotify(durCheck.error, 'error');
+          return;
+        }
+        nextDurationSec = durCheck.durationSec;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Could not verify video duration.';
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
     }
 
     const localUrl = URL.createObjectURL(file);
     previewObjectUrlRef.current = localUrl;
 
-    if (isVid) {
-      const probe = document.createElement('video');
-      probe.preload = 'metadata';
-      probe.onloadedmetadata = () => {
-        const dur = Math.ceil(probe.duration || 15);
-        if (dur > MAX_VIDEO_STORY_SEC) {
-          clearCapturedPreview();
-          setFormError(
-            `Story videos can be at most ${MAX_VIDEO_STORY_SEC} seconds (selected clip is ${dur}s).`
-          );
-          return;
-        }
-        setCapturedDurationSec(Math.min(MAX_VIDEO_STORY_SEC, Math.max(1, dur)));
-      };
-      probe.src = localUrl;
-    }
-
+    setCapturedDurationSec(nextDurationSec);
     setCapturedBlob(file);
     setCapturedFilename(file.name);
     setCapturedMime(isVid ? 'video' : 'image');
@@ -986,8 +1005,8 @@ export default function MomentsBar({
         const needsCanvasPass =
           activeFilter.cssFilter !== 'none' || facingMode === 'user';
 
-        // Use untouched full-megapixel photo directly when under 9.5MB and no filter/mirror needed
-        if (!needsCanvasPass && rawPhotoBlob.size > 0 && rawPhotoBlob.size <= 9.5 * 1024 * 1024) {
+        // Use untouched full-megapixel photo directly (no byte-size cap) when no filter/mirror is needed
+        if (!needsCanvasPass && rawPhotoBlob.size > 0) {
           finalizeCapturedBlob(rawPhotoBlob, 'jpg', rawPhotoBlob.type || 'image/jpeg');
           return;
         }
@@ -1164,25 +1183,24 @@ export default function MomentsBar({
       let persistedUrl = '';
 
       if (isLocalPreview) {
-        persistedUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.onerror = () => reject(new Error('Failed to encode preview.'));
-          reader.readAsDataURL(capturedBlob);
-        });
+        persistedUrl = URL.createObjectURL(capturedBlob);
       } else {
         const uploaded = await uploadHydCircleMedia({
           file: capturedBlob,
           filename: capturedFilename || 'story.jpg',
           folder: 'stories',
           userId: currentUserId,
-          compressMaxDim: capturedMime === 'image' ? 2560 : undefined,
           contentType: capturedContentType,
+          skipDurationCheck: true,
         });
         persistedUrl = uploaded.url;
       }
 
-      if (!isSafePersistedMediaUrl(persistedUrl)) {
+      if (
+        !isSafePersistedMediaUrl(persistedUrl, {
+          allowBlobUrl: isLocalPreview,
+        })
+      ) {
         throw new Error('Story media URL could not be verified.');
       }
 
@@ -1346,7 +1364,7 @@ export default function MomentsBar({
         ref={uploadInputRef}
         type="file"
         accept="image/*,video/*"
-        onChange={handleFileChosen}
+        onChange={(e) => void handleFileChosen(e)}
         className="hidden"
       />
 
@@ -1684,7 +1702,7 @@ export default function MomentsBar({
                 <div className="mb-2.5 flex items-center justify-between text-xs font-bold text-white/80">
                   <span>Recents &amp; Capture</span>
                   <span className="text-[11px] font-medium text-white/55">
-                    Photos or 30s videos · expires in 24h
+                    Photos or up to 90s videos · expires in 24h
                   </span>
                 </div>
 
@@ -1703,7 +1721,7 @@ export default function MomentsBar({
                     <div>
                       <p className="text-sm font-extrabold">Open Camera</p>
                       <p className="mt-0.5 text-[11px] text-white/60">
-                        Photo, 30s video, filters &amp; boomerang
+                        Photo, up to 90s video, filters &amp; boomerang
                       </p>
                     </div>
                   </button>
@@ -2011,7 +2029,7 @@ export default function MomentsBar({
                       recordingVideo
                         ? 'Stop recording'
                         : cameraMode === 'video'
-                          ? 'Start 30s video recording'
+                          ? 'Start 90s video recording'
                           : cameraMode === 'boomerang'
                             ? 'Capture 3s boomerang clip'
                             : 'Capture photo'
@@ -2091,7 +2109,7 @@ export default function MomentsBar({
                       cameraMode === 'video' ? 'text-white' : 'text-white/45'
                     }`}
                   >
-                    Video 30s
+                    Video 90s
                   </button>
                   <button
                     type="button"
