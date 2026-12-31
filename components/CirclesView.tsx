@@ -3,8 +3,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import CircleAdminPortal from '@/components/circles/CircleAdminPortal';
 import CircleDetailScreen from '@/components/circles/CircleDetailScreen';
-import CreateCircleScreen from '@/components/circles/CreateCircleScreen';
 import { MotionStage } from '@/components/Motion';
+import {
+  CreateCircleForm,
+  MatureAgeGateModal,
+  isMatureCircleRecord,
+} from '@/features/circles-create-mature';
 import { CirclesDiscoveryScreen } from '@/features/circles-discovery';
 import { getCircleAccessState } from '@/lib/circles';
 import { useAppBackLayer } from '@/lib/use-app-history';
@@ -40,6 +44,9 @@ interface CirclesViewProps {
   nowMs: number;
   isLocalPreview?: boolean;
   showMatureContent?: boolean;
+  blurMatureMedia?: boolean;
+  matureAgeConfirmedAt?: string | null;
+  onConfirmMatureAge?: (confirmedAt: string) => void;
   routeRequest?: CircleRouteRequest | null;
   onRouteRequestHandled?: () => void;
   onOpenUserPopup: (userId: string) => void;
@@ -83,6 +90,9 @@ export default function CirclesView({
   nowMs,
   isLocalPreview = false,
   showMatureContent = false,
+  blurMatureMedia = true,
+  matureAgeConfirmedAt = null,
+  onConfirmMatureAge,
   routeRequest = null,
   onRouteRequestHandled,
   onOpenUserPopup,
@@ -104,6 +114,9 @@ export default function CirclesView({
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedCircleId, setSelectedCircleId] = useState<string | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [autoOpenJoinCircleId, setAutoOpenJoinCircleId] = useState<
+    string | null
+  >(null);
 
   // Handle incoming deep-link / notification navigation (e.g. join request -> Circle Admin Portal)
   useEffect(() => {
@@ -163,108 +176,137 @@ export default function CirclesView({
     [circleAdmins, currentUserId, joinRequests, members, selectedCircle]
   );
 
+  const selectedRequiresAgeGate = Boolean(
+    selectedCircle &&
+      isMatureCircleRecord(selectedCircle) &&
+      (!matureAgeConfirmedAt || !showMatureContent)
+  );
+
   const activeScene = createOpen
     ? 'create'
-    : selectedCircle
+    : selectedCircle && !selectedRequiresAgeGate
       ? adminOpen && selectedAccess?.isAdmin
         ? `admin:${selectedCircle.id}`
         : `detail:${selectedCircle.id}`
       : 'directory';
 
   return (
-    <MotionStage scene={activeScene} base="directory">
-      {activeScene === 'directory' && (
-        <CirclesDiscoveryScreen
-          activeCity={activeCity}
-          cityName={cityName}
-          currentUserId={currentUserId}
-          circles={circles}
-          circleMembers={members}
-          discussions={discussions}
-          showMatureContent={showMatureContent}
-          isLocalPreview={isLocalPreview}
-          onOpenCircle={(circle) => {
-            setAdminOpen(false);
-            setSelectedCircleId(circle.id);
-          }}
-          onCreateCircle={() => setCreateOpen(true)}
-          onJoinedCircle={(_circle, member) => onJoinedPublic(member)}
-          onLeftCircle={(circleId, userId) => onLeftCircle(circleId, userId)}
-          onNotify={onNotify}
-        />
-      )}
+    <>
+      <MotionStage scene={activeScene} base="directory">
+        {activeScene === 'directory' && (
+          <CirclesDiscoveryScreen
+            activeCity={activeCity}
+            cityName={cityName}
+            currentUserId={currentUserId}
+            circles={circles}
+            circleMembers={members}
+            discussions={discussions}
+            showMatureContent={showMatureContent}
+            isLocalPreview={isLocalPreview}
+            onOpenCircle={(circle) => {
+              setAdminOpen(false);
+              setAutoOpenJoinCircleId(null);
+              setSelectedCircleId(circle.id);
+            }}
+            onRequestPrivateJoin={(circle) => {
+              setAdminOpen(false);
+              setAutoOpenJoinCircleId(circle.id);
+              setSelectedCircleId(circle.id);
+            }}
+            onCreateCircle={() => setCreateOpen(true)}
+            onJoinedCircle={(_circle, member) => onJoinedPublic(member)}
+            onLeftCircle={(circleId, userId) => onLeftCircle(circleId, userId)}
+            onNotify={onNotify}
+          />
+        )}
 
-      {activeScene === 'create' && (
-        <CreateCircleScreen
-          activeCity={activeCity}
-          cityName={cityName}
-          currentUserId={currentUserId}
-          existingSlugs={existingCitySlugs}
-          isLocalPreview={isLocalPreview}
-          onBack={() => setCreateOpen(false)}
-          onCreated={(createdCircle, creatorMember) => {
-            onCircleCreated(createdCircle, creatorMember);
-            setCreateOpen(false);
-            setAdminOpen(false);
-            setSelectedCircleId(createdCircle.id);
-          }}
-          onNotify={onNotify}
-        />
-      )}
+        {activeScene === 'create' && (
+          <CreateCircleForm
+            activeCity={activeCity}
+            cityName={cityName}
+            currentUserId={currentUserId}
+            existingSlugs={existingCitySlugs}
+            isLocalPreview={isLocalPreview}
+            onBack={() => setCreateOpen(false)}
+            onCreated={(createdCircle, creatorMember) => {
+              onCircleCreated(createdCircle, creatorMember);
+              setCreateOpen(false);
+              setAdminOpen(false);
+              setSelectedCircleId(createdCircle.id);
+            }}
+            onNotify={onNotify}
+          />
+        )}
 
-      {selectedCircle && activeScene === `detail:${selectedCircle.id}` && (
-        <CircleDetailScreen
-          circle={selectedCircle}
-          currentUserId={currentUserId}
-          currentUsername={currentUsername}
-          members={members}
-          circleAdmins={circleAdmins}
-          joinRequests={joinRequests}
-          discussions={discussions}
-          profilesById={profilesById}
-          blockedIds={blockedIds}
-          nowMs={nowMs}
-          isLocalPreview={isLocalPreview}
-          onBack={() => {
-            setAdminOpen(false);
-            setSelectedCircleId(null);
-          }}
-          onOpenAdmin={() => setAdminOpen(true)}
-          onOpenUserPopup={onOpenUserPopup}
-          onJoinedPublic={onJoinedPublic}
-          onLeftCircle={onLeftCircle}
-          onApplicationSubmitted={onApplicationSubmitted}
-          onApplicationCancelled={onApplicationCancelled}
-          onDiscussionCreated={onDiscussionCreated}
-          onDiscussionDeleted={onDiscussionDeleted}
-          onNotify={onNotify}
-        />
-      )}
-
-      {selectedCircle &&
-        selectedAccess?.isAdmin &&
-        activeScene === `admin:${selectedCircle.id}` && (
-          <CircleAdminPortal
+        {selectedCircle && activeScene === `detail:${selectedCircle.id}` && (
+          <CircleDetailScreen
             circle={selectedCircle}
             currentUserId={currentUserId}
             currentUsername={currentUsername}
             members={members}
             circleAdmins={circleAdmins}
             joinRequests={joinRequests}
+            discussions={discussions}
             profilesById={profilesById}
+            blockedIds={blockedIds}
             nowMs={nowMs}
             isLocalPreview={isLocalPreview}
-            onBack={() => setAdminOpen(false)}
+            blurMatureMedia={blurMatureMedia}
+            initialOpenJoinSheet={autoOpenJoinCircleId === selectedCircle.id}
+            onInitialJoinSheetHandled={() => setAutoOpenJoinCircleId(null)}
+            onBack={() => {
+              setAdminOpen(false);
+              setAutoOpenJoinCircleId(null);
+              setSelectedCircleId(null);
+            }}
+            onOpenAdmin={() => setAdminOpen(true)}
             onOpenUserPopup={onOpenUserPopup}
-            onCircleUpdated={onCircleUpdated}
-            onCircleAdminsChanged={onCircleAdminsChanged}
-            onVisibilityChanged={onVisibilityChanged}
-            onRequestApproved={onRequestApproved}
-            onRequestDeclined={onRequestDeclined}
-            onMemberRemoved={onMemberRemoved}
+            onJoinedPublic={onJoinedPublic}
+            onLeftCircle={onLeftCircle}
+            onApplicationSubmitted={onApplicationSubmitted}
+            onApplicationCancelled={onApplicationCancelled}
+            onDiscussionCreated={onDiscussionCreated}
+            onDiscussionDeleted={onDiscussionDeleted}
             onNotify={onNotify}
           />
         )}
-    </MotionStage>
+
+        {selectedCircle &&
+          selectedAccess?.isAdmin &&
+          activeScene === `admin:${selectedCircle.id}` && (
+            <CircleAdminPortal
+              circle={selectedCircle}
+              currentUserId={currentUserId}
+              currentUsername={currentUsername}
+              members={members}
+              circleAdmins={circleAdmins}
+              joinRequests={joinRequests}
+              profilesById={profilesById}
+              nowMs={nowMs}
+              isLocalPreview={isLocalPreview}
+              onBack={() => setAdminOpen(false)}
+              onOpenUserPopup={onOpenUserPopup}
+              onCircleUpdated={onCircleUpdated}
+              onCircleAdminsChanged={onCircleAdminsChanged}
+              onVisibilityChanged={onVisibilityChanged}
+              onRequestApproved={onRequestApproved}
+              onRequestDeclined={onRequestDeclined}
+              onMemberRemoved={onMemberRemoved}
+              onNotify={onNotify}
+            />
+          )}
+      </MotionStage>
+
+      <MatureAgeGateModal
+        open={selectedRequiresAgeGate}
+        onCancel={() => {
+          setAdminOpen(false);
+          setSelectedCircleId(null);
+        }}
+        onConfirm={(confirmedAt) => {
+          onConfirmMatureAge?.(confirmedAt);
+        }}
+      />
+    </>
   );
 }

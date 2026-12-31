@@ -49,6 +49,15 @@ import { useCityDirectory } from '@/lib/use-city-directory';
 import ThemeToggle from '@/components/ThemeToggle';
 import UserAvatar from '@/components/UserAvatar';
 import { fetchFeedPosts, takePublication, type FeedPost } from '@/features/post-composer';
+import {
+  MatureAgeGateModal,
+  confirmMatureAge,
+  getSafeCircles,
+  isMatureCircleRecord,
+  loadMaturePreferences,
+  resolveMaturePreferencesFromProfile,
+  toMatureProfileFields,
+} from '@/features/circles-create-mature';
 import { HomeSearchOverlay } from '@/features/home-search';
 import {
   LiveThemeCanvas,
@@ -189,10 +198,14 @@ function HydCircleAppShell({
   const feedRequest = useRef<symbol | null>(null);
   const storedCity = profile.active_city ?? DEFAULT_CITY;
   const activeCity = pendingCity ?? storedCity;
-  const showMatureContent = Boolean(
-    (profile as Profile & { show_mature_content?: boolean })
-      .show_mature_content
+  const maturePreferences = useMemo(
+    () => resolveMaturePreferencesFromProfile(profile),
+    [profile]
   );
+  const showMatureContent = maturePreferences.showMatureContent;
+  const blurMatureMedia = maturePreferences.blurMatureMedia;
+  const [pendingMatureCircle, setPendingMatureCircle] =
+    useState<Circle | null>(null);
   const directory = useCityDirectory(isLocalPreview);
   const city = directory.cities.find(item => item.slug === activeCity);
   const cityName = city?.name ?? (activeCity === DEFAULT_CITY ? 'Hyderabad' : activeCity);
@@ -459,11 +472,11 @@ function HydCircleAppShell({
         .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`)
         .order('created_at', { ascending: true }),
       supabase.from('blocks').select('*').eq('blocker_id', user.id),
-      supabase
-        .from('circles')
-        .select('*')
-        .eq('city_slug', storedCity)
-        .order('created_at', { ascending: false }),
+      getSafeCircles({
+        citySlug: storedCity,
+        includeMature: showMatureContent,
+        userAllowsMature: showMatureContent,
+      }),
       supabase.from('circle_members').select('*'),
       supabase
         .from('circle_admins')
@@ -513,7 +526,9 @@ function HydCircleAppShell({
         (blocksRes.data as { blocked_id: string }[]).map((b) => b.blocked_id)
       );
     }
-    if (circlesRes.data) setCircles(circlesRes.data as Circle[]);
+    if (Array.isArray(circlesRes)) {
+      setCircles(circlesRes as unknown as Circle[]);
+    }
     if (circleMembersRes.data) {
       setCircleMembers(circleMembersRes.data as CircleMember[]);
     }
@@ -530,7 +545,55 @@ function HydCircleAppShell({
       setAppNotifications(notificationsRes.data as AppNotification[]);
     }
     setLoadingFeed(false);
-  }, [isLocalPreview, profile.is_suspended, storedCity, user.id]);
+  }, [
+    isLocalPreview,
+    profile.is_suspended,
+    showMatureContent,
+    storedCity,
+    user.id,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadMaturePreferences({
+      userId: user.id,
+      isLocalPreview,
+    }).then((loaded) => {
+      if (cancelled) return;
+      const fields = toMatureProfileFields(loaded);
+      setProfile((prev) => {
+        if (
+          Boolean(prev.show_mature_content) === fields.show_mature_content &&
+          (prev.blur_mature_media ?? true) === fields.blur_mature_media &&
+          (prev.mature_age_confirmed_at ?? null) ===
+            fields.mature_age_confirmed_at
+        ) {
+          return prev;
+        }
+        return { ...prev, ...fields };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLocalPreview, user.id]);
+
+  const handleConfirmMatureAge = useCallback(
+    (confirmedAt: string) => {
+      void confirmMatureAge(
+        maturePreferences,
+        { userId: user.id, isLocalPreview },
+        confirmedAt
+      ).then((saved) => {
+        const fields = toMatureProfileFields(saved);
+        setProfile((prev) => ({ ...prev, ...fields }));
+        setPublicProfiles((prev) =>
+          prev.map((p) => (p.id === user.id ? { ...p, ...fields } : p))
+        );
+      });
+    },
+    [isLocalPreview, maturePreferences, user.id]
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -668,6 +731,7 @@ function HydCircleAppShell({
     const params = new URLSearchParams(window.location.search);
     const uParam = params.get('u');
     const tabParam = params.get('tab');
+    const circleParam = params.get('circle');
     const timer = window.setTimeout(() => {
       setDeepLinkChecked(true);
       if (
@@ -684,9 +748,73 @@ function HydCircleAppShell({
       if (uParam) {
         openUserPopupByUsername(uParam);
       }
+      if (circleParam) {
+        const cleanCircle = circleParam.trim();
+        const existing = circles.find(
+          (c) => c.id === cleanCircle || c.slug === cleanCircle
+        );
+        if (existing) {
+          if (
+            isMatureCircleRecord(existing) &&
+            (!maturePreferences.matureAgeConfirmedAt || !showMatureContent)
+          ) {
+            setPendingMatureCircle(existing);
+          } else {
+            navigateTab('circles');
+            setCircleRouteRequest({
+              id: crypto.randomUUID(),
+              circleId: existing.id,
+              openAdmin: false,
+            });
+          }
+        } else if (!isLocalPreview && cleanCircle) {
+          const isUuid =
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+              cleanCircle
+            );
+          const query = supabase.from('circles').select('*');
+          void (isUuid
+            ? query.eq('id', cleanCircle)
+            : query.eq('city_slug', storedCity).eq('slug', cleanCircle)
+          )
+            .maybeSingle()
+            .then(({ data }) => {
+              if (!data) return;
+              const target = data as Circle;
+              if (
+                isMatureCircleRecord(target) &&
+                (!maturePreferences.matureAgeConfirmedAt || !showMatureContent)
+              ) {
+                setPendingMatureCircle(target);
+              } else {
+                setCircles((prev) =>
+                  prev.some((c) => c.id === target.id)
+                    ? prev
+                    : [target, ...prev]
+                );
+                navigateTab('circles');
+                setCircleRouteRequest({
+                  id: crypto.randomUUID(),
+                  circleId: target.id,
+                  openAdmin: false,
+                });
+              }
+            });
+        }
+      }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [deepLinkChecked, loadingFeed, navigateTab, openUserPopupByUsername]);
+  }, [
+    circles,
+    deepLinkChecked,
+    isLocalPreview,
+    loadingFeed,
+    maturePreferences.matureAgeConfirmedAt,
+    navigateTab,
+    openUserPopupByUsername,
+    showMatureContent,
+    storedCity,
+  ]);
 
   async function switchCity(next: City) {
     if (!next.is_live || switchingCity.current) return;
@@ -1232,11 +1360,16 @@ function HydCircleAppShell({
   return (
     <AppHistoryProvider controller={floatingNav.controller}>
       <div
+        data-live-theme-active={liveThemeActive ? 'true' : undefined}
         className={`relative isolate min-h-screen text-[var(--text)] flex flex-col ${
-          liveThemeActive ? 'bg-transparent' : 'bg-[var(--bg)]'
+          liveThemeActive && activeTab !== 'profile'
+            ? 'bg-transparent'
+            : 'bg-[var(--bg)]'
         }`}
         style={activeTab === 'profile' ? profileOledTheme : undefined}>
-      <LiveThemeCanvas colorScheme={liveThemeColorScheme} />
+      <LiveThemeCanvas
+        colorScheme={activeTab === 'profile' ? 'dark' : liveThemeColorScheme}
+      />
       {/* Top Header: Optically Dead-Center For You | Following + Left City Pill + Right Search & Bell */}
       <header
         className={`sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px ${
@@ -1256,7 +1389,7 @@ function HydCircleAppShell({
                 setCitySheetOpen(true);
                 void directory.refresh();
               }}
-              className="flex min-h-8 sm:min-h-9 max-w-full shrink-0 items-center gap-1 sm:gap-1.5 rounded-full border border-zinc-700 bg-black px-1.5 min-[420px]:px-2.5 sm:px-3 text-[10.5px] min-[420px]:text-xs font-bold text-white cursor-pointer"
+              className="flex min-h-8 sm:min-h-9 max-w-full shrink-0 items-center gap-1 sm:gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)]/90 px-1.5 min-[420px]:px-2.5 sm:px-3 text-[10.5px] min-[420px]:text-xs font-bold text-[var(--text)] backdrop-blur-sm cursor-pointer"
             >
               <MapPin size={12} className="hidden sm:block shrink-0 text-blue-400" />
               <span className="truncate">{cityName}</span>
@@ -1616,7 +1749,7 @@ function HydCircleAppShell({
                 )}
               </div>
             ) : (
-              <div className="-mx-3 border-t border-white/10 bg-black sm:-mx-4">
+              <div className="-mx-3 border-t border-[var(--border)] bg-transparent sm:-mx-4">
                 {visiblePublicPosts.map((post) => (
                   <PostCard
                     key={post.id}
@@ -1754,7 +1887,7 @@ function HydCircleAppShell({
                 </div>
               </div>
             ) : (
-              <div className="-mx-3 border-t border-white/10 bg-black sm:-mx-4">
+              <div className="-mx-3 border-t border-[var(--border)] bg-transparent sm:-mx-4">
                 {visibleFollowingPosts.map((post) => (
                   <PostCard
                     key={post.id}
@@ -1872,6 +2005,9 @@ function HydCircleAppShell({
             nowMs={nowMs}
             isLocalPreview={isLocalPreview}
             showMatureContent={showMatureContent}
+            blurMatureMedia={blurMatureMedia}
+            matureAgeConfirmedAt={maturePreferences.matureAgeConfirmedAt}
+            onConfirmMatureAge={handleConfirmMatureAge}
             routeRequest={circleRouteRequest}
             onRouteRequestHandled={() => setCircleRouteRequest(null)}
             onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
@@ -2260,6 +2396,27 @@ function HydCircleAppShell({
           onNotify={notify}
         />
       )}</Motion>
+
+      <MatureAgeGateModal
+        open={Boolean(pendingMatureCircle)}
+        onCancel={() => setPendingMatureCircle(null)}
+        onConfirm={(confirmedAt) => {
+          const target = pendingMatureCircle;
+          setPendingMatureCircle(null);
+          handleConfirmMatureAge(confirmedAt);
+          if (target) {
+            setCircles((prev) =>
+              prev.some((c) => c.id === target.id) ? prev : [target, ...prev]
+            );
+            navigateTab('circles');
+            setCircleRouteRequest({
+              id: crypto.randomUUID(),
+              circleId: target.id,
+              openAdmin: false,
+            });
+          }
+        }}
+      />
 
       {/* In-Page Toast Notifications */}
       {toasts.length > 0 && (

@@ -15,8 +15,10 @@ export function GlassSheet({ label, onClose, children }: {
   useLayoutEffect(() => {
     const sheet = ref.current;
     if (!present || !sheet) return;
-    sheet.showModal();
-    return () => sheet.close();
+    if (!sheet.open) sheet.showModal();
+    return () => {
+      if (sheet.open) sheet.close();
+    };
   }, [present]);
   const start = useRef<number | null>(null);
   return (

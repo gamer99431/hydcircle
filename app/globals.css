@@ -340,6 +340,13 @@ html[data-scroll-locked="true"],
   min-width: 0;
   background: var(--bg);
 }
+[data-live-theme-active="true"] .cc-stage > [data-motion]:only-child > .cc-panel {
+  background: transparent;
+}
+[data-live-theme-active="true"] .cc-stage > [data-motion]:not(:only-child) > .cc-panel {
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(12px);
+}
 .cc-channel > [data-motion] > .cc-panel > button {
   margin-bottom: 1rem;
 }

@@ -22,11 +22,11 @@ export function isValidMode(val: unknown): val is ThemeMode {
 
 export function readStoredTheme(): { palette: PaletteId; mode: ThemeMode } {
   if (typeof window === 'undefined') {
-    return { palette: 'mono', mode: 'light' };
+    return { palette: 'mono', mode: 'dark' };
   }
 
   let palette: PaletteId = 'mono';
-  let mode: ThemeMode = 'light';
+  let mode: ThemeMode = 'dark';
 
   try {
     const savedPalette = localStorage.getItem(THEME_STORAGE_KEYS.palette);
@@ -37,11 +37,6 @@ export function readStoredTheme(): { palette: PaletteId; mode: ThemeMode } {
     const savedMode = localStorage.getItem(THEME_STORAGE_KEYS.mode);
     if (isValidMode(savedMode)) {
       mode = savedMode;
-    } else if (
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches
-    ) {
-      mode = 'dark';
     }
   } catch {
     // fallback safely when localStorage is restricted

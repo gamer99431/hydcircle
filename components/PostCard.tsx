@@ -43,7 +43,7 @@ import {
 } from '@/lib/post-media';
 import { isStaffRole } from '@/lib/rbac';
 import {
-  CloudedBlackTick, framelessRow, PinnedLabel, PostActionMenu, profileOledTheme, VideoDuration,
+  CloudedBlackTick, PinnedLabel, PostActionMenu, VideoDuration,
   type ProfileIdentity,
 } from '@/features/profile-and-posts';
 import { PostTagsAndCirclePromo, type FeedPost } from '@/features/post-composer';
@@ -646,8 +646,7 @@ export default function PostCard({
     <article
       data-testid={`post-card-${post.id}`}
       data-post-id={post.id}
-      style={profileOledTheme}
-      className={`${framelessRow} ${
+      className={`min-w-0 border-b border-[var(--border)] bg-[var(--surface)]/75 text-[var(--text)] backdrop-blur-md [overflow-wrap:anywhere] ${
         isInstagramMediaLayout ? '' : 'space-y-3.5 p-4'
       }`}
     >

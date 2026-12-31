@@ -57,11 +57,21 @@ export async function publishPost(draft: ComposerState, session: ComposerSession
   try {
     let gif = draft.gif ? { url: draft.gif, contentType: 'image/gif' } : null;
     if (gif && !preview) {
-      const response = await fetch(gif.url);
-      if (!response.ok) throw new Error('Could not load the selected GIF.');
-      const blob = await response.blob();
-      if (!['image/gif', 'image/webp'].includes(blob.type)) throw new Error('Choose a different GIF.');
-      gif = await upload(new File([blob], `animation.${blob.type.slice(6)}`, { type: blob.type }));
+      try {
+        const response = await fetch(gif.url);
+        if (response.ok) {
+          const blob = await response.blob();
+          if (['image/gif', 'image/webp'].includes(blob.type)) {
+            gif = await upload(
+              new File([blob], `animation.${blob.type.slice(6)}`, {
+                type: blob.type,
+              })
+            );
+          }
+        }
+      } catch {
+        // Keep the verified HTTPS GIF URL directly if cross-origin fetch fails.
+      }
     }
     const voice = draft.voice ? await upload(draft.voice) : null;
     const media: PostMediaItem[] = [];

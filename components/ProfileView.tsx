@@ -75,7 +75,7 @@ export default function ProfileView({
   });
 
   return (
-    <MotionStage scene={view} base="profile" className="-mx-3 bg-black px-3 pt-1 text-white sm:-mx-4 sm:px-4">
+    <MotionStage scene={view} base="profile" className="-mx-3 bg-transparent px-3 pt-1 text-white sm:-mx-4 sm:px-4">
       {view === 'profile' && (
         <ProfileOverview
           profile={profile}

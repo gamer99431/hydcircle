@@ -101,13 +101,15 @@ begin
     coalesce(p_post->>'content', ''), coalesce(p_post->>'post_type', 'text'),
     coalesce(p_post->'media_items', '[]'::jsonb), p_post->>'media_url',
     p_post->>'media_type', coalesce(p_post->'payload', '{}'::jsonb),
-    array(select jsonb_array_elements_text(p_post->'hashtags')),
-    array(select jsonb_array_elements_text(p_post->'mentions')),
-    (p_post->>'tagged_circle_id')::uuid
+    array(select jsonb_array_elements_text(case when jsonb_typeof(p_post->'hashtags') = 'array' then p_post->'hashtags' else '[]'::jsonb end)),
+    array(select jsonb_array_elements_text(case when jsonb_typeof(p_post->'mentions') = 'array' then p_post->'mentions' else '[]'::jsonb end)),
+    nullif(btrim(coalesce(p_post->>'tagged_circle_id', '')), '')::uuid
   ) returning id into new_id;
 
   insert into public.post_user_tags (post_id, tagged_user_id)
-    select distinct new_id, tag_id from unnest(p_tagged_user_ids) as tags(tag_id);
+    select distinct new_id, tag_id
+    from unnest(coalesce(p_tagged_user_ids, '{}'::uuid[])) as tags(tag_id)
+    where tag_id is not null;
   return new_id;
 end $$;
 revoke all on function public.publish_tagged_post(jsonb, uuid[]) from public;

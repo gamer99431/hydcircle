@@ -65,7 +65,7 @@ export function ProfileHeader({ profile, postCount, followerCount, followingCoun
       avatarIcon={profile.avatar_icon} className="size-[74px]! rounded-full" />
   );
   return (
-    <header className="space-y-3 bg-black text-white">
+    <header className="space-y-3 bg-transparent text-white">
       <div className="flex items-center gap-3.5">
         {onAvatar ? (
           <button type="button" aria-label="View enlarged profile picture" onClick={onAvatar} className="flex shrink-0">{avatar}</button>

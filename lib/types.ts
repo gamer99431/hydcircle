@@ -58,6 +58,9 @@ export interface PublicProfile {
   presence: PresenceStatus;
   presence_state?: PresenceStatus;
   manual_offline?: boolean;
+  show_mature_content?: boolean;
+  blur_mature_media?: boolean;
+  mature_age_confirmed_at?: string | null;
   status_text: string;
   role: UserRole;
   is_suspended: boolean;
@@ -193,7 +196,30 @@ export type CircleCategory =
   | 'Parties'
   | 'Companies & Jobs'
   | 'Sports'
-  | 'Food & Chai';
+  | 'Food & Chai'
+  | 'Technology & AI'
+  | 'Startups & Founders'
+  | 'Motorcycles & Rides'
+  | 'Fitness & Running'
+  | 'Gaming & Esports'
+  | 'Music & Concerts'
+  | 'Movies & Cinema'
+  | 'Anime & Manga'
+  | 'Photography & Film'
+  | 'Art & Design'
+  | 'Books & Writing'
+  | 'Travel & Weekend Trips'
+  | 'Sports & Cricket'
+  | 'Campus & Students'
+  | 'Career & Jobs'
+  | 'Finance & Investing'
+  | 'Pets & Animals'
+  | 'Nightlife & Social'
+  | 'Fashion & Streetwear'
+  | 'Wellness & Mindfulness'
+  | 'DIY & Cars'
+  | 'Comedy & Memes'
+  | 'Neighborhood & Local';
 
 export type CircleVisibility = 'public' | 'private';
 
@@ -207,7 +233,9 @@ export interface Circle {
   name: string;
   slug: string;
   category: CircleCategory;
+  categories?: string[] | null;
   description: string;
+  is_mature?: boolean | null;
   visibility: CircleVisibility;
   join_question: string;
   member_count: number;

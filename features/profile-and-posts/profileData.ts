@@ -31,11 +31,13 @@ export async function loadProfileHistory(author: string, following: boolean, sig
     const fields = legacy ? '*' : '*,post_user_tags(tagged_user_id),tagged_circle:circles!tagged_circle_id(id,name,description)';
     const request = following
       ? supabase.from('posts').select(fields).eq('author_id', author).eq('visibility', 'private')
-      : supabase.rpc('profile_public_posts', { author }).select(fields);
+      : legacy
+        ? supabase.from('posts').select('*').eq('author_id', author).eq('visibility', 'public')
+        : supabase.rpc('profile_public_posts', { author }).select(fields);
     if (!legacy) request.order('is_pinned', { ascending: false }).order('pinned_at', { ascending: false });
     return request.order('created_at', { ascending: false }).order('id', { ascending: false })
       .limit(120).abortSignal(signal).overrideTypes<ProfilePost[], { merge: false }>();
   }
   const result = await query(false);
-  return result.error && ['42703', 'PGRST200'].includes(result.error.code) ? query(true) : result;
+  return result.error && ['42703', 'PGRST200', 'PGRST202'].includes(result.error.code) ? query(true) : result;
 }

@@ -41,7 +41,7 @@ function CircleAvatar({ circle }: { circle: DiscoveryCircle }) {
   const avatarUrl = circle.avatar_url || circle.image_url;
   if (avatarUrl) {
     return (
-      <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/[0.08]">
+      <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--accent-soft)]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
       </span>
@@ -50,7 +50,7 @@ function CircleAvatar({ circle }: { circle: DiscoveryCircle }) {
   return (
     <span
       aria-hidden="true"
-      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[14px] font-semibold uppercase text-[var(--text)]"
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[14px] font-semibold uppercase text-[var(--text)]"
     >
       {circleMonogram(circle)}
     </span>
@@ -152,7 +152,7 @@ export function SuggestedCircleRow({
         className={`inline-flex min-h-[32px] shrink-0 cursor-pointer items-center justify-center rounded-full px-3.5 text-[12px] font-semibold transition disabled:opacity-60 ${
           joined
             ? 'border-0 bg-transparent text-[var(--text-muted)]'
-            : 'border border-white/20 bg-transparent text-[var(--text)] hover:bg-white/[0.08]'
+            : 'border border-[var(--border)] bg-transparent text-[var(--text)] hover:bg-[var(--accent-soft)]'
         }`}
       >
         {joined ? 'Joined' : 'Join'}
@@ -203,10 +203,10 @@ function DiscoverySkeleton() {
     >
       {[0, 1, 2].map((item) => (
         <div key={item} className="flex items-center gap-3 px-1 py-3">
-          <span className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-white/[0.07]" />
+          <span className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-[var(--accent-soft)]" />
           <span className="min-w-0 flex-1 space-y-1.5">
-            <span className="block h-3 w-36 animate-pulse rounded-full bg-white/[0.07]" />
-            <span className="block h-2.5 w-24 animate-pulse rounded-full bg-white/[0.05]" />
+            <span className="block h-3 w-36 animate-pulse rounded-full bg-[var(--accent-soft)]" />
+            <span className="block h-2.5 w-24 animate-pulse rounded-full bg-[var(--accent-soft)]" />
           </span>
         </div>
       ))}
@@ -223,10 +223,10 @@ function SearchSkeleton() {
     >
       {[0, 1, 2].map((item) => (
         <div key={item} className="flex items-center gap-3 px-1 py-2.5">
-          <span className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-white/[0.07]" />
+          <span className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-[var(--accent-soft)]" />
           <span className="min-w-0 flex-1 space-y-1.5">
-            <span className="block h-3 w-32 animate-pulse rounded-full bg-white/[0.07]" />
-            <span className="block h-2.5 w-20 animate-pulse rounded-full bg-white/[0.05]" />
+            <span className="block h-3 w-32 animate-pulse rounded-full bg-[var(--accent-soft)]" />
+            <span className="block h-2.5 w-20 animate-pulse rounded-full bg-[var(--accent-soft)]" />
           </span>
         </div>
       ))}
@@ -237,7 +237,7 @@ function SearchSkeleton() {
 export function CirclesDiscoveryScreen(
   props: CirclesDiscoveryScreenProps
 ) {
-  const { onCreateCircle, ...hookOptions } = props;
+  const { onCreateCircle, onRequestPrivateJoin, ...hookOptions } = props;
   const discovery = useCirclesDiscovery(hookOptions);
   const { closeSearch, searchOpen } = discovery;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -274,7 +274,6 @@ export function CirclesDiscoveryScreen(
           aria-modal="true"
           aria-label="Search circles"
           data-testid="circles-search-overlay"
-          style={circlesDiscoveryTheme}
           className="cc-panel fixed inset-0 z-40 flex h-[100dvh] w-full flex-col bg-[var(--bg)] text-[var(--text)]"
         >
           <div className="shrink-0 safe-pt safe-px">
@@ -381,7 +380,6 @@ export function CirclesDiscoveryScreen(
     <section
       aria-label="My Circles"
       data-testid="circles-discovery-screen"
-      style={circlesDiscoveryTheme}
       className="space-y-6 text-[var(--text)]"
     >
       <header
@@ -409,7 +407,7 @@ export function CirclesDiscoveryScreen(
             data-testid="circles-search-btn"
             aria-label="Search circles"
             onClick={discovery.openSearch}
-            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--text)] transition-opacity hover:bg-white/[0.06] hover:opacity-90 active:opacity-70"
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--text)] transition-opacity hover:bg-[var(--accent-soft)] hover:opacity-90 active:opacity-70"
           >
             <Search className="h-[18px] w-[18px]" />
           </button>
@@ -482,6 +480,11 @@ export function CirclesDiscoveryScreen(
                       onToggleMembership={(target) => {
                         if (target.isJoined) {
                           void discovery.leaveCircle(target);
+                        } else if (
+                          target.visibility === 'private' &&
+                          onRequestPrivateJoin
+                        ) {
+                          onRequestPrivateJoin(target);
                         } else {
                           void discovery.joinCircle(target);
                         }

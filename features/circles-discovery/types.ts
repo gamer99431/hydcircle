@@ -190,4 +190,5 @@ export interface CirclesDiscoveryScreenProps
   extends UseCirclesDiscoveryOptions {
   onCreateCircle?: () => void;
   onOpenCircle: (circle: DiscoveryCircle) => void;
+  onRequestPrivateJoin?: (circle: DiscoveryCircle) => void;
 }

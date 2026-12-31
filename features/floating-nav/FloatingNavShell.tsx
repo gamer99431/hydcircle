@@ -11,7 +11,15 @@ import { TAB_ROUTES, type FloatingNavShellProps, type FloatingTabId } from './ty
 import { useScrollCollapse } from './useScrollCollapse';
 
 const fullscreenLayers = new Set([
-  'chat-thread', 'chat-call', 'story-viewer', 'story-creator', 'story-camera-settings',
+  'chat-thread',
+  'chat-call',
+  'story-viewer',
+  'story-creator',
+  'story-camera-settings',
+  'circles-discovery-search',
+  'home-search',
+  'fullscreen-video',
+  'notifications',
 ]);
 const fullscreenRoutes = new Set([
   'auth', 'login', 'signup', 'compose', 'call', 'calls', 'story', 'stories', 'camera',

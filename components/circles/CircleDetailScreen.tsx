@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -32,6 +32,10 @@ import {
   getCircleMemberRoleBadge,
   RoleBadge,
 } from '@/features/admin-roles';
+import {
+  MatureMediaBlur,
+  isMatureCircleRecord,
+} from '@/features/circles-create-mature';
 import type {
   AppNotification,
   Circle,
@@ -54,6 +58,9 @@ interface CircleDetailScreenProps {
   blockedIds: ReadonlySet<string>;
   nowMs: number;
   isLocalPreview?: boolean;
+  blurMatureMedia?: boolean;
+  initialOpenJoinSheet?: boolean;
+  onInitialJoinSheetHandled?: () => void;
   onBack: () => void;
   onOpenAdmin: () => void;
   onOpenUserPopup: (userId: string) => void;
@@ -81,6 +88,9 @@ export default function CircleDetailScreen({
   blockedIds,
   nowMs,
   isLocalPreview = false,
+  blurMatureMedia = true,
+  initialOpenJoinSheet = false,
+  onInitialJoinSheetHandled,
   onBack,
   onOpenAdmin,
   onOpenUserPopup,
@@ -155,6 +165,18 @@ export default function CircleDetailScreen({
       }),
     [circle, circleAdmins, currentUserId, joinRequests, members]
   );
+
+  useEffect(() => {
+    if (!initialOpenJoinSheet) return;
+    const timer = window.setTimeout(() => {
+      if (access.ctaState === 'apply_private') {
+        setJoinError(null);
+        setJoinSheetOpen(true);
+      }
+      onInitialJoinSheetHandled?.();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [access.ctaState, initialOpenJoinSheet, onInitialJoinSheetHandled]);
 
   const visibleMembers = useMemo(
     () => {
@@ -489,10 +511,32 @@ export default function CircleDetailScreen({
               {circle.name}
             </h1>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text)]">
-                <CircleCategoryIcon category={circle.category} className="h-3 w-3" />
-                <span>{circle.category}</span>
-              </span>
+              {(circle.categories && circle.categories.length > 0
+                ? circle.categories
+                : [circle.category]
+              ).map((cat, idx) => (
+                <span
+                  key={cat}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text)]"
+                >
+                  {idx === 0 && (
+                    <CircleCategoryIcon
+                      category={cat as Circle['category']}
+                      className="h-3 w-3"
+                    />
+                  )}
+                  <span>{cat}</span>
+                </span>
+              ))}
+
+              {isMatureCircleRecord(circle) && (
+                <span
+                  data-testid="circle-detail-mature-badge"
+                  className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-[var(--text)]"
+                >
+                  18+
+                </span>
+              )}
 
               <span
                 data-testid="circle-detail-visibility-badge"
@@ -906,12 +950,18 @@ export default function CircleDetailScreen({
                             )}
 
                             {root.gif_url && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={root.gif_url}
-                                alt="Discussion GIF"
-                                className="mt-1.5 max-h-44 w-auto max-w-full rounded-2xl object-cover"
-                              />
+                              <MatureMediaBlur
+                                isMature={isMatureCircleRecord(circle)}
+                                blurMatureMedia={blurMatureMedia}
+                                className="mt-1.5 w-fit max-w-full"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={root.gif_url}
+                                  alt="Discussion GIF"
+                                  className="max-h-44 w-auto max-w-full rounded-2xl object-cover"
+                                />
+                              </MatureMediaBlur>
                             )}
 
                             {access.canPostDiscussions && (
@@ -1049,12 +1099,18 @@ export default function CircleDetailScreen({
                                 )}
 
                                 {reply.gif_url && (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img
-                                    src={reply.gif_url}
-                                    alt="Reply GIF"
-                                    className="mt-1.5 max-h-40 w-auto max-w-full rounded-2xl object-cover"
-                                  />
+                                  <MatureMediaBlur
+                                    isMature={isMatureCircleRecord(circle)}
+                                    blurMatureMedia={blurMatureMedia}
+                                    className="mt-1.5 w-fit max-w-full"
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={reply.gif_url}
+                                      alt="Reply GIF"
+                                      className="max-h-40 w-auto max-w-full rounded-2xl object-cover"
+                                    />
+                                  </MatureMediaBlur>
                                 )}
                               </div>
                             </div>

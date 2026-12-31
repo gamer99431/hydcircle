@@ -1,0 +1,90 @@
+export {
+  CATEGORY_LIMIT_NOTICE,
+  CATEGORY_SET,
+  CIRCLE_CATEGORIES,
+  DEFAULT_MATURE_CONTENT_PREFERENCES,
+  MATURE_AGE_GATE_SUBTITLE,
+  MATURE_CONTENT_PREFERENCES_STORAGE_KEY,
+  MAX_CIRCLE_CATEGORIES,
+  MAX_CIRCLE_DESCRIPTION_LENGTH,
+  MAX_CIRCLE_NAME_LENGTH,
+  MAX_CIRCLE_SLUG_LENGTH,
+  MIN_CIRCLE_CATEGORIES,
+  MIN_CIRCLE_NAME_LENGTH,
+  type CircleCategoryName,
+} from './constants';
+
+export type {
+  CreateCircleFieldErrors,
+  CreateCircleFormProps,
+  CreateCircleInput,
+  CreateCircleOptions,
+  CreateCircleValidationResult,
+  CreatedCircleRecord,
+  CreatedCircleResult,
+  GetSafeCirclesOptions,
+  LoadMaturePreferencesOptions,
+  MatureAgeGateModalProps,
+  MatureContentPreferences,
+  MatureContentSettingsProps,
+  MatureHardFilterOptions,
+  MatureMediaBlurProps,
+  MaturePreferencesStorageLike,
+  MatureProfileFields,
+  NormalizedCreateCircleInput,
+  SafeCircleRecord,
+  SaveMaturePreferencesOptions,
+} from './types';
+
+export {
+  applyMatureHardFilter,
+  buildCircleSlugPreview,
+  canAccessMatureContent,
+  canViewMatureCircles,
+  clampCircleDescription,
+  enforceMatureHardFilter,
+  filterCircleCategories,
+  filterSafeCircleRecords,
+  filterSafeCircles,
+  getCategoryLimitError,
+  isCircleVisibleUnderMaturePolicy,
+  isMatureCircleRecord,
+  isSupportedCircleCategory,
+  isValidCircleDescription,
+  isValidCircleName,
+  isValidCircleSlug,
+  normalizeMaturePreferences,
+  normalizeSafeCircleRecord,
+  resolveMaturePreferencesFromProfile,
+  searchCircleCategories,
+  slugifyCircleName,
+  slugifyCircleNamePreview,
+  toMatureProfileFields,
+  validateCircleCategories,
+  validateCircleDescription,
+  validateCircleName,
+  validateCircleSlug,
+  validateCreateCircle,
+  validateCreateCircleInput,
+  type FieldValidationResult,
+} from './validation';
+
+export {
+  clearLocalMaturePreferences,
+  confirmMatureAge,
+  createCircleWithMetadata,
+  getSafeCircles,
+  isMatureCircleVisibleForViewer,
+  loadMaturePreferences,
+  readLocalMaturePreferences,
+  saveMaturePreferences,
+  writeLocalMaturePreferences,
+} from './matureService';
+
+export { CreateCircleForm } from './CreateCircleForm';
+export { MatureAgeGateModal } from './MatureAgeGateModal';
+export {
+  MATURE_MEDIA_REVEAL_LABEL,
+  MatureMediaBlur,
+} from './MatureMediaBlur';
+export { MatureContentSettings } from './MatureContentSettings';

@@ -20,9 +20,17 @@ import {
   RoleBadge,
 } from '@/features/admin-roles';
 import {
-  CIRCLE_CATEGORIES,
   DEFAULT_CIRCLE_JOIN_QUESTION,
 } from '@/lib/circles';
+import {
+  CATEGORY_LIMIT_NOTICE,
+  CIRCLE_CATEGORIES as MATURE_CIRCLE_CATEGORIES,
+  MAX_CIRCLE_CATEGORIES,
+  MAX_CIRCLE_DESCRIPTION_LENGTH,
+  MATURE_AGE_GATE_SUBTITLE,
+  clampCircleDescription,
+  isMatureCircleRecord,
+} from '@/features/circles-create-mature';
 import { formatRelativeTime } from '@/lib/feed-utils';
 import { supabase } from '@/lib/supabase';
 import type {
@@ -83,13 +91,48 @@ export default function CircleAdminPortal({
   onNotify,
 }: CircleAdminPortalProps) {
   const [titleDraft, setTitleDraft] = useState(circle.name);
-  const [categoryDraft, setCategoryDraft] = useState<CircleCategory>(
-    circle.category
+  const [categoriesDraft, setCategoriesDraft] = useState<string[]>(() => {
+    const existing = Array.isArray(circle.categories)
+      ? circle.categories
+          .map((item) => (typeof item === 'string' ? item.trim() : ''))
+          .filter(Boolean)
+      : [];
+    if (existing.length > 0) return existing.slice(0, MAX_CIRCLE_CATEGORIES);
+    return circle.category ? [circle.category] : [];
+  });
+  const [categoryNotice, setCategoryNotice] = useState<string | null>(null);
+  const [descDraft, setDescDraft] = useState(() =>
+    clampCircleDescription(circle.description)
   );
-  const [descDraft, setDescDraft] = useState(circle.description);
+  const [isMatureDraft, setIsMatureDraft] = useState(() =>
+    isMatureCircleRecord(circle)
+  );
   const [questionDraft, setQuestionDraft] = useState(
     circle.join_question || DEFAULT_CIRCLE_JOIN_QUESTION
   );
+
+  const selectableCategories = useMemo(() => {
+    const set = new Set<string>(MATURE_CIRCLE_CATEGORIES);
+    for (const item of categoriesDraft) {
+      if (item) set.add(item);
+    }
+    return [...set];
+  }, [categoriesDraft]);
+
+  function handleToggleAdminCategory(cat: string) {
+    setCategoriesDraft((prev) => {
+      if (prev.includes(cat)) {
+        setCategoryNotice(null);
+        return prev.filter((item) => item !== cat);
+      }
+      if (prev.length >= MAX_CIRCLE_CATEGORIES) {
+        setCategoryNotice(CATEGORY_LIMIT_NOTICE);
+        return prev;
+      }
+      setCategoryNotice(null);
+      return [...prev, cat];
+    });
+  }
 
   const [savingVisibility, setSavingVisibility] = useState(false);
   const [savingQuestion, setSavingQuestion] = useState(false);
@@ -198,20 +241,33 @@ export default function CircleAdminPortal({
   async function handleSaveDetails(event: React.FormEvent) {
     event.preventDefault();
     const cleanName = titleDraft.trim();
-    const cleanDesc = descDraft.trim();
-    if (cleanName.length < 2 || !cleanDesc) {
-      onNotify('Enter both a circle name and short description.', 'error');
+    const cleanDesc = clampCircleDescription(descDraft.trim());
+    if (cleanName.length < 2) {
+      onNotify('Circle name must be at least 2 characters.', 'error');
+      return;
+    }
+    if (categoriesDraft.length === 0) {
+      setCategoryNotice('Select at least 1 category.');
+      onNotify('Select at least 1 category.', 'error');
+      return;
+    }
+    if (categoriesDraft.length > MAX_CIRCLE_CATEGORIES) {
+      setCategoryNotice(CATEGORY_LIMIT_NOTICE);
+      onNotify(CATEGORY_LIMIT_NOTICE, 'error');
       return;
     }
 
+    const primaryCategory = categoriesDraft[0] as CircleCategory;
     setSavingDetails(true);
     if (!isLocalPreview) {
       const { data, error } = await supabase
         .from('circles')
         .update({
           name: cleanName,
-          category: categoryDraft,
+          category: primaryCategory,
+          categories: categoriesDraft,
           description: cleanDesc,
+          is_mature: isMatureDraft,
         })
         .eq('id', circle.id)
         .select('*')
@@ -227,11 +283,14 @@ export default function CircleAdminPortal({
       onCircleUpdated({
         ...circle,
         name: cleanName,
-        category: categoryDraft,
+        category: primaryCategory,
+        categories: categoriesDraft,
         description: cleanDesc,
+        is_mature: isMatureDraft,
       });
     }
 
+    setCategoryNotice(null);
     setSavingDetails(false);
     onNotify('Circle details updated.', 'success');
   }
@@ -571,47 +630,99 @@ export default function CircleAdminPortal({
           />
         </div>
 
-        <div className="space-y-1">
-          <span className="block text-xs font-bold text-[var(--text-muted)]">
-            Category
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {CIRCLE_CATEGORIES.map((cat) => {
-              const active = categoryDraft === cat;
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="block text-xs font-bold text-[var(--text-muted)]">
+              Categories
+            </span>
+            <span className="text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
+              {categoriesDraft.length} / {MAX_CIRCLE_CATEGORIES} selected
+            </span>
+          </div>
+          <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto pr-0.5">
+            {selectableCategories.map((cat) => {
+              const active = categoriesDraft.includes(cat);
               return (
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategoryDraft(cat)}
+                  aria-pressed={active}
+                  onClick={() => handleToggleAdminCategory(cat)}
                   className={`inline-flex min-h-[34px] items-center gap-1 rounded-full border px-3 text-xs font-bold transition cursor-pointer ${
                     active
                       ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
                       : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
-                  <CircleCategoryIcon category={cat} className="h-3.5 w-3.5" />
+                  <CircleCategoryIcon
+                    category={cat as CircleCategory}
+                    className="h-3.5 w-3.5"
+                  />
                   <span>{cat}</span>
                 </button>
               );
             })}
           </div>
+          {categoryNotice && (
+            <p role="alert" className="text-[11px] font-semibold text-[var(--text)]">
+              {categoryNotice}
+            </p>
+          )}
         </div>
 
         <div className="space-y-1">
-          <label
-            htmlFor="admin-circle-desc"
-            className="block text-xs font-bold text-[var(--text-muted)]"
-          >
-            Short Description
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="admin-circle-desc"
+              className="block text-xs font-bold text-[var(--text-muted)]"
+            >
+              Short Description
+            </label>
+            <span className="text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
+              {descDraft.length} / {MAX_CIRCLE_DESCRIPTION_LENGTH}
+            </span>
+          </div>
           <textarea
             id="admin-circle-desc"
-            rows={2}
-            maxLength={240}
+            rows={3}
+            maxLength={MAX_CIRCLE_DESCRIPTION_LENGTH}
             value={descDraft}
-            onChange={(e) => setDescDraft(e.target.value)}
+            onChange={(e) =>
+              setDescDraft(clampCircleDescription(e.target.value))
+            }
             className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
           />
+        </div>
+
+        <div className="flex items-start justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-[var(--text)]">Mature (18+)</p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              {MATURE_AGE_GATE_SUBTITLE}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isMatureDraft}
+            aria-label="Mature (18+)"
+            data-testid="circle-admin-mature-toggle"
+            onClick={() => setIsMatureDraft((prev) => !prev)}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition ${
+              isMatureDraft
+                ? 'border-[var(--text)] bg-[var(--text)]'
+                : 'border-[var(--border)] bg-[var(--surface)]'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                isMatureDraft
+                  ? 'translate-x-6 bg-[var(--bg)]'
+                  : 'translate-x-1 bg-[var(--text-muted)]'
+              }`}
+            />
+          </button>
         </div>
 
         <div className="flex justify-end">

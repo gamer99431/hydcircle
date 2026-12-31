@@ -24,8 +24,10 @@ export function CreateSheet({ postHref, onCreate, onClose }: CreateSheetProps) {
   useLayoutEffect(() => {
     const sheet = dialog.current;
     if (!sheet || !present) return;
-    sheet.showModal();
-    return () => sheet.close();
+    if (!sheet.open) sheet.showModal();
+    return () => {
+      if (sheet.open) sheet.close();
+    };
   }, [present]);
 
   useEffect(() => {

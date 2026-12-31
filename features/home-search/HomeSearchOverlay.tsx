@@ -101,7 +101,7 @@ export function SearchCircleRow({
       ) : (
         <span
           aria-hidden="true"
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[13px] font-semibold uppercase text-[var(--text)]"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[13px] font-semibold uppercase text-[var(--text)]"
         >
           {circle.monogram}
         </span>
@@ -134,10 +134,10 @@ function SearchSkeleton() {
     >
       {[0, 1, 2, 3].map((item) => (
         <div key={item} className="flex items-center gap-3 px-1 py-2.5">
-          <span className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-white/[0.07]" />
+          <span className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-[var(--accent-soft)]" />
           <span className="min-w-0 flex-1 space-y-1.5">
-            <span className="block h-3 w-32 animate-pulse rounded-full bg-white/[0.07]" />
-            <span className="block h-2.5 w-20 animate-pulse rounded-full bg-white/[0.05]" />
+            <span className="block h-3 w-32 animate-pulse rounded-full bg-[var(--accent-soft)]" />
+            <span className="block h-2.5 w-20 animate-pulse rounded-full bg-[var(--accent-soft)]" />
           </span>
         </div>
       ))}

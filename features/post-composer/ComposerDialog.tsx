@@ -14,8 +14,10 @@ export function ComposerDialog({ label, onClose, children, modal = false }: {
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog || !present) return;
-    dialog.showModal();
-    return () => dialog.close();
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
   }, [present]);
   useEffect(() => {
     if (!present) return;

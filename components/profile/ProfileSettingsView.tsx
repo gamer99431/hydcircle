@@ -23,6 +23,11 @@ import {
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import UserAvatar from '@/components/UserAvatar';
+import {
+  MatureContentSettings,
+  resolveMaturePreferencesFromProfile,
+  toMatureProfileFields,
+} from '@/features/circles-create-mature';
 import { LiveThemePicker } from '@/features/live-themes';
 import { setHydCirclePalette } from '@/components/ThemeHydrator';
 import { validateUsername } from '@/lib/auth-providers';
@@ -682,7 +687,7 @@ export default function ProfileSettingsView({
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
           Account
         </h2>
-        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[#060606]">
+        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md">
           {/* Username */}
           <div>
             <button
@@ -1111,7 +1116,7 @@ export default function ProfileSettingsView({
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
           Privacy &amp; Status
         </h2>
-        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[#060606]">
+        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md">
           {/* Account Privacy */}
           <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -1342,12 +1347,32 @@ export default function ProfileSettingsView({
         </div>
       </section>
 
+      {/* MATURE CONTENT (18+) */}
+      <section className="space-y-2">
+        <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
+          Content Controls
+        </h2>
+        <div className="rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md p-4">
+          <MatureContentSettings
+            preferences={resolveMaturePreferencesFromProfile(profile)}
+            userId={profile.id}
+            isLocalPreview={isLocalPreview}
+            onChange={(nextPrefs) => {
+              onProfileUpdated({
+                ...profile,
+                ...toMatureProfileFields(nextPrefs),
+              });
+            }}
+          />
+        </div>
+      </section>
+
       {/* APPEARANCE */}
       <section className="space-y-2">
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
           Appearance
         </h2>
-        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#060606] p-4">
+        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <IconBadge>
