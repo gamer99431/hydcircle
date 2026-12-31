@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import UserAvatar from '@/components/UserAvatar';
+import { LiveThemePicker } from '@/features/live-themes';
 import { setHydCirclePalette } from '@/components/ThemeHydrator';
 import { validateUsername } from '@/lib/auth-providers';
 import { DM_POLICY_OPTIONS, PALETTES, PRESENCE_OPTIONS } from '@/lib/constants';
@@ -1382,6 +1383,10 @@ export default function ProfileSettingsView({
                 />
               ))}
             </div>
+          </div>
+
+          <div className="border-t border-white/10 pt-4">
+            <LiveThemePicker />
           </div>
         </div>
       </section>

@@ -34,7 +34,6 @@ import {
   DirectMessageNavIcon,
 } from '@/components/circles/CircleCategoryMeta';
 import CitySwitcherModal from '@/components/CitySwitcherModal';
-import GlobalSearchScreen from '@/components/GlobalSearchScreen';
 import NotificationsPage from '@/components/NotificationsPage';
 import {
   countCityOnlineUsers,
@@ -50,6 +49,13 @@ import { useCityDirectory } from '@/lib/use-city-directory';
 import ThemeToggle from '@/components/ThemeToggle';
 import UserAvatar from '@/components/UserAvatar';
 import { fetchFeedPosts, takePublication, type FeedPost } from '@/features/post-composer';
+import { HomeSearchOverlay } from '@/features/home-search';
+import {
+  LiveThemeCanvas,
+  LiveThemeProvider,
+  useLiveTheme,
+  useLiveThemeColorScheme,
+} from '@/features/live-themes';
 import { profileOledTheme } from '@/features/profile-and-posts';
 import PostCard from '@/components/PostCard';
 import MomentsBar from '@/components/MomentsBar';
@@ -141,12 +147,23 @@ const DAY_ONE_STARTER_PROMPTS = [
   'Top late-night dum biryani recommendation right now? #biryani-hunt',
 ] as const;
 
-export default function HydCircleApp({
+export default function HydCircleApp(props: HydCircleAppProps) {
+  return (
+    <LiveThemeProvider>
+      <HydCircleAppShell {...props} />
+    </LiveThemeProvider>
+  );
+}
+
+function HydCircleAppShell({
   user,
   initialProfile,
   isLocalPreview = false,
 }: HydCircleAppProps) {
   const router = useRouter();
+  const liveTheme = useLiveTheme();
+  const liveThemeColorScheme = useLiveThemeColorScheme();
+  const liveThemeActive = liveTheme.isActive;
 
   const [profile, setProfile] = useState<Profile>(initialProfile);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -172,6 +189,10 @@ export default function HydCircleApp({
   const feedRequest = useRef<symbol | null>(null);
   const storedCity = profile.active_city ?? DEFAULT_CITY;
   const activeCity = pendingCity ?? storedCity;
+  const showMatureContent = Boolean(
+    (profile as Profile & { show_mature_content?: boolean })
+      .show_mature_content
+  );
   const directory = useCityDirectory(isLocalPreview);
   const city = directory.cities.find(item => item.slug === activeCity);
   const cityName = city?.name ?? (activeCity === DEFAULT_CITY ? 'Hyderabad' : activeCity);
@@ -635,7 +656,7 @@ export default function HydCircleApp({
       if (match) {
         setSelectedPopupUserId(match.id);
       } else {
-        setGlobalSearchInitialQuery(`@${clean}`);
+        setGlobalSearchInitialQuery(clean);
         setGlobalSearchOpen(true);
       }
     },
@@ -1210,8 +1231,12 @@ export default function HydCircleApp({
 
   return (
     <AppHistoryProvider controller={floatingNav.controller}>
-      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col"
+      <div
+        className={`relative isolate min-h-screen text-[var(--text)] flex flex-col ${
+          liveThemeActive ? 'bg-transparent' : 'bg-[var(--bg)]'
+        }`}
         style={activeTab === 'profile' ? profileOledTheme : undefined}>
+      <LiveThemeCanvas colorScheme={liveThemeColorScheme} />
       {/* Top Header: Optically Dead-Center For You | Following + Left City Pill + Right Search & Bell */}
       <header
         className={`sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px ${
@@ -1451,7 +1476,7 @@ export default function HydCircleApp({
       <MotionStage scene={activeTab} className="flex-1">
       <main
         data-main-feed-scroll
-        className={`relative mx-auto w-full flex-1 ${
+        className={`relative z-10 mx-auto w-full flex-1 ${
           activeTab === 'messages'
             ? 'max-w-none px-0 pt-0 pb-20 md:max-w-4xl md:px-4 md:pt-3 md:pb-24 lg:pb-12'
             : 'max-w-2xl px-3 sm:px-4 pt-2.5 pb-[calc(9rem_+_env(safe-area-inset-bottom))] lg:pb-12'
@@ -1846,6 +1871,7 @@ export default function HydCircleApp({
             blockedIds={blockedSet}
             nowMs={nowMs}
             isLocalPreview={isLocalPreview}
+            showMatureContent={showMatureContent}
             routeRequest={circleRouteRequest}
             onRouteRequestHandled={() => setCircleRouteRequest(null)}
             onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
@@ -2189,31 +2215,25 @@ export default function HydCircleApp({
         onCreate={handleSelectCreateAction}
       />
 
-      {/* Dedicated Full-Screen @ / # Global Search */}
+      {/* Full-Screen Home Search (Users first, Circles second) */}
       <Motion kind="screen">
         {globalSearchOpen && (
-          <GlobalSearchScreen
+          <HomeSearchOverlay
             key={globalSearchInitialQuery}
             open
             activeCity={activeCity}
-            cityName={cityName}
             currentUserId={profile.id}
-            profilesById={profilesById}
-            channels={cityChannels}
-            posts={posts}
+            profiles={publicProfiles}
+            circles={circles}
+            circleMembers={circleMembers}
             follows={follows}
             blockedIds={blockedSet}
             isLocalPreview={isLocalPreview}
+            showMatureContent={showMatureContent}
             initialQuery={globalSearchInitialQuery}
             onClose={() => setGlobalSearchOpen(false)}
-            onOpenUserPopup={(uid) => setSelectedPopupUserId(uid)}
-            onOpenCommunity={(slug) => {
-              navigateTab('public');
-              setActiveChannel(slug);
-            }}
-            onFollowUpserted={handleFollowUpserted}
-            onFollowRemoved={handleFollowRemoved}
-            onNotify={notify}
+            onSelectUser={(user) => setSelectedPopupUserId(user.id)}
+            onSelectCircle={(circle) => openTaggedCircle(circle.id)}
           />
         )}
       </Motion>
