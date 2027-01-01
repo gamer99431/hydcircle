@@ -149,7 +149,7 @@ export function MessageReactionLayer({
     <div
       ref={rootRef}
       data-testid={`message-reaction-layer-${messageId}`}
-      className={`relative flex max-w-full flex-col ${
+      className={`relative flex w-fit max-w-[82%] sm:max-w-[75%] flex-col ${
         align === 'right' ? 'items-end' : 'items-start'
       }`}
     >
@@ -159,7 +159,7 @@ export function MessageReactionLayer({
           role="toolbar"
           aria-label="React to message"
           data-testid={`message-reaction-tray-${messageId}`}
-          className={`absolute z-30 flex items-center gap-1 rounded-full border border-zinc-800/85 bg-[#111113]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-xl ${
+          className={`absolute z-30 flex w-max items-center gap-1 rounded-full border border-zinc-800/85 bg-[#111113]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-xl ${
             trayPlacement === 'below' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
           } ${align === 'right' ? 'right-0' : 'left-0'}`}
         >
@@ -206,7 +206,9 @@ export function MessageReactionLayer({
           cancelLongPress();
           openReactionTray();
         }}
-        className={`max-w-full transition-transform duration-150 select-none ${
+        className={`flex w-fit max-w-full flex-col ${
+          align === 'right' ? 'items-end' : 'items-start'
+        } transition-transform duration-150 select-none ${
           heartPulse ? 'scale-[1.04]' : 'scale-100'
         }`}
       >
@@ -225,6 +227,7 @@ export function MessageReactionLayer({
             <button
               key={item.emoji}
               type="button"
+              aria-label={formatReactionPillLabel(item)}
               data-testid={`message-reaction-pill-${messageId}-${item.emoji}`}
               onClick={() => onToggleReaction(item.emoji)}
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold shadow-xs transition active:scale-95 cursor-pointer ${
@@ -234,8 +237,7 @@ export function MessageReactionLayer({
               }`}
             >
               <span className="reaction-emoji">{item.emoji}</span>
-              {item.count > 1 && <span>{item.count}</span>}
-              <span className="sr-only">{formatReactionPillLabel(item)}</span>
+              {item.count > 1 && <span>{` ${item.count}`}</span>}
             </button>
           ))}
         </div>

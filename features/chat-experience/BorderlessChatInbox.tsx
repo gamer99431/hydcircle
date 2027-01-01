@@ -9,7 +9,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import UserAvatar from '@/components/UserAvatar';
 import { PRESENCE_OPTIONS } from '@/lib/constants';
 import { formatRelativeTime } from '@/lib/feed-utils';
@@ -78,6 +78,15 @@ export function BorderlessChatInbox({
     }
     pressOriginRef.current = null;
   };
+
+  useEffect(() => {
+    return () => {
+      if (pressTimerRef.current !== null) {
+        clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleRowPointerDown = (
     event: React.PointerEvent<HTMLButtonElement>,
@@ -182,7 +191,7 @@ export function BorderlessChatInbox({
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}
           >
-            <span>Chats</span>
+            <span>Active</span>
             {activeCount > 0 && (
               <span className="ml-1.5 text-xs font-semibold text-[var(--text-muted)]">
                 {activeCount}

@@ -14,10 +14,15 @@ import { createRoot } from 'react-dom/client';
 import {
   BorderlessChatInbox,
   CHAT_PREFS_STORAGE_KEY,
+  CHAT_SEARCH_DEBOUNCE_MS,
   CHAT_THEMES,
   ChatLongPressMenu,
   CleanChatHeader,
+  DOUBLE_TAP_HEART_EMOJI,
+  DOUBLE_TAP_WINDOW_MS,
   LOCKED_CHAT_PREVIEW_TEXT,
+  LONG_PRESS_DURATION_MS,
+  LONG_PRESS_MOVE_THRESHOLD_PX,
   MESSAGE_REACTIONS_STORAGE_KEY,
   MESSAGE_REACTION_EMOJIS,
   MessageReactionLayer,
@@ -37,6 +42,10 @@ import {
   type InboxThreadItem,
   type UseChatExperienceResult,
 } from '../index';
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function createMemoryStorage(initial: Record<string, string> = {}) {
   const map = new Map<string, string>(Object.entries(initial));
@@ -270,6 +279,41 @@ describe('chatExperienceUtils — pinned-first sorting, soft-delete, restrict, l
       'midnight'
     );
   });
+
+  test('exposes Section 11 timing constants and toggles reactions cleanly on add and remove', () => {
+    expect(CHAT_SEARCH_DEBOUNCE_MS).toBe(220);
+    expect(LONG_PRESS_DURATION_MS).toBe(420);
+    expect(LONG_PRESS_MOVE_THRESHOLD_PX).toBe(10);
+    expect(DOUBLE_TAP_WINDOW_MS).toBe(300);
+    expect(DOUBLE_TAP_HEART_EMOJI).toBe('❤️');
+    expect(MESSAGE_REACTION_EMOJIS).toEqual([
+      '❤️',
+      '😂',
+      '😮',
+      '😢',
+      '🔥',
+      '👍',
+      '🙏',
+    ]);
+
+    const added = toggleMessageReactionInList([], {
+      conversationId: 'dm:a:b',
+      messageId: 'm-toggle',
+      userId: 'u-me',
+      emoji: '❤️',
+    });
+    expect(added.action).toBe('added');
+    expect(added.nextReactions).toHaveLength(1);
+
+    const removed = toggleMessageReactionInList(added.nextReactions, {
+      conversationId: 'dm:a:b',
+      messageId: 'm-toggle',
+      userId: 'u-me',
+      emoji: '❤️',
+    });
+    expect(removed.action).toBe('removed');
+    expect(removed.nextReactions).toEqual([]);
+  });
 });
 
 describe('UI Components — BorderlessChatInbox, Monochrome 9-Action Menu, CleanChatHeader & MessageReactionLayer', () => {
@@ -432,6 +476,213 @@ describe('UI Components — BorderlessChatInbox, Monochrome 9-Action Menu, Clean
     });
   });
 
+  test('ChatLongPressMenu provides all 5 label choices and inline monochrome Block/Unblock confirmations', async () => {
+    const sample = makeThread({
+      conversationId: 'dm:me:karthik',
+      partnerId: 'u-karthik',
+      username: 'karthik_dev',
+      lastActivityMs: 5_000,
+    });
+    let chosenLabel: string | null | undefined;
+    let blocked: { conversationId: string; partnerId: string; username: string } | null =
+      null;
+    const root = createRoot(container);
+
+    const renderMenu = async (thread: InboxThreadItem) => {
+      await act(async () => {
+        root.render(
+          h(ChatLongPressMenu as unknown as ComponentType<Record<string, unknown>>, {
+            open: true,
+            thread,
+            onClose: () => {},
+            onTogglePin: () => {},
+            onToggleMute: () => {},
+            onToggleMarkUnread: () => {},
+            onSelectTheme: () => {},
+            onSelectLabel: (_id: string, label: string | null) => {
+              chosenLabel = label;
+            },
+            onToggleRestrict: () => {},
+            onToggleLockChat: () => {},
+            onConfirmBlock: (
+              conversationId: string,
+              partner: { id: string; username: string }
+            ) => {
+              blocked = {
+                conversationId,
+                partnerId: partner.id,
+                username: partner.username,
+              };
+            },
+            onConfirmDelete: () => {},
+          }) as ReactElement
+        );
+      });
+    };
+
+    await renderMenu(sample);
+    const docBody = happyWindow.document.body as unknown as HTMLElement;
+
+    await act(async () => {
+      (
+        docBody.querySelector(
+          '[data-testid="chat-menu-action-label"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    for (const labelId of ['friends', 'work', 'circle', 'important', 'clear']) {
+      expect(
+        docBody.querySelector(`[data-testid="chat-label-option-${labelId}"]`)
+      ).not.toBeNull();
+    }
+    await act(async () => {
+      (
+        docBody.querySelector(
+          '[data-testid="chat-label-option-work"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    expect(chosenLabel).toBe('Work');
+
+    await act(async () => {
+      (
+        docBody.querySelector(
+          '[data-testid="chat-menu-action-block"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    expect(
+      docBody.querySelector('[data-testid="chat-confirm-block"]')
+    ).not.toBeNull();
+    expect(
+      docBody.querySelector('[data-testid="chat-long-press-menu"]')?.outerHTML
+    ).not.toMatch(/red-|rose-|danger/);
+
+    await act(async () => {
+      (
+        docBody.querySelector(
+          '[data-testid="chat-confirm-block-submit"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    expect(blocked).toEqual({
+      conversationId: 'dm:me:karthik',
+      partnerId: 'u-karthik',
+      username: 'karthik_dev',
+    });
+
+    // Unblocking also requires an inline monochrome confirmation step.
+    blocked = null;
+    await renderMenu({ ...sample, isBlocked: true });
+    const unblockAction = docBody.querySelector(
+      '[data-testid="chat-menu-action-block"]'
+    ) as HTMLButtonElement;
+    expect(unblockAction.textContent).toContain('Unblock');
+    await act(async () => {
+      unblockAction.click();
+    });
+    expect(
+      docBody.querySelector('[data-testid="chat-confirm-unblock"]')
+    ).not.toBeNull();
+    expect(
+      docBody.querySelector('[data-testid="chat-long-press-menu"]')?.outerHTML
+    ).not.toMatch(/red-|rose-|danger/);
+    await act(async () => {
+      (
+        docBody.querySelector(
+          '[data-testid="chat-confirm-unblock-submit"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    expect(blocked).toEqual({
+      conversationId: 'dm:me:karthik',
+      partnerId: 'u-karthik',
+      username: 'karthik_dev',
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('ChatLongPressMenu closes subviews on Escape and dismisses on Escape or backdrop click', async () => {
+    const sample = makeThread({
+      conversationId: 'dm:me:karthik',
+      partnerId: 'u-karthik',
+      username: 'karthik_dev',
+      lastActivityMs: 5_000,
+    });
+    let closeCount = 0;
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        h(ChatLongPressMenu as unknown as ComponentType<Record<string, unknown>>, {
+          open: true,
+          thread: sample,
+          onClose: () => {
+            closeCount += 1;
+          },
+          onTogglePin: () => {},
+          onToggleMute: () => {},
+          onToggleMarkUnread: () => {},
+          onSelectTheme: () => {},
+          onSelectLabel: () => {},
+          onToggleRestrict: () => {},
+          onToggleLockChat: () => {},
+          onConfirmBlock: () => {},
+          onConfirmDelete: () => {},
+        }) as ReactElement
+      );
+    });
+
+    const docBody = happyWindow.document.body as unknown as HTMLElement;
+    const pressEscape = async () => {
+      await act(async () => {
+        happyWindow.dispatchEvent(
+          new happyWindow.KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+          }) as unknown as Parameters<typeof happyWindow.dispatchEvent>[0]
+        );
+      });
+    };
+
+    await act(async () => {
+      (
+        docBody.querySelector(
+          '[data-testid="chat-menu-action-chat_theme"]'
+        ) as HTMLButtonElement
+      ).click();
+    });
+    expect(
+      docBody.querySelector('[data-testid="chat-theme-subpicker"]')
+    ).not.toBeNull();
+
+    // Escape from a subview returns to root without closing the dialog.
+    await pressEscape();
+    expect(docBody.querySelector('[data-testid="chat-theme-subpicker"]')).toBeNull();
+    expect(docBody.querySelector('[data-testid="chat-theme-option-default"]')).toBeNull();
+    expect(docBody.querySelector('[data-testid="chat-menu-action-pin"]')).not.toBeNull();
+    expect(closeCount).toBe(0);
+
+    // Escape at root closes the menu.
+    await pressEscape();
+    expect(closeCount).toBe(1);
+
+    // Backdrop click also closes the menu.
+    await act(async () => {
+      (
+        docBody.querySelector('[data-testid="chat-long-press-menu"]') as HTMLElement
+      ).click();
+    });
+    expect(closeCount).toBe(2);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   test('CleanChatHeader contains Back + peer identity + Voice/Video call icons and ZERO Theme button', async () => {
     let voiceClicks = 0;
     let videoClicks = 0;
@@ -459,6 +710,11 @@ describe('UI Components — BorderlessChatInbox, Monochrome 9-Action Menu, Clean
     expect(header).not.toBeNull();
     expect(header.textContent?.toLowerCase()).not.toContain('theme');
     expect(header.querySelector('[aria-label*="Theme" i]')).toBeNull();
+    expect(
+      header.querySelector('[data-testid="clean-chat-back"]')
+    ).not.toBeNull();
+    expect(header.textContent).toContain('@karthik_dev');
+    expect(header.textContent).toContain('Active now');
 
     const voiceBtn = header.querySelector(
       '[aria-label="Start voice call"]'
@@ -503,7 +759,15 @@ describe('UI Components — BorderlessChatInbox, Monochrome 9-Action Menu, Clean
     const target = container.querySelector(
       '[data-testid="message-bubble-target-m-42"]'
     ) as HTMLElement;
+    const layer = container.querySelector(
+      '[data-testid="message-reaction-layer-m-42"]'
+    ) as HTMLElement;
     expect(target).not.toBeNull();
+    expect(layer.className).toContain('w-fit');
+    expect(layer.className).toContain('max-w-[82%]');
+    expect(target.className).toContain('w-fit');
+    expect(target.className).toContain('max-w-full');
+    expect(target.className).toContain('items-end');
     expect(
       container.querySelector('[data-testid="message-reaction-pill-m-42-❤️"]')
         ?.textContent
@@ -537,6 +801,85 @@ describe('UI Components — BorderlessChatInbox, Monochrome 9-Action Menu, Clean
       fireBtn.click();
     });
     expect(toggled).toEqual(['❤️', '🔥']);
+
+    // Reaction pill text is exactly "❤️ 2" when count > 1.
+    expect(
+      container.querySelector('[data-testid="message-reaction-pill-m-42-❤️"]')
+        ?.textContent
+    ).toBe('❤️ 2');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('MessageReactionLayer opens the tray after a 420ms press-and-hold and cancels on >10px movement', async () => {
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        h(
+          MessageReactionLayer as unknown as ComponentType<Record<string, unknown>>,
+          {
+            messageId: 'm-hold',
+            align: 'left',
+            reactions: [],
+            onToggleReaction: () => {},
+            children: h('div', null, 'Hold me'),
+          }
+        ) as ReactElement
+      );
+    });
+
+    const target = container.querySelector(
+      '[data-testid="message-bubble-target-m-hold"]'
+    ) as HTMLElement;
+    const pointer = (type: string, clientX: number, clientY: number) =>
+      new happyWindow.PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX,
+        clientY,
+      }) as unknown as Event;
+
+    await act(async () => {
+      target.dispatchEvent(pointer('pointerdown', 10, 10));
+    });
+    expect(
+      container.querySelector('[data-testid="message-reaction-tray-m-hold"]')
+    ).toBeNull();
+
+    await act(async () => {
+      await wait(460);
+    });
+    expect(
+      container.querySelector('[data-testid="message-reaction-tray-m-hold"]')
+    ).not.toBeNull();
+
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+        }) as unknown as Parameters<typeof happyWindow.dispatchEvent>[0]
+      );
+    });
+    expect(
+      container.querySelector('[data-testid="message-reaction-tray-m-hold"]')
+    ).toBeNull();
+
+    // Movement beyond 10px cancels the pending long press.
+    await act(async () => {
+      target.dispatchEvent(pointer('pointerdown', 10, 10));
+      target.dispatchEvent(pointer('pointermove', 28, 10));
+      target.dispatchEvent(pointer('pointerup', 28, 10));
+    });
+    await act(async () => {
+      await wait(460);
+    });
+    expect(
+      container.querySelector('[data-testid="message-reaction-tray-m-hold"]')
+    ).toBeNull();
 
     await act(async () => {
       root.unmount();
@@ -597,6 +940,15 @@ describe('UI Components — BorderlessChatInbox, Monochrome 9-Action Menu, Clean
       root.render(h(Harness));
     });
 
+    const activeTab = container.querySelector(
+      '[data-testid="chat-folder-active"]'
+    );
+    const restrictedTab = container.querySelector(
+      '[data-testid="chat-folder-restricted"]'
+    );
+    expect(activeTab?.textContent).toContain('Active');
+    expect(restrictedTab?.textContent).toContain('Restricted & Requests');
+
     const list = container.querySelector(
       '[data-testid="borderless-chat-list"]'
     ) as HTMLElement;
@@ -637,6 +989,345 @@ describe('UI Components — BorderlessChatInbox, Monochrome 9-Action Menu, Clean
       root.unmount();
     });
   });
+
+  test('BorderlessChatInbox opens the menu on 420ms hold or right-click and cancels hold on >10px movement', async () => {
+    const sample = makeThread({
+      conversationId: 'dm:me:karthik',
+      partnerId: 'u-karthik',
+      username: 'karthik_dev',
+      lastActivityMs: 2_000,
+    });
+    const openedMenus: string[] = [];
+    const selectedPartners: string[] = [];
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        h(BorderlessChatInbox as unknown as ComponentType<Record<string, unknown>>, {
+          currentUsername: 'luffyxroy',
+          folder: 'active',
+          onFolderChange: () => {},
+          activeCount: 1,
+          restrictedCount: 0,
+          threads: [sample],
+          matchedUsers: [],
+          searchValue: '',
+          onSearchChange: () => {},
+          onClearSearch: () => {},
+          onSelectThread: (thread: InboxThreadItem) => {
+            selectedPartners.push(thread.partnerId);
+          },
+          onOpenLongPressMenu: (thread: InboxThreadItem) => {
+            openedMenus.push(thread.conversationId);
+          },
+          nowMs: 10_000,
+        }) as ReactElement
+      );
+    });
+
+    const row = container.querySelector(
+      '[data-testid="inbox-thread-row-u-karthik"]'
+    ) as HTMLButtonElement;
+    const pointer = (type: string, clientX: number, clientY: number) =>
+      new happyWindow.PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX,
+        clientY,
+      }) as unknown as Event;
+
+    await act(async () => {
+      row.dispatchEvent(pointer('pointerdown', 10, 10));
+    });
+    expect(openedMenus).toEqual([]);
+    await act(async () => {
+      await wait(440);
+    });
+    expect(openedMenus).toEqual(['dm:me:karthik']);
+
+    // The click synthesized after a long press is suppressed.
+    await act(async () => {
+      row.dispatchEvent(pointer('pointerup', 10, 10));
+      row.click();
+    });
+    expect(selectedPartners).toEqual([]);
+
+    // Movement beyond 10px cancels the pending hold.
+    await act(async () => {
+      row.dispatchEvent(pointer('pointerdown', 10, 10));
+      row.dispatchEvent(pointer('pointermove', 26, 10));
+      row.dispatchEvent(pointer('pointerup', 26, 10));
+    });
+    await act(async () => {
+      await wait(440);
+    });
+    expect(openedMenus).toHaveLength(1);
+
+    // Desktop right-click opens the same menu immediately.
+    await act(async () => {
+      row.dispatchEvent(
+        new happyWindow.MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+        }) as unknown as Event
+      );
+    });
+    expect(openedMenus).toHaveLength(2);
+
+    // Normal tap still opens the conversation.
+    await act(async () => {
+      row.click();
+    });
+    expect(selectedPartners).toEqual(['u-karthik']);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('useChatExperience does not mark incoming message requests as read before acceptance', async () => {
+    const mem = createMemoryStorage();
+    const requestThread = makeThread({
+      conversationId: 'dm:u-me:u-requester',
+      partnerId: 'u-requester',
+      username: 'requester',
+      lastActivityMs: 4_000,
+      unreadCount: 1,
+      isIncomingRequest: true,
+    });
+    let hook: UseChatExperienceResult | null = null;
+    let readCallbacks = 0;
+
+    function Harness() {
+      const exp = useChatExperience({
+        currentUserId: 'u-me',
+        threads: [requestThread],
+        storage: mem.storage,
+        onMarkConversationRead: () => {
+          readCallbacks += 1;
+        },
+      });
+      hook = exp;
+      return h('div');
+    }
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(h(Harness));
+    });
+    expect(hook!.restrictedThreads).toHaveLength(1);
+    expect(hook!.activeThreads).toEqual([]);
+
+    await act(async () => {
+      hook!.toggleMarkUnread(requestThread.conversationId);
+    });
+    expect(readCallbacks).toBe(0);
+
+    await act(async () => {
+      hook!.clearMarkedUnread(requestThread.conversationId);
+    });
+    expect(readCallbacks).toBe(0);
+    // Request threads are still separated from Active and never marked read remotely.
+    expect(hook!.restrictedThreads).toHaveLength(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('useChatExperience handles debounced inbox/user search, unread/read toggle, silent restrict, lock gate, menu preprocessing, and reaction fallback persistence', async () => {
+    const mem = createMemoryStorage();
+    const mockDb = createMockSupabase();
+    const baseThreads: InboxThreadItem[] = [
+      makeThread({
+        conversationId: 'dm:u-me:u-priya',
+        partnerId: 'u-priya',
+        username: 'priya',
+        lastMessageText: 'Hello from Hyderabad',
+        lastActivityMs: 3_000,
+        unreadCount: 2,
+      }),
+      makeThread({
+        conversationId: 'dm:u-me:u-arjun',
+        partnerId: 'u-arjun',
+        username: 'arjun',
+        lastMessageText: 'Ride this weekend?',
+        lastActivityMs: 5_000,
+      }),
+    ];
+    const blockedSet = new Set<string>();
+    const notifications: string[] = [];
+    const readTargets: string[] = [];
+    let blockedPartner: { id: string; username: string } | null = null;
+    let hook: UseChatExperienceResult | null = null;
+
+    function Harness() {
+      const exp = useChatExperience({
+        currentUserId: 'u-me',
+        threads: baseThreads,
+        users: [
+          {
+            id: 'u-new',
+            username: 'newfriend',
+            displayName: 'New Friend',
+            bio: 'Designer in Hyderabad',
+          },
+        ],
+        blockedUserIds: blockedSet,
+        supabaseClient: mockDb.client,
+        storage: mem.storage,
+        onBlockPeer: (partnerId, username) => {
+          blockedPartner = { id: partnerId, username };
+        },
+        onMarkConversationRead: (conversationId) => {
+          readTargets.push(conversationId);
+        },
+        onNotify: (message) => {
+          notifications.push(message);
+        },
+      });
+      hook = exp;
+      return h('div', { 'data-testid': 'chat-hook-harness' });
+    }
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(h(Harness));
+      await Promise.resolve();
+    });
+
+    expect(hook!.activeThreads.map((t) => t.partnerId)).toEqual([
+      'u-arjun',
+      'u-priya',
+    ]);
+    expect(hook!.activeThreads[1].unreadCount).toBe(2);
+
+    // Debounced search surfaces matching CityCircle users (and filters threads).
+    await act(async () => {
+      hook!.setSearchInput('newfr');
+    });
+    expect(hook!.matchedUsers).toEqual([]);
+    await act(async () => {
+      await wait(250);
+    });
+    expect(hook!.debouncedSearchQuery).toBe('newfr');
+    expect(hook!.matchedUsers.map((u) => u.id)).toEqual(['u-new']);
+    expect(hook!.visibleThreads).toEqual([]);
+
+    await act(async () => {
+      hook!.clearSearch();
+    });
+    expect(hook!.searchInput).toBe('');
+    expect(hook!.visibleThreads).toHaveLength(2);
+
+    // Mark as Read clears actual unread counts + invokes read callback.
+    const priyaConv = 'dm:u-me:u-priya';
+    await act(async () => {
+      hook!.toggleMarkUnread(priyaConv);
+    });
+    expect(readTargets).toEqual([priyaConv]);
+    let priyaItem = hook!.activeThreads.find(
+      (t) => t.conversationId === priyaConv
+    );
+    expect(priyaItem?.unreadCount).toBe(0);
+    expect(priyaItem?.isMarkedUnread).toBe(false);
+
+    // Mark as Unread sets flag + unread dot; clearMarkedUnread clears it.
+    await act(async () => {
+      hook!.toggleMarkUnread(priyaConv);
+    });
+    priyaItem = hook!.activeThreads.find((t) => t.conversationId === priyaConv);
+    expect(priyaItem?.isMarkedUnread).toBe(true);
+    expect(priyaItem?.unreadCount).toBe(0);
+    await act(async () => {
+      hook!.clearMarkedUnread(priyaConv);
+    });
+    priyaItem = hook!.activeThreads.find((t) => t.conversationId === priyaConv);
+    expect(priyaItem?.isMarkedUnread).toBe(false);
+
+    // Restrict silently moves Arjun out of Active into Restricted/Requests.
+    const arjunConv = 'dm:u-me:u-arjun';
+    await act(async () => {
+      hook!.toggleRestrict(arjunConv);
+    });
+    expect(hook!.activeThreads.map((t) => t.conversationId)).toEqual([
+      priyaConv,
+    ]);
+    expect(hook!.restrictedThreads.map((t) => t.conversationId)).toEqual([
+      arjunConv,
+    ]);
+    expect(notifications).toEqual([]);
+
+    // Per-chat theme + label updates.
+    await act(async () => {
+      hook!.setChatTheme(priyaConv, 'deep_cobalt');
+      hook!.setChatLabel(priyaConv, 'Work');
+    });
+    expect(hook!.getChatTheme(priyaConv).id).toBe('deep_cobalt');
+    expect(hook!.getThreadPreference(priyaConv).label).toBe('Work');
+
+    // Lock chat requires session unlock before opening.
+    await act(async () => {
+      hook!.toggleLockChat(priyaConv);
+    });
+    expect(hook!.isConversationLockedForSession(priyaConv)).toBe(true);
+    await act(async () => {
+      hook!.unlockConversationForSession(priyaConv);
+    });
+    expect(hook!.isConversationLockedForSession(priyaConv)).toBe(false);
+
+    // Reaction add/remove toggles optimistically and persists to localStorage + Supabase.
+    await act(async () => {
+      hook!.toggleMessageReaction(priyaConv, 'm-1', '🔥');
+      await Promise.resolve();
+    });
+    expect(hook!.reactions).toHaveLength(1);
+    expect(readLocalMessageReactions(mem.storage)).toHaveLength(1);
+    expect(
+      mockDb.upserts.some((u) => u.table === 'message_reactions')
+    ).toBe(true);
+
+    await act(async () => {
+      hook!.toggleDoubleTapHeart(priyaConv, 'm-1');
+      await Promise.resolve();
+    });
+    expect(hook!.getMessageReactions('m-1').map((r) => r.emoji)).toEqual([
+      '❤️',
+      '🔥',
+    ]);
+
+    await act(async () => {
+      hook!.toggleMessageReaction(priyaConv, 'm-1', '🔥');
+      await Promise.resolve();
+    });
+    expect(hook!.getMessageReactions('m-1').map((r) => r.emoji)).toEqual([
+      '❤️',
+    ]);
+    expect(
+      mockDb.deletes.some((d) => d.table === 'message_reactions')
+    ).toBe(true);
+    expect(readLocalMessageReactions(mem.storage)).toHaveLength(1);
+
+    // Block fires callback and hides thread; soft-delete hides without notifying.
+    await act(async () => {
+      hook!.toggleBlockChat(arjunConv, { id: 'u-arjun', username: 'arjun' });
+    });
+    expect(blockedPartner).toEqual({ id: 'u-arjun', username: 'arjun' });
+    expect(hook!.restrictedThreads).toEqual([]);
+
+    await act(async () => {
+      hook!.softDeleteChat(priyaConv);
+    });
+    expect(hook!.activeThreads).toEqual([]);
+    const persisted = readLocalChatPreferences(mem.storage, 'u-me');
+    expect(persisted[priyaConv]?.deletedAt).toBeTruthy();
+    expect(persisted[priyaConv]?.chatTheme).toBe('deep_cobalt');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
 
 describe('20261230140800_chat_preferences_and_reactions.sql & hygiene checks', () => {
@@ -657,6 +1348,19 @@ describe('20261230140800_chat_preferences_and_reactions.sql & hygiene checks', (
     expect(sql).toContain('CREATE INDEX IF NOT EXISTS message_reactions_message_user_idx');
     expect(sql).toContain('ALTER TABLE public.chat_thread_preferences ENABLE ROW LEVEL SECURITY');
     expect(sql).toContain('ALTER TABLE public.message_reactions ENABLE ROW LEVEL SECURITY');
+    for (const policyName of [
+      'chat_thread_preferences_select_own',
+      'chat_thread_preferences_insert_own',
+      'chat_thread_preferences_update_own',
+      'chat_thread_preferences_delete_own',
+      'message_reactions_select_authenticated',
+      'message_reactions_insert_own',
+      'message_reactions_delete_own',
+    ]) {
+      expect(sql).toContain(`CREATE POLICY "${policyName}"`);
+    }
+    expect(sql).not.toContain('CREATE POLICY "message_reactions_update_own"');
+    expect(sql).toContain('DROP POLICY IF EXISTS "message_reactions_update_own"');
 
     for (const file of [
       'BorderlessChatInbox.tsx',

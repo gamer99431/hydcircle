@@ -49,6 +49,7 @@ export interface UseChatExperienceOptions {
   storage?: ChatStorageLike | null;
   debounceMs?: number;
   onBlockPeer?: (partnerId: string, username: string) => void;
+  onMarkConversationRead?: (conversationId: string) => void;
   onNotify?: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
@@ -107,6 +108,7 @@ export function useChatExperience(
     storage,
     debounceMs = CHAT_SEARCH_DEBOUNCE_MS,
     onBlockPeer,
+    onMarkConversationRead,
     onNotify,
   } = options;
 
@@ -123,6 +125,9 @@ export function useChatExperience(
   const [searchInput, setSearchInputState] = useState('');
   const [debouncedQueryState, setDebouncedQueryState] = useState('');
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => new Set());
+  const [readBaselines, setReadBaselines] = useState<Record<string, number>>(
+    {}
+  );
 
   const prefsRef = useRef(preferencesByConversationId);
   const reactionsRef = useRef(reactions);
@@ -272,26 +277,101 @@ export function useChatExperience(
     [onNotify, updatePreference]
   );
 
+  const findRawThread = useCallback(
+    (conversationId: string) =>
+      threads.find((thread) => thread.conversationId === conversationId) ??
+      null,
+    [threads]
+  );
+
+  const isRawUnreadCleared = useCallback(
+    (thread: InboxThreadItem) => {
+      const baseline = readBaselines[thread.conversationId];
+      return (
+        typeof baseline === 'number' &&
+        (thread.lastActivityMs || 0) <= baseline
+      );
+    },
+    [readBaselines]
+  );
+
   const toggleMarkUnread = useCallback(
     (conversationId: string) => {
-      updatePreference(conversationId, (curr) => ({
-        ...curr,
-        isMarkedUnread: !curr.isMarkedUnread,
-      }));
+      const rawThread = findRawThread(conversationId);
+      const currentPreference =
+        prefsRef.current[conversationId] ??
+        preferencesByConversationId[conversationId];
+      const hasActualUnread = Boolean(
+        rawThread &&
+          (rawThread.unreadCount ?? 0) > 0 &&
+          !isRawUnreadCleared(rawThread)
+      );
+      const isCurrentlyUnread =
+        Boolean(currentPreference?.isMarkedUnread) || hasActualUnread;
+
+      if (isCurrentlyUnread) {
+        updatePreference(conversationId, (curr) => ({
+          ...curr,
+          isMarkedUnread: false,
+        }));
+        if (hasActualUnread && rawThread) {
+          setReadBaselines((prev) => ({
+            ...prev,
+            [conversationId]: rawThread.lastActivityMs || 0,
+          }));
+          if (!rawThread.isIncomingRequest) {
+            onMarkConversationRead?.(conversationId);
+          }
+        }
+      } else {
+        updatePreference(conversationId, (curr) => ({
+          ...curr,
+          isMarkedUnread: true,
+        }));
+      }
     },
-    [updatePreference]
+    [
+      findRawThread,
+      isRawUnreadCleared,
+      onMarkConversationRead,
+      preferencesByConversationId,
+      updatePreference,
+    ]
   );
 
   const clearMarkedUnread = useCallback(
     (conversationId: string) => {
       const current = prefsRef.current[conversationId];
-      if (!current?.isMarkedUnread) return;
-      updatePreference(conversationId, (curr) => ({
-        ...curr,
-        isMarkedUnread: false,
-      }));
+      const rawThread = findRawThread(conversationId);
+      const hasActualUnread = Boolean(
+        rawThread &&
+          (rawThread.unreadCount ?? 0) > 0 &&
+          !isRawUnreadCleared(rawThread)
+      );
+      if (!current?.isMarkedUnread && !hasActualUnread) return;
+
+      if (current?.isMarkedUnread) {
+        updatePreference(conversationId, (curr) => ({
+          ...curr,
+          isMarkedUnread: false,
+        }));
+      }
+      if (hasActualUnread && rawThread) {
+        setReadBaselines((prev) => ({
+          ...prev,
+          [conversationId]: rawThread.lastActivityMs || 0,
+        }));
+        if (!rawThread.isIncomingRequest) {
+          onMarkConversationRead?.(conversationId);
+        }
+      }
     },
-    [updatePreference]
+    [
+      findRawThread,
+      isRawUnreadCleared,
+      onMarkConversationRead,
+      updatePreference,
+    ]
   );
 
   const setChatTheme = useCallback(
@@ -408,9 +488,23 @@ export function useChatExperience(
     [preferencesByConversationId]
   );
 
+  const threadsForPartition = useMemo(
+    () =>
+      threads.map((thread) =>
+        isRawUnreadCleared(thread)
+          ? { ...thread, unreadCount: 0 }
+          : thread
+      ),
+    [isRawUnreadCleared, threads]
+  );
+
   const { activeThreads, restrictedThreads } = useMemo(
-    () => partitionAndSortInboxThreads(threads, preferencesByConversationId),
-    [preferencesByConversationId, threads]
+    () =>
+      partitionAndSortInboxThreads(
+        threadsForPartition,
+        preferencesByConversationId
+      ),
+    [preferencesByConversationId, threadsForPartition]
   );
 
   const folderThreads =

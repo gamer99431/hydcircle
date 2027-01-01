@@ -31,7 +31,13 @@ import {
   type InboxThreadItem,
 } from './types';
 
-type MenuSubView = 'root' | 'theme' | 'label' | 'confirm_block' | 'confirm_delete';
+type MenuSubView =
+  | 'root'
+  | 'theme'
+  | 'label'
+  | 'confirm_block'
+  | 'confirm_unblock'
+  | 'confirm_delete';
 
 export interface ChatLongPressMenuProps {
   open: boolean;
@@ -214,15 +220,7 @@ export function ChatLongPressMenu({
       label: thread.isBlocked ? 'Unblock' : 'Block',
       icon: <Ban className="h-4 w-4" />,
       onClick: () => {
-        if (thread.isBlocked) {
-          onConfirmBlock(thread.conversationId, {
-            id: thread.partnerId,
-            username: handle,
-          });
-          handleClose();
-        } else {
-          setSubView('confirm_block');
-        }
+        setSubView(thread.isBlocked ? 'confirm_unblock' : 'confirm_block');
       },
     },
     {
@@ -405,6 +403,42 @@ export function ChatLongPressMenu({
                 className="min-h-[38px] rounded-full bg-white px-4 text-xs font-bold text-black hover:bg-zinc-200 cursor-pointer"
               >
                 Block @{handle}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Monochrome Confirmation: Unblock */}
+        {subView === 'confirm_unblock' && (
+          <div
+            data-testid="chat-confirm-unblock"
+            className="px-4 pb-4 pt-1 space-y-3.5"
+          >
+            <p className="text-xs leading-relaxed text-zinc-300">
+              Unblock @{handle}? You will be able to message and call each other
+              again.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSubView('root')}
+                className="min-h-[38px] rounded-full border border-zinc-700 bg-zinc-900 px-4 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="chat-confirm-unblock-submit"
+                onClick={() => {
+                  onConfirmBlock(thread.conversationId, {
+                    id: thread.partnerId,
+                    username: handle,
+                  });
+                  handleClose();
+                }}
+                className="min-h-[38px] rounded-full bg-white px-4 text-xs font-bold text-black hover:bg-zinc-200 cursor-pointer"
+              >
+                Unblock @{handle}
               </button>
             </div>
           </div>

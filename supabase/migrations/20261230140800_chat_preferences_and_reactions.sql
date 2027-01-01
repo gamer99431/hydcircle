@@ -79,12 +79,8 @@ CREATE POLICY "message_reactions_insert_own"
   TO authenticated
   WITH CHECK (auth.uid() = user_id);
 
+-- Reactions are immutable toggles (insert/delete own); remove any legacy update policy.
 DROP POLICY IF EXISTS "message_reactions_update_own" ON public.message_reactions;
-CREATE POLICY "message_reactions_update_own"
-  ON public.message_reactions FOR UPDATE
-  TO authenticated
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "message_reactions_delete_own" ON public.message_reactions;
 CREATE POLICY "message_reactions_delete_own"

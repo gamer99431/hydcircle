@@ -344,6 +344,44 @@ export default function MessagesView({
     ? buildConversationId(currentUserId, selectedPartnerId)
     : null;
 
+  const markConversationRead = useCallback(
+    (conversationId: string) => {
+      const target = threads.find(
+        (thread) =>
+          buildConversationId(currentUserId, thread.partnerId) ===
+          conversationId
+      );
+      if (!target || target.isIncomingRequest) return;
+      const unreadIncoming = target.messages.filter(
+        (message) =>
+          message.recipient_id === currentUserId && !message.read_at
+      );
+      if (unreadIncoming.length === 0) return;
+
+      const readIso = new Date().toISOString();
+      onMessagesUpdated(
+        unreadIncoming.map((message) => ({ ...message, read_at: readIso }))
+      );
+      if (!isLocalPreview) {
+        const ids = unreadIncoming.map((message) => message.id);
+        void supabase
+          .from('messages')
+          .update({ read_at: readIso })
+          .in('id', ids)
+          .then(({ error }) => {
+            if (error) onNotify(error.message, 'error');
+          });
+      }
+    },
+    [
+      currentUserId,
+      isLocalPreview,
+      onMessagesUpdated,
+      onNotify,
+      threads,
+    ]
+  );
+
   const chatExp = useChatExperience({
     currentUserId,
     threads: rawInboxItems,
@@ -352,6 +390,7 @@ export default function MessagesView({
     activeConversationId: selectedConversationId,
     isLocalPreview,
     onBlockPeer: onUserBlocked,
+    onMarkConversationRead: markConversationRead,
     onNotify,
   });
 
@@ -1012,7 +1051,7 @@ export default function MessagesView({
                     return (
                       <div
                         key={m.id}
-                        className={`flex flex-col ${
+                        className={`flex w-full flex-col ${
                           mine ? 'items-end' : 'items-start'
                         }`}
                       >
@@ -1032,7 +1071,7 @@ export default function MessagesView({
                         >
                         {m.content && (
                           <div
-                            className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm ${bubbleTone}`}
+                            className={`w-fit max-w-full rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm ${bubbleTone}`}
                           >
                             <p className="whitespace-pre-wrap break-words leading-relaxed">
                               {m.content}
@@ -1059,7 +1098,7 @@ export default function MessagesView({
 
                         {m.media_url && !isGifMessage && (
                           <div
-                            className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 ${bubbleTone}`}
+                            className={`w-fit max-w-full rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 ${bubbleTone}`}
                           >
                             {m.media_type?.startsWith('image/') && (
                               // eslint-disable-next-line @next/next/no-img-element
