@@ -29,15 +29,15 @@ function seededRandom(seed: number): () => number {
 function buildButterflies(width: number, height: number): PixelButterfly[] {
   const random = seededRandom(41);
   const butterflies: PixelButterfly[] = [];
-  for (let i = 0; i < 9; i += 1) {
+  for (let i = 0; i < 14; i += 1) {
     butterflies.push({
-      x: random() * width,
-      y: height * (0.16 + random() * 0.68),
-      vx: (random() - 0.5) * 30,
-      vy: (random() - 0.5) * 18,
+      x: width * (0.08 + random() * 0.84),
+      y: height * (0.08 + random() * 0.72),
+      vx: (random() - 0.5) * 34,
+      vy: (random() - 0.5) * 22,
       phase: random() * TAU,
-      flapSpeed: 3.2 + random() * 2.2,
-      size: 2 + Math.floor(random() * 2),
+      flapSpeed: 3.4 + random() * 2.2,
+      size: 3 + (i % 2),
       palette: i % 3,
       drift: random() * TAU,
     });
@@ -49,42 +49,42 @@ function butterflyColors(light: boolean, palette: number): [string, string, stri
   if (light) {
     if (palette === 0) {
       return [
-        'rgba(30, 90, 145, 0.62)',
-        'rgba(90, 145, 190, 0.45)',
-        'rgba(20, 28, 42, 0.7)',
+        'rgba(15, 115, 185, 0.88)',
+        'rgba(55, 150, 215, 0.72)',
+        'rgba(15, 25, 42, 0.92)',
       ];
     }
     if (palette === 1) {
       return [
-        'rgba(155, 80, 35, 0.55)',
-        'rgba(195, 130, 75, 0.4)',
-        'rgba(35, 24, 16, 0.72)',
+        'rgba(205, 95, 25, 0.86)',
+        'rgba(230, 145, 70, 0.7)',
+        'rgba(32, 20, 12, 0.92)',
       ];
     }
     return [
-      'rgba(55, 95, 80, 0.52)',
-      'rgba(105, 145, 125, 0.4)',
-      'rgba(20, 32, 28, 0.68)',
+      'rgba(18, 135, 95, 0.85)',
+      'rgba(65, 175, 135, 0.7)',
+      'rgba(16, 32, 26, 0.9)',
     ];
   }
   if (palette === 0) {
     return [
-      'rgba(125, 225, 255, 0.8)',
-      'rgba(85, 160, 220, 0.55)',
-      'rgba(235, 246, 255, 0.9)',
+      'rgba(95, 230, 255, 0.96)',
+      'rgba(55, 170, 235, 0.78)',
+      'rgba(240, 250, 255, 0.98)',
     ];
   }
   if (palette === 1) {
     return [
-      'rgba(255, 190, 120, 0.78)',
-      'rgba(220, 130, 80, 0.52)',
-      'rgba(255, 245, 225, 0.88)',
+      'rgba(255, 195, 105, 0.95)',
+      'rgba(240, 130, 70, 0.76)',
+      'rgba(255, 248, 232, 0.96)',
     ];
   }
   return [
-    'rgba(160, 235, 195, 0.72)',
-    'rgba(90, 165, 140, 0.5)',
-    'rgba(235, 255, 246, 0.88)',
+    'rgba(130, 245, 190, 0.94)',
+    'rgba(70, 185, 145, 0.75)',
+    'rgba(240, 255, 248, 0.96)',
   ];
 }
 
@@ -127,24 +127,19 @@ export function createPixelButterfliesRenderer(): LiveThemeRenderer {
       const dt = Number.isFinite(dtMs) ? clamp(dtMs, 0, 50) : 0;
       const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
       const light = options?.colorScheme === 'light';
-      const opacity = clamp(options?.opacity ?? 0.55, 0.25, 0.85);
       const seconds = dt / 1000;
 
       ctx.save();
-      ctx.fillStyle = light
-        ? `rgba(246, 248, 252, ${0.18 * opacity})`
-        : `rgba(2, 5, 10, ${0.22 * opacity})`;
-      ctx.fillRect(0, 0, width, height);
 
-      // Soft pixel-grid ambience in the corners.
+      // Soft pixel-sparkle ambience across the canvas.
       ctx.fillStyle = light
-        ? 'rgba(40, 65, 90, 0.035)'
-        : 'rgba(140, 210, 255, 0.035)';
+        ? 'rgba(20, 95, 150, 0.22)'
+        : 'rgba(130, 220, 255, 0.26)';
       const grid = 32;
-      for (let i = 0; i < 10; i += 1) {
-        const gx = ((i * 97 + elapsed * 0.0025) % (width + grid)) - grid;
-        const gy = ((i * 173 + elapsed * 0.0012) % (height + grid)) - grid;
-        ctx.fillRect(Math.round(gx / 4) * 4, Math.round(gy / 4) * 4, 2, 2);
+      for (let i = 0; i < 16; i += 1) {
+        const gx = ((i * 97 + elapsed * 0.004) % (width + grid)) - grid;
+        const gy = ((i * 173 + elapsed * 0.002) % (height + grid)) - grid;
+        ctx.fillRect(Math.round(gx / 4) * 4, Math.round(gy / 4) * 4, 2.5, 2.5);
       }
 
       for (let i = 0; i < butterflies.length; i += 1) {

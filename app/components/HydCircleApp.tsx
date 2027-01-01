@@ -1361,18 +1361,33 @@ function HydCircleAppShell({
     <AppHistoryProvider controller={floatingNav.controller}>
       <div
         data-live-theme-active={liveThemeActive ? 'true' : undefined}
+        data-force-dark={activeTab === 'profile' ? 'true' : undefined}
         className={`relative isolate min-h-screen text-[var(--text)] flex flex-col ${
           liveThemeActive && activeTab !== 'profile'
             ? 'bg-transparent'
             : 'bg-[var(--bg)]'
         }`}
-        style={activeTab === 'profile' ? profileOledTheme : undefined}>
+        style={
+          activeTab === 'profile'
+            ? liveThemeActive
+              ? ({
+                  ...profileOledTheme,
+                  '--surface': 'rgba(6, 6, 10, 0.36)',
+                  '--surface-2': 'rgba(14, 14, 22, 0.44)',
+                } as React.CSSProperties)
+              : profileOledTheme
+            : undefined
+        }>
       <LiveThemeCanvas
         colorScheme={activeTab === 'profile' ? 'dark' : liveThemeColorScheme}
       />
       {/* Top Header: Optically Dead-Center For You | Following + Left City Pill + Right Search & Bell */}
       <header
-        className={`sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md safe-pt safe-px ${
+        className={`sticky top-0 z-30 border-b border-[var(--border)] ${
+          liveThemeActive
+            ? 'bg-[var(--bg)]/72 backdrop-blur-xs'
+            : 'bg-[var(--bg)]/95 backdrop-blur-md'
+        } safe-pt safe-px ${
           activeTab === 'messages' ? 'hidden md:block' : ''
         }`}
       >

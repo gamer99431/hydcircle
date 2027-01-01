@@ -42,10 +42,10 @@ function buildRain(width: number, height: number): StormDrop[] {
     drops.push({
       x: random() * (width + 200) - 100,
       y: random() * height,
-      length: 12 + depth * 32,
-      speed: 380 + depth * 520,
-      alpha: 0.1 + depth * 0.28,
-      width: depth > 0.78 ? 1.8 : 1,
+      length: 16 + depth * 36,
+      speed: 390 + depth * 520,
+      alpha: 0.32 + depth * 0.5,
+      width: depth > 0.65 ? 2 : 1.2,
     });
   }
   return drops;
@@ -125,16 +125,11 @@ export function createThunderstormRenderer(): LiveThemeRenderer {
       const dt = Number.isFinite(dtMs) ? clamp(dtMs, 0, 50) : 0;
       const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
       const light = options?.colorScheme === 'light';
-      const opacity = clamp(options?.opacity ?? 0.55, 0.25, 0.85);
       const seconds = dt / 1000;
       const flash = getLightningFlashAlpha(elapsed);
       const wind = Math.sin(elapsed * 0.00035) * 42 + (pointerActive ? (pointerX - 0.5) * 90 : 0);
 
       ctx.save();
-      ctx.fillStyle = light
-        ? `rgba(225, 232, 242, ${0.26 * opacity})`
-        : `rgba(5, 9, 17, ${0.34 * opacity})`;
-      ctx.fillRect(0, 0, width, height);
 
       // Cloud bank drifting slowly across the top.
       for (let i = 0; i < clouds.length; i += 1) {
@@ -144,10 +139,10 @@ export function createThunderstormRenderer(): LiveThemeRenderer {
         if (cloud.x - radius > width + 40) cloud.x = -radius - 40;
         if (cloud.x + radius < -40) cloud.x = width + radius + 40;
         const driftY = Math.sin(elapsed * 0.00035 + cloud.phase) * 6;
-        const baseAlpha = cloud.layer === 0 ? 0.16 : 0.22;
+        const baseAlpha = cloud.layer === 0 ? 0.32 : 0.44;
         ctx.fillStyle = light
-          ? `rgba(85, 100, 122, ${baseAlpha * opacity})`
-          : `rgba(105, 125, 155, ${baseAlpha * opacity})`;
+          ? `rgba(65, 88, 118, ${baseAlpha})`
+          : `rgba(85, 118, 160, ${baseAlpha})`;
         ctx.beginPath();
         ctx.arc(cloud.x, cloud.y + driftY, radius * 0.7, 0, TAU);
         ctx.arc(
@@ -183,15 +178,15 @@ export function createThunderstormRenderer(): LiveThemeRenderer {
       }
 
       // Distant rain veils layered behind the closer rain.
-      const veilAlpha = light ? 0.05 : 0.07;
+      const veilAlpha = light ? 0.09 : 0.12;
       ctx.fillStyle = light
-        ? `rgba(100, 120, 145, ${veilAlpha * opacity})`
-        : `rgba(135, 170, 205, ${veilAlpha * opacity})`;
+        ? `rgba(70, 100, 135, ${veilAlpha})`
+        : `rgba(115, 165, 215, ${veilAlpha})`;
       ctx.fillRect(0, height * 0.28, width, height * 0.32);
-      ctx.fillRect(width * 0.15, height * 0.32, width * 0.38, height * 0.55);
+      ctx.fillRect(width * 0.15, height * 0.32, width * 0.38, height * 0.48);
 
-      // Deep rain layers.
-      const rainColor = light ? '55, 78, 105' : '170, 205, 235';
+      // Deep rain layers across 100% of screen height.
+      const rainColor = light ? '25, 78, 128' : '155, 215, 255';
       for (let i = 0; i < rain.length; i += 1) {
         const drop = rain[i];
         drop.y += drop.speed * seconds;
@@ -203,7 +198,7 @@ export function createThunderstormRenderer(): LiveThemeRenderer {
         if (drop.x > width + 110) drop.x = -100;
         if (drop.x < -110) drop.x = width + 90;
         const slant = clamp(wind * 0.0015, -0.3, 0.3);
-        ctx.strokeStyle = `rgba(${rainColor}, ${drop.alpha * opacity})`;
+        ctx.strokeStyle = `rgba(${rainColor}, ${drop.alpha})`;
         ctx.lineWidth = drop.width;
         ctx.beginPath();
         ctx.moveTo(drop.x, drop.y);

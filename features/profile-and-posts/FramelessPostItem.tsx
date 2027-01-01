@@ -10,7 +10,7 @@ import { CloudedBlackTick } from './CloudedBlackTick';
 import { PostActionMenu } from './PostActionMenu';
 import type { InlineMedia, ProfilePost, ProfileStreamProps } from './types';
 
-export const framelessRow = 'min-w-0 border-b border-white/10 bg-neutral-950/75 text-white backdrop-blur-md [overflow-wrap:anywhere]';
+export const framelessRow = 'min-w-0 border-b border-white/10 bg-[var(--surface)] text-white [overflow-wrap:anywhere]';
 
 export function PinnedLabel() {
   return <span className="inline-flex items-center gap-1 text-[11px] font-medium text-white/65"><Pin size={12} />Pinned</span>;

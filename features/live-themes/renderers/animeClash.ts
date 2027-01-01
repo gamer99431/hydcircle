@@ -36,10 +36,10 @@ function seededRandom(seed: number): () => number {
 function makeEmber(width: number, height: number, random: () => number): Ember {
   return {
     x: random() * width,
-    y: height * (0.35 + random() * 0.65),
-    vx: (random() - 0.5) * 16,
-    vy: -(14 + random() * 34),
-    size: 1 + random() * 2.2,
+    y: height * (0.08 + random() * 0.84),
+    vx: (random() - 0.5) * 20,
+    vy: -(18 + random() * 40),
+    size: 1.6 + random() * 2.8,
     life: random() * 3,
     maxLife: 2.4 + random() * 3.2,
     warmth: random(),
@@ -93,38 +93,33 @@ export function createAnimeClashRenderer(): LiveThemeRenderer {
       const dt = Number.isFinite(dtMs) ? clamp(dtMs, 0, 50) : 0;
       const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
       const light = options?.colorScheme === 'light';
-      const opacity = clamp(options?.opacity ?? 0.55, 0.25, 0.85);
-      const focusX = width * (pointerActive ? 0.5 + (pointerX - 0.5) * 0.16 : 0.5);
-      const focusY = height * (pointerActive ? 0.5 + (pointerY - 0.5) * 0.16 : 0.48);
+      const focusX = width * (pointerActive ? 0.5 + (pointerX - 0.5) * 0.18 : 0.5);
+      const focusY = height * (pointerActive ? 0.42 + (pointerY - 0.5) * 0.18 : 0.4);
       const scale = Math.min(width, height);
 
       ctx.save();
-      ctx.fillStyle = light
-        ? `rgba(242, 243, 248, ${0.22 * opacity})`
-        : `rgba(3, 3, 7, ${0.34 * opacity})`;
-      ctx.fillRect(0, 0, width, height);
 
       // Ground plane and spine of light.
       ctx.fillStyle = light
-        ? 'rgba(25, 25, 32, 0.06)'
-        : 'rgba(180, 190, 230, 0.05)';
-      ctx.fillRect(0, height * 0.76, width, height * 0.24);
+        ? 'rgba(25, 35, 55, 0.1)'
+        : 'rgba(130, 175, 235, 0.1)';
+      ctx.fillRect(0, height * 0.72, width, height * 0.28);
       ctx.strokeStyle = light
-        ? 'rgba(25, 25, 35, 0.14)'
-        : 'rgba(220, 228, 255, 0.16)';
-      ctx.lineWidth = 1;
+        ? 'rgba(25, 45, 75, 0.34)'
+        : 'rgba(185, 225, 255, 0.42)';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(0, height * 0.76);
-      ctx.lineTo(width, height * 0.76);
+      ctx.moveTo(0, height * 0.72);
+      ctx.lineTo(width, height * 0.72);
       ctx.stroke();
 
       // Distant duelists in silhouette, braced toward the clash point.
       const silhouette = light
-        ? 'rgba(15, 15, 22, 0.58)'
-        : 'rgba(225, 230, 248, 0.62)';
-      const leftX = width * 0.27;
-      const rightX = width * 0.73;
-      const groundY = height * 0.76;
+        ? 'rgba(18, 22, 34, 0.76)'
+        : 'rgba(228, 236, 252, 0.84)';
+      const leftX = width * 0.24;
+      const rightX = width * 0.76;
+      const groundY = height * 0.72;
       const figureH = scale * 0.26;
       for (let side = 0; side < 2; side += 1) {
         const dir = side === 0 ? 1 : -1;
@@ -179,16 +174,16 @@ export function createAnimeClashRenderer(): LiveThemeRenderer {
 
         // Layered trail gives the blade a soft kinetic tail.
         for (let layer = 0; layer < 3; layer += 1) {
-          const lw = Math.max(1, arc.width * (1 - layer * 0.28));
-          const alpha = (0.3 - layer * 0.085) * (0.7 + opacity * 0.4);
+          const lw = Math.max(1.4, arc.width * (1 - layer * 0.26));
+          const alpha = 0.62 - layer * 0.16;
           ctx.strokeStyle =
             a % 2 === 0
               ? light
-                ? `rgba(40, 80, 125, ${alpha * 0.7})`
-                : `rgba(140, 225, 255, ${alpha})`
+                ? `rgba(15, 110, 175, ${alpha * 0.9})`
+                : `rgba(95, 230, 255, ${alpha})`
               : light
-                ? `rgba(130, 50, 55, ${alpha * 0.65})`
-                : `rgba(255, 130, 140, ${alpha})`;
+                ? `rgba(195, 40, 55, ${alpha * 0.88})`
+                : `rgba(255, 105, 125, ${alpha})`;
           ctx.lineWidth = lw;
           ctx.beginPath();
           ctx.arc(focusX, focusY, radius + layer * 5, low, high);
@@ -198,63 +193,63 @@ export function createAnimeClashRenderer(): LiveThemeRenderer {
 
       // Central crossing slash pulse.
       const pulse = 0.5 + Math.sin(elapsed * 0.0028) * 0.5;
-      const slashAlpha = (pressed ? 0.36 : 0.2) + pulse * 0.12;
+      const slashAlpha = (pressed ? 0.82 : 0.58) + pulse * 0.2;
       ctx.strokeStyle = light
-        ? `rgba(25, 45, 75, ${slashAlpha * 0.65})`
-        : `rgba(235, 246, 255, ${slashAlpha})`;
-      ctx.lineWidth = 1.5 + pulse * 1.5;
+        ? `rgba(15, 45, 85, ${slashAlpha * 0.82})`
+        : `rgba(240, 248, 255, ${slashAlpha})`;
+      ctx.lineWidth = 2 + pulse * 1.8;
       ctx.beginPath();
-      ctx.moveTo(focusX - scale * 0.36, focusY + scale * 0.16);
-      ctx.quadraticCurveTo(focusX, focusY - scale * 0.09, focusX + scale * 0.36, focusY - scale * 0.17);
+      ctx.moveTo(focusX - scale * 0.38, focusY + scale * 0.18);
+      ctx.quadraticCurveTo(focusX, focusY - scale * 0.09, focusX + scale * 0.38, focusY - scale * 0.19);
       ctx.stroke();
       ctx.strokeStyle = light
-        ? `rgba(130, 50, 55, ${slashAlpha * 0.45})`
-        : `rgba(255, 140, 150, ${slashAlpha * 0.55})`;
-      ctx.lineWidth = 1.2;
+        ? `rgba(195, 40, 55, ${slashAlpha * 0.7})`
+        : `rgba(255, 120, 135, ${slashAlpha * 0.82})`;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(focusX - scale * 0.25, focusY - scale * 0.18);
-      ctx.quadraticCurveTo(focusX + scale * 0.02, focusY + scale * 0.02, focusX + scale * 0.3, focusY + scale * 0.2);
+      ctx.moveTo(focusX - scale * 0.26, focusY - scale * 0.2);
+      ctx.quadraticCurveTo(focusX + scale * 0.02, focusY + scale * 0.02, focusX + scale * 0.32, focusY + scale * 0.22);
       ctx.stroke();
 
       // Glowing clash core.
       ctx.fillStyle = light
-        ? 'rgba(60, 95, 130, 0.16)'
-        : 'rgba(190, 235, 255, 0.18)';
+        ? 'rgba(20, 110, 175, 0.28)'
+        : 'rgba(130, 225, 255, 0.34)';
       ctx.beginPath();
-      ctx.arc(focusX, focusY, 10 + pulse * 7 + (pressed ? 4 : 0), 0, TAU);
+      ctx.arc(focusX, focusY, 13 + pulse * 8 + (pressed ? 5 : 0), 0, TAU);
       ctx.fill();
       ctx.fillStyle = light
-        ? 'rgba(25, 35, 50, 0.44)'
-        : 'rgba(250, 252, 255, 0.72)';
+        ? 'rgba(15, 28, 48, 0.8)'
+        : 'rgba(255, 255, 255, 0.95)';
       ctx.beginPath();
-      ctx.arc(focusX, focusY, 2.4 + pulse * 1.2, 0, TAU);
+      ctx.arc(focusX, focusY, 3.2 + pulse * 1.4, 0, TAU);
       ctx.fill();
 
-      // Drifting ember sparks.
+      // Drifting ember sparks across the whole height.
       for (let i = 0; i < embers.length; i += 1) {
         const ember = embers[i];
         ember.life += dt / 1000;
-        const swirl = Math.sin(elapsed * 0.0015 + i) * 8;
-        ember.x += (ember.vx + swirl * 0.25) * (dt / 1000);
+        const swirl = Math.sin(elapsed * 0.0015 + i) * 10;
+        ember.x += (ember.vx + swirl * 0.3) * (dt / 1000);
         ember.y += ember.vy * (dt / 1000);
         if (ember.life > ember.maxLife || ember.y < -10) {
           ember.life = 0;
-          ember.x = focusX + (Math.sin(i * 12.7) * width * 0.22);
-          ember.y = groundY - scale * 0.1 + Math.cos(i * 4.3) * 18;
-          ember.vy = -(14 + (i % 7) * 4);
+          ember.x = ((i * 89 + focusX * 0.4) % width + width) % width;
+          ember.y = height * (0.52 + (i % 5) * 0.08);
+          ember.vy = -(20 + (i % 7) * 5);
         }
         const remaining = 1 - ember.life / ember.maxLife;
-        const flicker = 0.55 + Math.sin(elapsed * 0.006 + i * 2.4) * 0.35;
-        const alpha = Math.max(0, remaining * flicker * 0.55 * opacity);
+        const flicker = 0.65 + Math.sin(elapsed * 0.006 + i * 2.4) * 0.35;
+        const alpha = Math.max(0, remaining * flicker * 0.92);
         ctx.fillStyle =
           ember.warmth > 0.45
             ? light
-              ? `rgba(155, 70, 30, ${alpha})`
-              : `rgba(255, 155, 95, ${alpha})`
+              ? `rgba(205, 75, 25, ${alpha})`
+              : `rgba(255, 150, 85, ${alpha})`
             : light
-              ? `rgba(35, 75, 105, ${alpha})`
-              : `rgba(155, 220, 255, ${alpha})`;
-        const size = ember.size * (0.7 + remaining * 0.4);
+              ? `rgba(15, 110, 175, ${alpha})`
+              : `rgba(115, 228, 255, ${alpha})`;
+        const size = ember.size * (0.85 + remaining * 0.45);
         ctx.fillRect(ember.x, ember.y, size, size);
       }
 

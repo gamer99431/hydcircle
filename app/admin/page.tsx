@@ -21,6 +21,12 @@ import {
 } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
 import ThemeToggle from '@/components/ThemeToggle';
+import {
+  LiveThemeCanvas,
+  LiveThemeProvider,
+  useLiveTheme,
+  useLiveThemeColorScheme,
+} from '@/features/live-themes';
 import AdminModerationTab from '@/components/admin/AdminModerationTab';
 import AdminUsersTab from '@/components/admin/AdminUsersTab';
 import CityServersCard from '@/components/admin/CityServersCard';
@@ -178,7 +184,18 @@ const LOCAL_PREVIEW_AUDIT_LOGS: AdminAuditLog[] = [
 ];
 
 export default function AdminPortalPage() {
+  return (
+    <LiveThemeProvider>
+      <AdminPortalPageShell />
+    </LiveThemeProvider>
+  );
+}
+
+function AdminPortalPageShell() {
   const router = useRouter();
+  const liveTheme = useLiveTheme();
+  const liveThemeColorScheme = useLiveThemeColorScheme();
+  const liveThemeActive = liveTheme.isActive;
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -498,7 +515,13 @@ export default function AdminPortalPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
+    <div
+      data-live-theme-active={liveThemeActive ? 'true' : undefined}
+      className={`relative isolate min-h-screen text-[var(--text)] flex flex-col ${
+        liveThemeActive ? 'bg-transparent' : 'bg-[var(--bg)]'
+      }`}
+    >
+      <LiveThemeCanvas colorScheme={liveThemeColorScheme} />
       {/* Admin Portal Top Header */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md safe-pt safe-px">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 sm:px-4 py-3">
@@ -596,7 +619,7 @@ export default function AdminPortalPage() {
       </header>
 
       {/* Main Tab Body */}
-      <MotionStage scene={activeTab} className="flex-1">
+      <MotionStage scene={activeTab} className="relative z-10 flex-1">
       <main className="mx-auto w-full max-w-6xl flex-1 px-3 sm:px-4 py-5 space-y-5">
         {activeTab === 'overview' && (
           <>

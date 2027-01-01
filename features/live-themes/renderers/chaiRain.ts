@@ -40,10 +40,10 @@ function buildRain(width: number, height: number): RainDrop[] {
     drops.push({
       x: random() * (width + 160) - 80,
       y: random() * height,
-      length: 10 + depth * 28,
+      length: 14 + depth * 32,
       speed: 420 + depth * 460,
-      alpha: 0.12 + depth * 0.26,
-      width: depth > 0.72 ? 1.6 : 1,
+      alpha: 0.34 + depth * 0.48,
+      width: depth > 0.65 ? 1.8 : 1.2,
     });
   }
   return drops;
@@ -104,26 +104,21 @@ export function createChaiRainRenderer(): LiveThemeRenderer {
       const dt = Number.isFinite(dtMs) ? clamp(dtMs, 0, 50) : 0;
       const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
       const light = options?.colorScheme === 'light';
-      const opacity = clamp(options?.opacity ?? 0.55, 0.25, 0.85);
       const seconds = dt / 1000;
 
       ctx.save();
-      ctx.fillStyle = light
-        ? `rgba(236, 242, 248, ${0.22 * opacity})`
-        : `rgba(3, 7, 12, ${0.26 * opacity})`;
-      ctx.fillRect(0, 0, width, height);
 
-      // Monsoon haze bands near the horizon.
+      // Monsoon haze bands across mid-screen.
       ctx.fillStyle = light
-        ? 'rgba(90, 115, 140, 0.06)'
-        : 'rgba(85, 125, 155, 0.07)';
-      ctx.fillRect(0, height * 0.58, width, height * 0.1);
-      ctx.fillRect(0, height * 0.76, width, height * 0.08);
+        ? 'rgba(55, 95, 135, 0.11)'
+        : 'rgba(85, 145, 195, 0.14)';
+      ctx.fillRect(0, height * 0.48, width, height * 0.12);
+      ctx.fillRect(0, height * 0.68, width, height * 0.08);
 
       // Wind bends the rain softly toward the pointer.
       const pointerBias = pointerActive ? (pointerX - 0.5) * 120 : 0;
       const gust = Math.sin(elapsed * 0.0008) * 34 + pointerBias;
-      const rainColor = light ? '65, 95, 125' : '165, 205, 235';
+      const rainColor = light ? '25, 85, 135' : '150, 218, 255';
 
       for (let i = 0; i < rain.length; i += 1) {
         const drop = rain[i];
@@ -136,7 +131,7 @@ export function createChaiRainRenderer(): LiveThemeRenderer {
         if (drop.x > width + 90) drop.x = -80;
         if (drop.x < -90) drop.x = width + 80;
         const slant = clamp(gust * 0.0012, -0.25, 0.25);
-        ctx.strokeStyle = `rgba(${rainColor}, ${drop.alpha * opacity})`;
+        ctx.strokeStyle = `rgba(${rainColor}, ${drop.alpha})`;
         ctx.lineWidth = drop.width;
         ctx.beginPath();
         ctx.moveTo(drop.x, drop.y);
@@ -144,45 +139,46 @@ export function createChaiRainRenderer(): LiveThemeRenderer {
         ctx.stroke();
       }
 
-      // A couple of subtle ripples along the bottom edge.
+      // Puddle ripples lifted above the floating bottom nav.
+      const rippleY = height * 0.76;
       const rippleColor = light
-        ? 'rgba(60, 95, 130, 0.14)'
-        : 'rgba(160, 205, 240, 0.16)';
+        ? 'rgba(25, 90, 140, 0.36)'
+        : 'rgba(145, 215, 255, 0.42)';
       ctx.strokeStyle = rippleColor;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.2;
       for (let i = 0; i < 6; i += 1) {
         const phase = ((elapsed * 0.0005 + i * 0.17) % 1 + 1) % 1;
-        const rx = ((i * 197) % width);
-        const radius = 3 + phase * 15;
+        const rx = ((i * 197 + 40) % width);
+        const radius = 4 + phase * 18;
         ctx.beginPath();
-        ctx.arc(rx, height - 8, radius, Math.PI, TAU);
+        ctx.arc(rx, rippleY, radius, Math.PI, TAU);
         ctx.stroke();
       }
 
-      // Warm chai cup near the lower corner.
-      const cupScale = clamp(Math.min(width, height) / 760, 0.72, 1.3);
-      const cupX = width * (width < 640 ? 0.78 : 0.84);
-      const cupBaseY = height - 28 * cupScale;
-      const cupTopY = cupBaseY - 54 * cupScale;
-      const steamLift = pressed ? 18 : 0;
-      const steamAmt = 0.38 + pointerY * 0.2;
+      // Warm cutting-chai cup positioned clearly above bottom nav & FAB.
+      const cupScale = clamp(Math.min(width, height) / 620, 0.88, 1.35);
+      const cupX = width * (width < 640 ? 0.68 : 0.8);
+      const cupBaseY = height * 0.72;
+      const cupTopY = cupBaseY - 58 * cupScale;
+      const steamLift = pressed ? 24 : 0;
+      const steamAmt = 0.68 + pointerY * 0.22;
 
-      // Subtle warm pool of light behind the cup.
+      // Warm golden glow behind the chai glass.
       ctx.fillStyle = light
-        ? `rgba(180, 120, 60, ${0.06 * opacity})`
-        : `rgba(255, 170, 90, ${0.08 * opacity})`;
+        ? 'rgba(205, 125, 35, 0.18)'
+        : 'rgba(255, 175, 75, 0.22)';
       ctx.beginPath();
-      ctx.arc(cupX, cupBaseY - 12 * cupScale, 88 * cupScale, 0, TAU);
+      ctx.arc(cupX, cupBaseY - 18 * cupScale, 92 * cupScale, 0, TAU);
       ctx.fill();
 
       // Cup silhouette: cutting-chai glass shape.
       ctx.strokeStyle = light
-        ? 'rgba(65, 45, 30, 0.42)'
-        : 'rgba(245, 220, 185, 0.46)';
+        ? 'rgba(85, 50, 20, 0.82)'
+        : 'rgba(255, 228, 185, 0.9)';
       ctx.fillStyle = light
-        ? 'rgba(120, 80, 45, 0.1)'
-        : 'rgba(255, 200, 140, 0.08)';
-      ctx.lineWidth = Math.max(1.2, 1.8 * cupScale);
+        ? 'rgba(185, 105, 35, 0.28)'
+        : 'rgba(255, 185, 95, 0.26)';
+      ctx.lineWidth = Math.max(1.6, 2.2 * cupScale);
       ctx.beginPath();
       ctx.moveTo(cupX - 20 * cupScale, cupTopY);
       ctx.lineTo(cupX - 13 * cupScale, cupBaseY);
@@ -193,40 +189,40 @@ export function createChaiRainRenderer(): LiveThemeRenderer {
       ctx.stroke();
       // Tea line inside the glass.
       ctx.strokeStyle = light
-        ? 'rgba(145, 85, 35, 0.32)'
-        : 'rgba(255, 180, 105, 0.32)';
+        ? 'rgba(175, 95, 25, 0.75)'
+        : 'rgba(255, 190, 95, 0.82)';
       ctx.beginPath();
       ctx.moveTo(cupX - 16 * cupScale, cupTopY + 13 * cupScale);
       ctx.lineTo(cupX + 16 * cupScale, cupTopY + 13 * cupScale);
       ctx.stroke();
       // Saucer line.
       ctx.strokeStyle = light
-        ? 'rgba(65, 45, 30, 0.25)'
-        : 'rgba(235, 205, 170, 0.28)';
+        ? 'rgba(85, 50, 20, 0.58)'
+        : 'rgba(245, 215, 175, 0.65)';
       ctx.beginPath();
       ctx.moveTo(cupX - 27 * cupScale, cupBaseY + 2 * cupScale);
       ctx.lineTo(cupX + 27 * cupScale, cupBaseY + 2 * cupScale);
       ctx.stroke();
 
-      // Soft rising steam curls above the chai.
-      const steamColor = light ? '150, 95, 45' : '255, 210, 160';
+      // Rising warm steam curls reaching into the upper-middle screen.
+      const steamColor = light ? '175, 95, 25' : '255, 215, 155';
       for (let i = 0; i < steam.length; i += 1) {
         const curl = steam[i];
-        curl.rise += curl.speed * seconds;
-        if (curl.rise > 155 + steamLift) curl.rise = 0;
-        const progress = curl.rise / (155 + steamLift);
+        curl.rise += curl.speed * 1.2 * seconds;
+        if (curl.rise > 210 + steamLift) curl.rise = 0;
+        const progress = curl.rise / (210 + steamLift);
         const fade = Math.sin(Math.min(1, progress * 1.15) * Math.PI);
-        const baseX = cupX + curl.offset * cupScale + Math.sin(elapsed * 0.0008 + curl.phase) * 8;
+        const baseX = cupX + curl.offset * cupScale + Math.sin(elapsed * 0.0008 + curl.phase) * 9;
         const baseY = cupTopY - 4 * cupScale - curl.rise * cupScale;
         const sway =
           Math.sin(elapsed * 0.0018 + curl.phase + progress * 3.6) *
           curl.sway *
-          (0.45 + progress) *
+          (0.5 + progress) *
           cupScale;
-        const alpha = fade * steamAmt * 0.55 * opacity;
+        const alpha = fade * steamAmt * 0.86;
         if (alpha <= 0.004) continue;
         ctx.strokeStyle = `rgba(${steamColor}, ${alpha})`;
-        ctx.lineWidth = Math.max(0.8, curl.width * cupScale);
+        ctx.lineWidth = Math.max(1.2, curl.width * cupScale);
         ctx.beginPath();
         ctx.moveTo(baseX, baseY);
         ctx.bezierCurveTo(

@@ -687,7 +687,7 @@ export default function ProfileSettingsView({
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
           Account
         </h2>
-        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md">
+        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[var(--surface)]">
           {/* Username */}
           <div>
             <button
@@ -1116,7 +1116,7 @@ export default function ProfileSettingsView({
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
           Privacy &amp; Status
         </h2>
-        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md">
+        <div className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-[var(--surface)]">
           {/* Account Privacy */}
           <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -1352,7 +1352,7 @@ export default function ProfileSettingsView({
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
           Content Controls
         </h2>
-        <div className="rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md p-4">
+        <div className="rounded-2xl border border-white/10 bg-[var(--surface)] p-4">
           <MatureContentSettings
             preferences={resolveMaturePreferencesFromProfile(profile)}
             userId={profile.id}
@@ -1372,7 +1372,7 @@ export default function ProfileSettingsView({
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
           Appearance
         </h2>
-        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#060606]/82 backdrop-blur-md p-4">
+        <div className="space-y-4 rounded-2xl border border-white/10 bg-[var(--surface)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <IconBadge>

@@ -837,7 +837,7 @@ export default function MessagesView({
   }
 
   return (
-    <section className="flex h-[calc(100dvh-5rem)] w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)] md:h-[calc(100dvh-9.5rem)] md:min-h-[540px] md:max-h-[780px] md:rounded-2xl md:border md:border-[var(--border)] md:bg-[var(--surface)] md:shadow-xs">
+    <section className="flex h-[calc(100dvh-5rem)] w-full flex-col overflow-hidden bg-[var(--surface)] text-[var(--text)] md:h-[calc(100dvh-9.5rem)] md:min-h-[540px] md:max-h-[780px] md:rounded-2xl md:border md:border-[var(--border)] md:bg-[var(--surface)] md:shadow-xs">
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_1fr]">
         {/* Left Pane: Full-Screen Instagram-style Inbox / Requests */}
         <div
@@ -845,7 +845,7 @@ export default function MessagesView({
           inert={!wide && mobileShowThread}
           className="cc-inbox flex min-h-0 flex-col overflow-hidden md:border-r md:border-[var(--border)]"
         >
-          <div className="shrink-0 border-b border-[var(--border)] bg-[var(--bg)] px-4 pt-[env(safe-area-inset-top)] md:bg-transparent">
+          <div className="shrink-0 border-b border-[var(--border)] bg-transparent px-4 pt-[env(safe-area-inset-top)]">
             <div className="flex items-center justify-between gap-2 pb-2.5 pt-3">
               <h1 className="truncate text-xl font-extrabold tracking-tight text-[var(--text)]">
                 @{currentUsername}
@@ -912,7 +912,7 @@ export default function MessagesView({
             </div>
           </div>
 
-          <div key={subTab} className="cc-tab flex-1 overflow-y-auto divide-y divide-[var(--border)] bg-[var(--bg)] md:bg-transparent">
+          <div key={subTab} className="cc-tab flex-1 overflow-y-auto divide-y divide-[var(--border)] bg-transparent">
             {searchedList.length === 0 ? (
               <div className="space-y-2 p-6 text-center">
                 <MessageCircle className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
@@ -1022,7 +1022,7 @@ export default function MessagesView({
 
         {/* Right Pane: Full-Screen Active Conversation Thread */}
         <Motion kind="screen">{(mobileShowThread || wide) && (
-        <div className="cc-panel cc-thread fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-[var(--bg)] md:static md:z-auto md:h-auto">
+        <div className="cc-panel cc-thread fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-[var(--bg)] md:static md:z-auto md:h-auto md:bg-transparent">
           {!activePartnerId || !activeThread ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center space-y-2.5">
               <MessageCircle className="h-9 w-9 text-[var(--accent-text)]" />
@@ -1048,7 +1048,7 @@ export default function MessagesView({
           ) : (
             <>
               {/* Sticky Thread Header */}
-              <div className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)]/95 px-3 pb-2.5 pt-[env(safe-area-inset-top)] backdrop-blur-md md:bg-[var(--surface)]/95 md:px-4">
+              <div className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-2.5 pt-[env(safe-area-inset-top)] backdrop-blur-xs md:px-4">
                 <div className="flex min-w-0 items-center gap-2">
                   <button
                     type="button"
@@ -1330,7 +1330,7 @@ export default function MessagesView({
               {activeThread.isIncomingRequest ? (
                 <div
                   data-testid="dm-request-action-bar"
-                  className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-3.5 pt-3 space-y-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:bg-[var(--surface)]"
+                  className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3.5 pt-3 space-y-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]"
                 >
                   <p className="text-center text-[11px] text-[var(--text-muted)]">
                     Accept message request from{' '}
@@ -1370,7 +1370,7 @@ export default function MessagesView({
               ) : activeThread.access.outgoingInvitePending ? (
                 <div
                   data-testid="dm-invite-pending-notice"
-                  className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3.5 text-center pb-[max(0.875rem,env(safe-area-inset-bottom))] md:bg-[var(--surface)]"
+                  className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center pb-[max(0.875rem,env(safe-area-inset-bottom))]"
                 >
                   <p className="text-xs font-semibold text-[var(--text-muted)]">
                     Message request sent — you can chat freely once @
@@ -1383,7 +1383,7 @@ export default function MessagesView({
                     e.preventDefault();
                     void sendDirectMessage({ text: draft });
                   }}
-                  className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:bg-[var(--surface)]"
+                  className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
                 >
                   <div className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1.5 shadow-xs">
                     {canSendRichMedia && (

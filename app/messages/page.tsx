@@ -8,6 +8,12 @@ import BrandMark from '@/components/BrandMark';
 import ThemeToggle from '@/components/ThemeToggle';
 import MessagesView from '@/components/MessagesView';
 import { MessagesSkeleton } from '@/components/Skeletons';
+import {
+  LiveThemeCanvas,
+  LiveThemeProvider,
+  useLiveTheme,
+  useLiveThemeColorScheme,
+} from '@/features/live-themes';
 import { isProfileComplete } from '@/lib/auth-providers';
 import { mergeMessages, upsertMessage } from '@/lib/message-sync';
 import {
@@ -33,7 +39,18 @@ interface ToastItem {
 }
 
 export default function StandaloneMessagesPage() {
+  return (
+    <LiveThemeProvider>
+      <StandaloneMessagesPageShell />
+    </LiveThemeProvider>
+  );
+}
+
+function StandaloneMessagesPageShell() {
   const router = useRouter();
+  const liveTheme = useLiveTheme();
+  const liveThemeColorScheme = useLiveThemeColorScheme();
+  const liveThemeActive = liveTheme.isActive;
 
   const [loading, setLoading] = useState(true);
   const [isLocalPreview, setIsLocalPreview] = useState(false);
@@ -179,8 +196,14 @@ export default function StandaloneMessagesPage() {
   }, [profile, publicProfiles]);
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md safe-pt safe-px">
+    <div
+      data-live-theme-active={liveThemeActive ? 'true' : undefined}
+      className={`relative isolate min-h-screen text-[var(--text)] flex flex-col ${
+        liveThemeActive ? 'bg-transparent' : 'bg-[var(--bg)]'
+      }`}
+    >
+      <LiveThemeCanvas colorScheme={liveThemeColorScheme} />
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-xs safe-pt safe-px">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <Link
@@ -199,7 +222,7 @@ export default function StandaloneMessagesPage() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl flex-1 px-3 sm:px-4 py-6">
+      <main className="relative z-10 mx-auto w-full max-w-5xl flex-1 px-3 sm:px-4 py-6">
         {loading || !profile ? (
           <MessagesSkeleton />
         ) : (

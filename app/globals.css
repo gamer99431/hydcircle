@@ -340,12 +340,37 @@ html[data-scroll-locked="true"],
   min-width: 0;
   background: var(--bg);
 }
+[data-live-theme-active="true"] {
+  --surface: rgba(255, 255, 255, 0.44);
+  --surface-2: rgba(240, 243, 248, 0.52);
+}
+:root[data-mode="dark"] [data-live-theme-active="true"],
+[data-live-theme-active="true"][data-force-dark="true"] {
+  --surface: rgba(6, 6, 10, 0.36);
+  --surface-2: rgba(14, 14, 22, 0.44);
+}
+[data-live-theme-active="true"] :is([role="dialog"], dialog) {
+  --surface: #ffffff;
+  --surface-2: #efefef;
+}
+:root[data-mode="dark"] [data-live-theme-active="true"] :is([role="dialog"], dialog),
+[data-live-theme-active="true"][data-force-dark="true"] :is([role="dialog"], dialog) {
+  --surface: #050505;
+  --surface-2: #0c0c0c;
+}
 [data-live-theme-active="true"] .cc-stage > [data-motion]:only-child > .cc-panel {
   background: transparent;
 }
 [data-live-theme-active="true"] .cc-stage > [data-motion]:not(:only-child) > .cc-panel {
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--bg) 68%, transparent);
+}
+@media (width < 48rem) {
+  [data-live-theme-active="true"] .cc-inbox[data-pushed] {
+    opacity: 0;
+  }
+  [data-live-theme-active="true"] .cc-thread {
+    background: color-mix(in srgb, var(--bg) 48%, transparent);
+  }
 }
 .cc-channel > [data-motion] > .cc-panel > button {
   margin-bottom: 1rem;

@@ -58,14 +58,14 @@ function drawBuddy(
   elapsed: number
 ): void {
   const body = light
-    ? 'rgba(22, 28, 40, 0.75)'
-    : 'rgba(228, 235, 250, 0.78)';
+    ? 'rgba(18, 25, 40, 0.88)'
+    : 'rgba(235, 244, 255, 0.94)';
   const soft = light
-    ? 'rgba(55, 70, 95, 0.5)'
-    : 'rgba(160, 190, 225, 0.6)';
+    ? 'rgba(45, 75, 110, 0.7)'
+    : 'rgba(140, 200, 245, 0.8)';
   const accent = light
-    ? 'rgba(30, 95, 140, 0.62)'
-    : 'rgba(130, 220, 255, 0.68)';
+    ? 'rgba(15, 115, 180, 0.88)'
+    : 'rgba(90, 230, 255, 0.96)';
   const y = Math.round(groundY - hop);
 
   // Shadow stays on the ground while the buddy hops.
@@ -195,39 +195,43 @@ export function createPixelBuddiesRenderer(): LiveThemeRenderer {
       const dt = Number.isFinite(dtMs) ? clamp(dtMs, 0, 50) : 0;
       const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
       const light = options?.colorScheme === 'light';
-      const opacity = clamp(options?.opacity ?? 0.55, 0.25, 0.85);
       const seconds = dt / 1000;
-      const groundY = height - Math.max(20, height * 0.055);
-      const unit = clamp(Math.round(Math.min(width, height) / 230), 2, 4);
+      const upperShelfY = height * 0.25;
+      const lowerShelfY = height * 0.72;
+      const unit = clamp(Math.round(Math.min(width, height) / 140), 3, 5);
 
       ctx.save();
-      ctx.fillStyle = light
-        ? `rgba(247, 248, 252, ${0.16 * opacity})`
-        : `rgba(3, 4, 9, ${0.2 * opacity})`;
-      ctx.fillRect(0, 0, width, height);
 
-      // Bottom edge platform line.
+      // Two floating pixel shelves (upper & above-bottom-nav) so buddies are visible on every screen.
       ctx.strokeStyle = light
-        ? 'rgba(35, 40, 55, 0.12)'
-        : 'rgba(180, 200, 230, 0.14)';
-      ctx.lineWidth = 1;
+        ? 'rgba(25, 65, 110, 0.34)'
+        : 'rgba(135, 205, 250, 0.42)';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(0, groundY + unit * 3);
-      ctx.lineTo(width, groundY + unit * 3);
+      ctx.moveTo(0, upperShelfY + unit * 2.5);
+      ctx.lineTo(width, upperShelfY + unit * 2.5);
+      ctx.moveTo(0, lowerShelfY + unit * 2.5);
+      ctx.lineTo(width, lowerShelfY + unit * 2.5);
       ctx.stroke();
 
-      // Sparse pixel dust near the bottom edge.
-      ctx.fillStyle = light
-        ? 'rgba(40, 60, 85, 0.08)'
-        : 'rgba(150, 210, 255, 0.1)';
-      for (let i = 0; i < 12; i += 1) {
-        const dx = ((i * 137 + elapsed * 0.003) % (width + 20)) - 10;
-        const dy = groundY - 4 - (i % 5) * 7;
-        ctx.fillRect(Math.round(dx / 3) * 3, Math.round(dy), Math.max(1, unit * 0.5), Math.max(1, unit * 0.5));
+      // Floating pixel stars & dust across upper, middle, and lower viewport.
+      for (let i = 0; i < 18; i += 1) {
+        const dx = ((i * 137 + elapsed * 0.006) % (width + 20)) - 10;
+        const dy = height * (0.08 + ((i * 41) % 72) * 0.01);
+        ctx.fillStyle =
+          i % 3 === 0
+            ? light
+              ? 'rgba(200, 105, 20, 0.55)'
+              : 'rgba(255, 205, 110, 0.65)'
+            : light
+              ? 'rgba(15, 115, 175, 0.45)'
+              : 'rgba(120, 225, 255, 0.55)';
+        ctx.fillRect(Math.round(dx / 3) * 3, Math.round(dy), Math.max(2, unit * 0.7), Math.max(2, unit * 0.7));
       }
 
       for (let i = 0; i < buddies.length; i += 1) {
         const buddy = buddies[i];
+        const shelfY = i % 2 === 0 ? upperShelfY : lowerShelfY;
         if (pointerActive) {
           const towardPointer = pointerX >= buddy.x ? 1 : -1;
           if (Math.abs(pointerX - buddy.x) > 6) {
@@ -235,16 +239,16 @@ export function createPixelBuddiesRenderer(): LiveThemeRenderer {
           }
           const proximity = clamp(1 - Math.abs(pointerX - buddy.x) / 150, 0, 1);
           if (pressed && proximity > 0.7 && buddy.hop <= 0) {
-            buddy.hopVelocity = 120 + proximity * 70;
+            buddy.hopVelocity = 140 + proximity * 70;
           }
         }
 
         // Gentle stroll, except while hopping.
         if (buddy.hop <= 0) {
-          buddy.x += buddy.direction * buddy.speed * seconds;
-          buddy.phase += seconds * 2;
+          buddy.x += buddy.direction * (buddy.speed * 1.25) * seconds;
+          buddy.phase += seconds * 2.4;
         }
-        buddy.wave += seconds * 2.4;
+        buddy.wave += seconds * 2.6;
         const margin = unit * 10;
         if (buddy.x < margin) {
           buddy.x = margin;
@@ -265,13 +269,13 @@ export function createPixelBuddiesRenderer(): LiveThemeRenderer {
         }
 
         const px = Math.round(buddy.x / 2) * 2;
-        const idleHop = Math.max(0, Math.sin(buddy.phase)) * unit * 0.7;
+        const idleHop = Math.max(0, Math.sin(buddy.phase)) * unit * 0.9;
         const normalWave = Math.sin(buddy.wave) * 0.4 + 0.5;
         drawBuddy(
           ctx,
           buddy.kind,
           px,
-          groundY,
+          shelfY,
           unit * buddy.scale,
           buddy.direction,
           buddy.hop + idleHop,

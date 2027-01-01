@@ -351,6 +351,94 @@ describe('renderer smoke tests', () => {
     expect(MAX_LIGHTNING_FLASH_ALPHA).toBeLessThanOrEqual(0.2);
     expect(getLightningFlashAlpha(5600)).toBeGreaterThan(0);
   });
+
+  test('every renderer draws high-contrast visible motifs in both upper and lower halves on mobile viewports', () => {
+    const parseAlpha = (style: unknown): number => {
+      if (typeof style !== 'string') return 0;
+      const match = style.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/);
+      return match ? Number(match[1]) : style.startsWith('rgb(') || style.startsWith('#') ? 1 : 0;
+    };
+
+    for (const id of EXPECTED_IDS) {
+      for (const scheme of ['dark', 'light'] as const) {
+        const renderer = LIVE_THEME_REGISTRY[id]() as LiveThemeRenderer;
+        renderer.init(390, 844, 1);
+
+        let maxAlpha = 0;
+        let upperDraws = 0;
+        let lowerDraws = 0;
+        const recordCoord = (y: number, style: unknown) => {
+          const alpha = parseAlpha(style);
+          if (alpha > maxAlpha) maxAlpha = alpha;
+          if (alpha >= 0.25) {
+            if (y < 422) upperDraws += 1;
+            if (y >= 422 && y < 740) lowerDraws += 1;
+          }
+        };
+
+        let lastPathY = 0;
+        const probeCtx: {
+          fillStyle: unknown;
+          strokeStyle: unknown;
+          [key: string]: unknown;
+        } = {
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          lineCap: 'butt',
+          lineJoin: 'miter',
+          globalAlpha: 1,
+          save() {},
+          restore() {},
+          beginPath() {},
+          closePath() {},
+          moveTo(_x: number, y: number) {
+            lastPathY = y;
+          },
+          lineTo(_x: number, y: number) {
+            lastPathY = y;
+          },
+          quadraticCurveTo(_cpx: number, _cpy: number, _x: number, y: number) {
+            lastPathY = y;
+          },
+          bezierCurveTo(_cp1x: number, _cp1y: number, _cp2x: number, _cp2y: number, _x: number, y: number) {
+            lastPathY = y;
+          },
+          arc(_x: number, y: number) {
+            lastPathY = y;
+          },
+          fill() {
+            recordCoord(lastPathY, probeCtx.fillStyle);
+          },
+          stroke() {
+            recordCoord(lastPathY, probeCtx.strokeStyle);
+          },
+          fillRect(_x: number, y: number, w: number, h: number) {
+            if (w >= 380 && h >= 800) return; // ignore full-bleed background washes
+            recordCoord(y, probeCtx.fillStyle);
+          },
+          clearRect() {},
+          setTransform() {},
+          translate() {},
+          rotate() {},
+          scale() {},
+        };
+
+        for (let f = 0; f < 24; f += 1) {
+          renderer.render(probeCtx as unknown as CanvasRenderingContext2D, 33, f * 350, {
+            colorScheme: scheme,
+            opacity: 0.25,
+          });
+        }
+
+        // Even at minimum slider opacity (0.25, applied once by CSS canvas.style.opacity),
+        // internal stroke/fill alpha must stay vivid (>= 0.65) and cover both halves of 390x844.
+        expect(maxAlpha).toBeGreaterThanOrEqual(0.65);
+        expect(upperDraws).toBeGreaterThan(0);
+        expect(lowerDraws).toBeGreaterThan(0);
+      }
+    }
+  });
 });
 
 describe('live theme storage', () => {

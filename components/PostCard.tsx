@@ -646,7 +646,7 @@ export default function PostCard({
     <article
       data-testid={`post-card-${post.id}`}
       data-post-id={post.id}
-      className={`min-w-0 border-b border-[var(--border)] bg-[var(--surface)]/75 text-[var(--text)] backdrop-blur-md [overflow-wrap:anywhere] ${
+      className={`min-w-0 border-b border-[var(--border)] bg-[var(--surface)] text-[var(--text)] [overflow-wrap:anywhere] ${
         isInstagramMediaLayout ? '' : 'space-y-3.5 p-4'
       }`}
     >

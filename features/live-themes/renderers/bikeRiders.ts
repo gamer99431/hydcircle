@@ -52,13 +52,18 @@ function buildScene(
   }
 
   const riders: BikeRider[] = [];
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 7; i += 1) {
+    const upperDeck = i >= 4;
     riders.push({
       x: random(),
-      lane: i % 2 === 0 ? -0.12 : 0.16,
-      speed: 0.055 + random() * 0.055,
-      direction: i % 3 === 0 ? -1 : 1,
-      scale: 0.82 + random() * 0.38,
+      lane: upperDeck
+        ? -0.42 + (i - 4) * 0.055
+        : i % 2 === 0
+          ? -0.06
+          : 0.07,
+      speed: (upperDeck ? 0.065 : 0.075) + random() * 0.055,
+      direction: i % 2 === 0 ? 1 : -1,
+      scale: (upperDeck ? 0.78 : 0.96) + random() * 0.34,
       hue: i % 2 === 0 ? 0 : 1,
       wobble: random() * TAU,
     });
@@ -106,29 +111,52 @@ export function createBikeRidersRenderer(): LiveThemeRenderer {
       const dt = Number.isFinite(dtMs) ? clamp(dtMs, 0, 50) : 0;
       const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
       const light = options?.colorScheme === 'light';
-      const opacity = clamp(options?.opacity ?? 0.55, 0.25, 0.85);
-      const horizon = height * 0.72;
-      const parallax = pointerActive ? (pointerX - 0.5) * 10 : 0;
+      const horizon = height * 0.65;
+      const upperDeckY = height * 0.24;
+      const parallax = pointerActive ? (pointerX - 0.5) * 12 : 0;
 
       ctx.save();
-      ctx.fillStyle = light
-        ? `rgba(240, 245, 252, ${0.2 * opacity})`
-        : `rgba(2, 5, 12, ${0.28 * opacity})`;
-      ctx.fillRect(0, 0, width, height);
+
+      // Twinkling skyline stars / drones in the upper viewport so top/header/Stories areas feel alive.
+      for (let s = 0; s < 22; s += 1) {
+        const sx = ((s * 97 + Math.sin(elapsed * 0.0003 + s) * 14) % width + width) % width;
+        const sy = height * (0.05 + ((s * 43) % 34) * 0.01);
+        const twinkle = 0.45 + Math.sin(elapsed * 0.003 + s * 1.9) * 0.45;
+        ctx.fillStyle =
+          s % 3 === 0
+            ? light
+              ? `rgba(195, 105, 15, ${0.42 + twinkle * 0.38})`
+              : `rgba(255, 200, 105, ${0.48 + twinkle * 0.45})`
+            : light
+              ? `rgba(15, 110, 175, ${0.42 + twinkle * 0.38})`
+              : `rgba(95, 225, 255, ${0.5 + twinkle * 0.45})`;
+        const sz = s % 4 === 0 ? 3 : 2;
+        ctx.fillRect(Math.round(sx), Math.round(sy), sz, sz);
+      }
 
       // Soft distant sky glow.
       ctx.fillStyle = light
-        ? 'rgba(120, 150, 180, 0.08)'
-        : 'rgba(40, 120, 180, 0.09)';
+        ? 'rgba(25, 125, 195, 0.16)'
+        : 'rgba(35, 155, 235, 0.2)';
       ctx.beginPath();
-      ctx.arc(width * 0.72, horizon * 0.28, Math.min(width, height) * 0.34, 0, TAU);
+      ctx.arc(width * 0.72, horizon * 0.3, Math.min(width, height) * 0.34, 0, TAU);
       ctx.fill();
 
-      // Skyline silhouettes with sparse lit windows.
-      const blockBase = light ? 'rgba(70, 84, 105, 0.2)' : 'rgba(10, 16, 28, 0.72)';
+      // Upper elevated neon skyway rail (visible behind Profile, Settings & Stories).
+      ctx.strokeStyle = light
+        ? 'rgba(15, 105, 165, 0.38)'
+        : 'rgba(95, 215, 255, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, upperDeckY + 2);
+      ctx.lineTo(width, upperDeckY + 2);
+      ctx.stroke();
+
+      // Skyline silhouettes with bright lit windows.
+      const blockBase = light ? 'rgba(55, 75, 105, 0.26)' : 'rgba(16, 28, 48, 0.82)';
       const windowTone = light
-        ? 'rgba(40, 75, 105, 0.28)'
-        : 'rgba(120, 215, 255, 0.3)';
+        ? 'rgba(15, 105, 165, 0.65)'
+        : 'rgba(110, 228, 255, 0.78)';
       for (let i = 0; i < blocks.length; i += 1) {
         const block = blocks[i];
         const bx = block.x + parallax * (0.4 + (i % 4) * 0.12);
@@ -151,37 +179,40 @@ export function createBikeRidersRenderer(): LiveThemeRenderer {
 
       // Horizon road and reflection band.
       ctx.strokeStyle = light
-        ? 'rgba(35, 45, 65, 0.22)'
-        : 'rgba(170, 220, 255, 0.22)';
-      ctx.lineWidth = 1;
+        ? 'rgba(15, 95, 155, 0.5)'
+        : 'rgba(130, 225, 255, 0.58)';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(0, horizon + 1);
       ctx.lineTo(width, horizon + 1);
       ctx.stroke();
       ctx.fillStyle = light
-        ? 'rgba(80, 95, 120, 0.06)'
-        : 'rgba(90, 180, 255, 0.05)';
+        ? 'rgba(35, 110, 175, 0.12)'
+        : 'rgba(70, 180, 255, 0.14)';
       ctx.fillRect(0, horizon, width, height - horizon);
 
-      // Speed streaks trailing through the scene.
-      const streakCount = 14;
+      // Speed streaks trailing through both upper and main lanes.
+      const streakCount = 16;
       for (let i = 0; i < streakCount; i += 1) {
-        const speed = 0.11 + (i % 5) * 0.025;
-        const lane = horizon - 18 - (i % 4) * 13;
-        const span = 40 + (i % 3) * 28;
-        const rawX = ((i * 127 + elapsed * 0.00022 * speed * 1000) % (width + 160)) - 80;
+        const speed = 0.13 + (i % 5) * 0.03;
+        const lane =
+          i >= 11
+            ? upperDeckY - 6 - ((i - 11) % 3) * 14
+            : horizon - 18 - (i % 5) * 22;
+        const span = 46 + (i % 3) * 32;
+        const rawX = ((i * 127 + elapsed * 0.00026 * speed * 1000) % (width + 160)) - 80;
         const sx = i % 2 === 0 ? rawX : width - rawX;
         ctx.strokeStyle = light
-          ? `rgba(30, 80, 120, ${0.07 + (i % 3) * 0.025})`
-          : `rgba(160, 225, 255, ${0.08 + (i % 3) * 0.035})`;
-        ctx.lineWidth = i % 4 === 0 ? 1.5 : 1;
+          ? `rgba(15, 110, 170, ${0.26 + (i % 3) * 0.08})`
+          : `rgba(125, 230, 255, ${0.32 + (i % 3) * 0.1})`;
+        ctx.lineWidth = i % 3 === 0 ? 1.8 : 1.2;
         ctx.beginPath();
         ctx.moveTo(sx, lane);
         ctx.lineTo(sx + span * (i % 2 === 0 ? 1 : -1), lane);
         ctx.stroke();
       }
 
-      // Riders cruising across the horizon.
+      // Riders cruising across both the upper skyway and main horizon.
       for (let i = 0; i < riders.length; i += 1) {
         const rider = riders[i];
         rider.x += rider.direction * rider.speed * (dt / 1000);
@@ -191,24 +222,24 @@ export function createBikeRidersRenderer(): LiveThemeRenderer {
         const py =
           horizon +
           rider.lane * height +
-          Math.sin(elapsed * 0.0018 + rider.wobble) * 1.4;
+          Math.sin(elapsed * 0.0018 + rider.wobble) * 1.6;
         const scale = rider.scale;
         const dir = rider.direction;
         const accent = rider.hue === 0
           ? light
-            ? 'rgba(20, 100, 145, 0.55)'
-            : 'rgba(100, 225, 255, 0.68)'
+            ? 'rgba(10, 125, 185, 0.9)'
+            : 'rgba(80, 235, 255, 0.96)'
           : light
-            ? 'rgba(130, 85, 25, 0.5)'
-            : 'rgba(255, 204, 120, 0.62)';
+            ? 'rgba(195, 105, 15, 0.88)'
+            : 'rgba(255, 205, 95, 0.95)';
 
         // Speed streaks behind each bike.
         for (let s = 0; s < 3; s += 1) {
-          const len = (20 + s * 14) * scale;
+          const len = (24 + s * 16) * scale;
           ctx.strokeStyle = light
-            ? `rgba(40, 65, 90, ${0.1 - s * 0.02})`
-            : `rgba(150, 225, 255, ${0.16 - s * 0.035})`;
-          ctx.lineWidth = 1;
+            ? `rgba(15, 105, 160, ${0.34 - s * 0.07})`
+            : `rgba(130, 232, 255, ${0.46 - s * 0.09})`;
+          ctx.lineWidth = 1.3;
           ctx.beginPath();
           ctx.moveTo(px - dir * (18 + s * 5) * scale, py - 14 * scale - s * 4);
           ctx.lineTo(px - dir * (18 * scale + len), py - 14 * scale - s * 4);
@@ -216,12 +247,12 @@ export function createBikeRidersRenderer(): LiveThemeRenderer {
         }
 
         // Headlight cone.
-        const coneLength = (pointerActive && pressed ? 74 : 58) * scale;
-        const coneSpread = (14 + (pointerActive ? pointerY * 8 : 4)) * scale;
+        const coneLength = (pointerActive && pressed ? 82 : 66) * scale;
+        const coneSpread = (15 + (pointerActive ? pointerY * 8 : 5)) * scale;
         const frontX = px + dir * 14 * scale;
         ctx.fillStyle = light
-          ? 'rgba(180, 125, 25, 0.1)'
-          : 'rgba(255, 236, 170, 0.11)';
+          ? 'rgba(215, 140, 20, 0.24)'
+          : 'rgba(255, 232, 145, 0.28)';
         ctx.beginPath();
         ctx.moveTo(frontX, py - 8 * scale);
         ctx.lineTo(frontX + dir * coneLength, py - 8 * scale - coneSpread);
@@ -231,12 +262,12 @@ export function createBikeRidersRenderer(): LiveThemeRenderer {
 
         // Bicycle wheels and glowing frame.
         ctx.strokeStyle = accent;
-        ctx.lineWidth = Math.max(1, 1.4 * scale);
+        ctx.lineWidth = Math.max(1.6, 2.1 * scale);
         ctx.beginPath();
-        ctx.arc(px - 8 * scale, py, 5.5 * scale, 0, TAU);
+        ctx.arc(px - 8 * scale, py, 5.8 * scale, 0, TAU);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(px + 10 * scale, py, 5.5 * scale, 0, TAU);
+        ctx.arc(px + 10 * scale, py, 5.8 * scale, 0, TAU);
         ctx.stroke();
 
         ctx.beginPath();
@@ -251,27 +282,27 @@ export function createBikeRidersRenderer(): LiveThemeRenderer {
 
         // Rider silhouette.
         ctx.strokeStyle = light
-          ? 'rgba(18, 24, 34, 0.62)'
-          : 'rgba(235, 246, 255, 0.72)';
-        ctx.lineWidth = Math.max(1.2, 2 * scale);
+          ? 'rgba(15, 23, 38, 0.86)'
+          : 'rgba(240, 250, 255, 0.94)';
+        ctx.lineWidth = Math.max(1.6, 2.3 * scale);
         ctx.beginPath();
         ctx.moveTo(px + 1 * scale, py - 8 * scale);
         ctx.lineTo(px + 4 * scale * dir, py - 18 * scale);
         ctx.lineTo(px + 10 * scale * dir, py - 12 * scale);
         ctx.stroke();
         ctx.fillStyle = light
-          ? 'rgba(18, 24, 34, 0.62)'
-          : 'rgba(235, 246, 255, 0.76)';
+          ? 'rgba(15, 23, 38, 0.88)'
+          : 'rgba(240, 250, 255, 0.96)';
         ctx.beginPath();
-        ctx.arc(px + 6 * scale * dir, py - 22 * scale, 3.2 * scale, 0, TAU);
+        ctx.arc(px + 6 * scale * dir, py - 22 * scale, 3.4 * scale, 0, TAU);
         ctx.fill();
 
         // Red/amber tail light dot.
         ctx.fillStyle = light
-          ? 'rgba(190, 55, 40, 0.55)'
-          : 'rgba(255, 110, 90, 0.78)';
+          ? 'rgba(220, 45, 35, 0.88)'
+          : 'rgba(255, 95, 80, 0.98)';
         ctx.beginPath();
-        ctx.arc(px - 15 * scale * dir, py - 10 * scale, 1.6 * scale, 0, TAU);
+        ctx.arc(px - 15 * scale * dir, py - 10 * scale, 2.2 * scale, 0, TAU);
         ctx.fill();
       }
 

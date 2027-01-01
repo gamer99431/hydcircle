@@ -61,13 +61,13 @@ function buildTowers(width: number, height: number): TechTower[] {
 function buildNodes(width: number, height: number): PulseNode[] {
   const random = seededRandom(211);
   const nodes: PulseNode[] = [];
-  for (let i = 0; i < 18; i += 1) {
+  for (let i = 0; i < 22; i += 1) {
     nodes.push({
       x: random() * width,
-      y: height * (0.12 + random() * 0.56),
+      y: height * (0.06 + random() * 0.58),
       phase: random() * TAU,
-      speed: 0.2 + random() * 0.45,
-      radius: 1.5 + random() * 2.4,
+      speed: 0.25 + random() * 0.45,
+      radius: 2 + random() * 2.8,
     });
   }
   return nodes;
@@ -129,40 +129,34 @@ export function createItHustleRenderer(): LiveThemeRenderer {
       const dt = Number.isFinite(dtMs) ? clamp(dtMs, 0, 50) : 0;
       const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
       const light = options?.colorScheme === 'light';
-      const opacity = clamp(options?.opacity ?? 0.55, 0.25, 0.85);
-      const horizon = height * 0.74;
+      const horizon = height * 0.68;
       const pointerPx = pointerX * width;
       const pointerPy = pointerY * height;
 
       ctx.save();
-      ctx.fillStyle = light
-        ? `rgba(242, 246, 252, ${0.22 * opacity})`
-        : `rgba(2, 5, 13, ${0.3 * opacity})`;
-      ctx.fillRect(0, 0, width, height);
 
       // Subtle grid horizon suggesting a tech corridor.
       const horizonGlow = light
-        ? 'rgba(35, 100, 145, 0.08)'
-        : 'rgba(90, 185, 255, 0.085)';
+        ? 'rgba(20, 105, 165, 0.14)'
+        : 'rgba(70, 185, 255, 0.16)';
       ctx.fillStyle = horizonGlow;
       ctx.fillRect(0, horizon - 1, width, height - horizon);
 
-      // Faint vertical matrix columns with drifting droplets.
-      const matrixColor = light ? '55, 100, 130' : '135, 215, 255';
+      // Matrix data columns with drifting droplets across upper and mid screen.
+      const matrixColor = light ? '15, 110, 170' : '110, 228, 255';
       for (let c = 0; c < columns.length; c += 1) {
         const col = columns[c];
-        const drift = ((col.offset + (elapsed * 0.00003 * col.speed * 1000)) % 1 + 1) % 1;
-        const startY = drift * (height * 0.72) - 30;
+        const drift = ((col.offset + (elapsed * 0.00004 * col.speed * 1000)) % 1 + 1) % 1;
+        const startY = drift * (height * 0.68) - 24;
         for (let d = 0; d < col.length; d += 1) {
-          const y = startY - d * 13;
+          const y = startY - d * 14;
           if (y < 0 || y > horizon) continue;
           const alpha =
-            (0.08 + (1 - d / col.length) * 0.16) *
-            opacity *
-            (0.7 + Math.sin(elapsed * 0.002 + col.phase + d) * 0.3);
+            (0.28 + (1 - d / col.length) * 0.44) *
+            (0.75 + Math.sin(elapsed * 0.002 + col.phase + d) * 0.25);
           ctx.fillStyle = `rgba(${matrixColor}, ${alpha})`;
-          const w = d === 0 ? 2 : 1.5;
-          ctx.fillRect(Math.round(col.x), Math.round(y), w, 5);
+          const w = d === 0 ? 2.6 : 2;
+          ctx.fillRect(Math.round(col.x), Math.round(y), w, 6);
         }
       }
 
@@ -179,9 +173,9 @@ export function createItHustleRenderer(): LiveThemeRenderer {
         positions.push({ x: nx, y: ny, hot });
       }
 
-      const lineLimit = Math.min(width * 0.2, 230);
-      const lineBase = light ? '55, 105, 140' : '115, 195, 255';
-      ctx.lineWidth = 1;
+      const lineLimit = Math.min(width * 0.32, 230);
+      const lineBase = light ? '15, 110, 175' : '95, 215, 255';
+      ctx.lineWidth = 1.2;
       for (let i = 0; i < positions.length; i += 1) {
         for (let j = i + 1; j < positions.length; j += 1) {
           const a = positions[i];
@@ -191,7 +185,7 @@ export function createItHustleRenderer(): LiveThemeRenderer {
           const distance = Math.hypot(dx, dy);
           if (distance > lineLimit || distance < 12) continue;
           const strength = 1 - distance / lineLimit;
-          const alpha = (0.06 + strength * 0.14) * opacity * (a.hot || b.hot ? 1.7 : 1);
+          const alpha = Math.min(0.85, (0.2 + strength * 0.36) * (a.hot || b.hot ? 1.45 : 1));
           ctx.strokeStyle = `rgba(${lineBase}, ${alpha})`;
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
@@ -199,13 +193,13 @@ export function createItHustleRenderer(): LiveThemeRenderer {
           ctx.stroke();
 
           if ((i * 7 + j * 3) % 5 === 0) {
-            const travel = ((elapsed * 0.00018 + (i + j) * 0.13) % 1 + 1) % 1;
+            const travel = ((elapsed * 0.00022 + (i + j) * 0.13) % 1 + 1) % 1;
             const px = a.x + dx * travel;
             const py = a.y + dy * travel;
             ctx.fillStyle = light
-              ? `rgba(35, 80, 120, ${alpha * 2.4})`
-              : `rgba(205, 240, 255, ${alpha * 2.6})`;
-            ctx.fillRect(px - 1, py - 1, 2.5, 2.5);
+              ? `rgba(15, 95, 160, ${Math.min(0.95, alpha * 1.8)})`
+              : `rgba(215, 248, 255, ${Math.min(0.98, alpha * 1.9)})`;
+            ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
           }
         }
       }
@@ -215,15 +209,15 @@ export function createItHustleRenderer(): LiveThemeRenderer {
         const pulse = 0.5 + Math.sin(elapsed * 0.0026 + i * 1.7) * 0.5;
         const radius = nodes[i].radius * (pos.hot ? 1.6 : 1);
         ctx.fillStyle = light
-          ? `rgba(35, 80, 120, ${(pos.hot ? 0.32 : 0.4) * opacity})`
-          : `rgba(185, 228, 255, ${(pos.hot ? 0.5 : 0.55) * opacity})`;
+          ? `rgba(15, 105, 170, ${pos.hot ? 0.9 : 0.78})`
+          : `rgba(165, 238, 255, ${pos.hot ? 0.98 : 0.88})`;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, radius + pulse * 0.8, 0, TAU);
+        ctx.arc(pos.x, pos.y, radius + pulse * 1, 0, TAU);
         ctx.fill();
         if (pos.hot) {
           ctx.strokeStyle = light
-            ? 'rgba(35, 80, 120, 0.22)'
-            : 'rgba(160, 220, 255, 0.28)';
+            ? 'rgba(15, 105, 170, 0.5)'
+            : 'rgba(150, 230, 255, 0.58)';
           ctx.beginPath();
           ctx.arc(pos.x, pos.y, radius + 5 + pulse * 3, 0, TAU);
           ctx.stroke();
@@ -232,14 +226,14 @@ export function createItHustleRenderer(): LiveThemeRenderer {
 
       // Tech-park towers rising from the horizon.
       const towerBase = light
-        ? 'rgba(52, 68, 92, 0.24)'
-        : 'rgba(6, 11, 22, 0.74)';
+        ? 'rgba(45, 68, 98, 0.32)'
+        : 'rgba(12, 22, 42, 0.82)';
       const windowLit = light
-        ? 'rgba(30, 95, 135, 0.4)'
-        : 'rgba(135, 215, 255, 0.48)';
+        ? 'rgba(15, 115, 180, 0.76)'
+        : 'rgba(115, 228, 255, 0.86)';
       const windowWarm = light
-        ? 'rgba(145, 95, 30, 0.34)'
-        : 'rgba(255, 205, 130, 0.42)';
+        ? 'rgba(195, 105, 20, 0.74)'
+        : 'rgba(255, 205, 110, 0.84)';
 
       for (let t = 0; t < towers.length; t += 1) {
         const tower = towers[t];
