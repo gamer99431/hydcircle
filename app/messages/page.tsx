@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, X } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
-import ThemeToggle from '@/components/ThemeToggle';
 import MessagesView from '@/components/MessagesView';
 import { MessagesSkeleton } from '@/components/Skeletons';
 import {
@@ -240,8 +239,6 @@ function StandaloneMessagesPageShell() {
               <BrandMark size="sm" />
             </Link>
           </div>
-
-          <ThemeToggle showPalettes />
         </div>
       </header>
 

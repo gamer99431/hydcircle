@@ -4,14 +4,12 @@ import { Motion } from '@/components/Motion';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  ArrowLeft,
   Bell,
   BellOff,
   Check,
   CheckCheck,
   Download,
   Image as ImageIcon,
-  Info,
   Lock,
   MessageCircle,
   Mic,
@@ -30,9 +28,17 @@ import {
   buildConversationId,
   useOptionalChatCalls,
 } from '@/features/chat-calls';
+import {
+  BorderlessChatInbox,
+  ChatLongPressMenu,
+  CleanChatHeader,
+  MessageReactionLayer,
+  useChatExperience,
+  type InboxPeerCandidate,
+  type InboxThreadItem,
+} from '@/features/chat-experience';
 import GifPickerSheet from '@/components/GifPickerSheet';
 import UserAvatar from '@/components/UserAvatar';
-import { PRESENCE_OPTIONS } from '@/lib/constants';
 import { formatRelativeTime } from '@/lib/feed-utils';
 import {
   computeDmThreadAccess,
@@ -112,7 +118,6 @@ export default function MessagesView({
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const chatCalls = useOptionalChatCalls();
 
-  const [subTab, setSubTab] = useState<'inbox' | 'requests'>('inbox');
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(
     initialPartnerId
   );
@@ -122,7 +127,9 @@ export default function MessagesView({
   const wide = useSyncExternalStore(
     subscribeWide, () => window.matchMedia('(min-width: 48rem)').matches, () => false
   );
-  const [inboxSearch, setInboxSearch] = useState('');
+  const [longPressTargetId, setLongPressTargetId] = useState<string | null>(
+    null
+  );
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
 
   // Composer state
@@ -193,6 +200,9 @@ export default function MessagesView({
   const [lastSyncedInitialId, setLastSyncedInitialId] = useState<string | null>(
     initialPartnerId
   );
+  const [pendingInitialFolder, setPendingInitialFolder] = useState<
+    'active' | 'restricted' | null
+  >(null);
   if (initialPartnerId && initialPartnerId !== lastSyncedInitialId) {
     setLastSyncedInitialId(initialPartnerId);
     setSelectedPartnerId(initialPartnerId);
@@ -210,7 +220,9 @@ export default function MessagesView({
       acceptedFollowingIds,
       acceptedFollowerIds,
     });
-    setSubTab(accessForInitial.isIncomingRequest ? 'requests' : 'inbox');
+    setPendingInitialFolder(
+      accessForInitial.isIncomingRequest ? 'restricted' : 'active'
+    );
   }
 
   const threads = useMemo(() => {
@@ -282,30 +294,101 @@ export default function MessagesView({
     selectedPartnerId,
   ]);
 
-  const inboxThreads = useMemo(
-    () => threads.filter((t) => !t.isIncomingRequest),
-    [threads]
-  );
-  const requestThreads = useMemo(
-    () => threads.filter((t) => t.isIncomingRequest),
-    [threads]
+  const rawInboxItems = useMemo<InboxThreadItem[]>(
+    () =>
+      threads.map((t) => {
+        const previewText =
+          t.lastMessage?.media_type === 'image/gif'
+            ? t.lastMessage.content || 'GIF'
+            : t.lastMessage?.content ||
+              (t.lastMessage?.media_url
+                ? 'Sent an attachment'
+                : 'Start conversation');
+        const lastMs = t.lastMessage
+          ? Date.parse(t.lastMessage.created_at)
+          : nowMs;
+        return {
+          conversationId: buildConversationId(currentUserId, t.partnerId),
+          partnerId: t.partnerId,
+          username: t.partner?.username || 'member',
+          avatarUrl: t.partner?.avatar_url ?? null,
+          avatarIcon: t.partner?.avatar_icon ?? '🦊',
+          presence: t.partner?.presence ?? 'offline',
+          lastMessageText: previewText,
+          lastMessageAt: t.lastMessage?.created_at ?? null,
+          lastActivityMs: Number.isFinite(lastMs) ? lastMs : nowMs,
+          unreadCount: t.unreadCount,
+          isIncomingRequest: t.isIncomingRequest,
+          isMuted: mutedPartners.has(t.partnerId),
+        };
+      }),
+    [currentUserId, mutedPartners, nowMs, threads]
   );
 
-  const visibleList = subTab === 'inbox' ? inboxThreads : requestThreads;
-  const searchedList = useMemo(() => {
-    const query = inboxSearch.trim().toLowerCase().replace(/^@/, '');
-    if (!query) return visibleList;
-    return visibleList.filter((t) => {
-      const handle = (t.partner?.username ?? '').toLowerCase();
-      const preview = (t.lastMessage?.content ?? '').toLowerCase();
-      return handle.includes(query) || preview.includes(query);
-    });
-  }, [inboxSearch, visibleList]);
+  const peerCandidates = useMemo<InboxPeerCandidate[]>(
+    () =>
+      Object.values(profilesById)
+        .filter((p) => p && p.id !== currentUserId && !blockedSet.has(p.id))
+        .map((p) => ({
+          id: p.id,
+          username: p.username,
+          avatarUrl: p.avatar_url,
+          avatarIcon: p.avatar_icon,
+          presence: p.presence,
+          bio: p.bio,
+        })),
+    [blockedSet, currentUserId, profilesById]
+  );
+
+  const selectedConversationId = selectedPartnerId
+    ? buildConversationId(currentUserId, selectedPartnerId)
+    : null;
+
+  const chatExp = useChatExperience({
+    currentUserId,
+    threads: rawInboxItems,
+    users: peerCandidates,
+    blockedUserIds: blockedSet,
+    activeConversationId: selectedConversationId,
+    isLocalPreview,
+    onBlockPeer: onUserBlocked,
+    onNotify,
+  });
+
+  if (pendingInitialFolder) {
+    setPendingInitialFolder(null);
+    chatExp.setInboxFolder(pendingInitialFolder);
+  }
+
+  const folderFallbackList =
+    chatExp.inboxFolder === 'active'
+      ? chatExp.activeThreads
+      : chatExp.restrictedThreads;
 
   const activePartnerId =
     selectedPartnerId && !blockedSet.has(selectedPartnerId)
       ? selectedPartnerId
-      : visibleList[0]?.partnerId ?? null;
+      : folderFallbackList[0]?.partnerId ?? null;
+
+  const activeConversationId = activePartnerId
+    ? buildConversationId(currentUserId, activePartnerId)
+    : null;
+  const activeChatTheme = chatExp.getChatTheme(activeConversationId);
+  const activePreference = activeConversationId
+    ? chatExp.getThreadPreference(activeConversationId)
+    : null;
+  const activePartnerLocked = activeConversationId
+    ? chatExp.isConversationLockedForSession(activeConversationId)
+    : false;
+
+  const longPressThread = useMemo(() => {
+    if (!longPressTargetId) return null;
+    const allMerged = [...chatExp.activeThreads, ...chatExp.restrictedThreads];
+    return (
+      allMerged.find((item) => item.conversationId === longPressTargetId) ??
+      null
+    );
+  }, [chatExp.activeThreads, chatExp.restrictedThreads, longPressTargetId]);
 
   const activeThread =
     threads.find((t) => t.partnerId === activePartnerId) ?? null;
@@ -686,7 +769,7 @@ export default function MessagesView({
         : m
     );
     onMessagesUpdated(updated);
-    setSubTab('inbox');
+    chatExp.setInboxFolder('active');
     setSelectedPartnerId(thread.partnerId);
 
     if (!isLocalPreview && incomingIds.length > 0) {
@@ -753,317 +836,128 @@ export default function MessagesView({
   return (
     <section className="flex h-[calc(100dvh-5rem)] w-full flex-col overflow-hidden bg-[var(--surface)] text-[var(--text)] md:h-[calc(100dvh-9.5rem)] md:min-h-[540px] md:max-h-[780px] md:rounded-2xl md:border md:border-[var(--border)] md:bg-[var(--surface)] md:shadow-xs">
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_1fr]">
-        {/* Left Pane: Full-Screen Instagram-style Inbox / Requests */}
-        <div
-          data-pushed={mobileShowThread || undefined}
+        {/* Left Pane: Borderless OLED Chat Inbox + Top User Search */}
+        <BorderlessChatInbox
+          currentUsername={currentUsername}
+          folder={chatExp.inboxFolder}
+          onFolderChange={(nextFolder) => {
+            chatExp.setInboxFolder(nextFolder);
+            const list =
+              nextFolder === 'active'
+                ? chatExp.activeThreads
+                : chatExp.restrictedThreads;
+            setSelectedPartnerId(list[0]?.partnerId ?? null);
+          }}
+          activeCount={chatExp.activeThreads.length}
+          restrictedCount={chatExp.restrictedThreads.length}
+          threads={chatExp.visibleThreads}
+          matchedUsers={chatExp.matchedUsers}
+          searchValue={chatExp.searchInput}
+          onSearchChange={chatExp.setSearchInput}
+          onClearSearch={chatExp.clearSearch}
+          onSelectThread={(item) => {
+            chatExp.clearMarkedUnread(item.conversationId);
+            setSelectedPartnerId(item.partnerId);
+            setMobileShowThread(true);
+            setGifPickerOpen(false);
+          }}
+          onSelectUser={(candidate) => {
+            const convId = buildConversationId(currentUserId, candidate.id);
+            chatExp.restoreDeletedChat(convId);
+            chatExp.clearSearch();
+            setSelectedPartnerId(candidate.id);
+            setMobileShowThread(true);
+            setGifPickerOpen(false);
+          }}
+          onOpenLongPressMenu={(item) =>
+            setLongPressTargetId(item.conversationId)
+          }
+          isConversationLockedForSession={
+            chatExp.isConversationLockedForSession
+          }
+          onUnlockConversation={chatExp.unlockConversationForSession}
+          onFindFriends={onFindFriends}
+          nowMs={nowMs}
+          mobilePushed={mobileShowThread}
           inert={!wide && mobileShowThread}
-          className="cc-inbox flex min-h-0 flex-col overflow-hidden md:border-r md:border-[var(--border)]"
-        >
-          <div className="shrink-0 border-b border-[var(--border)] bg-transparent px-4 pt-[env(safe-area-inset-top)]">
-            <div className="flex items-center justify-between gap-2 pb-2.5 pt-3">
-              <h1 className="truncate text-xl font-extrabold tracking-tight text-[var(--text)]">
-                @{currentUsername}
-              </h1>
-            </div>
-
-            {/* Dark rounded pill search bar */}
-            <div className="relative mb-3">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-              <input
-                type="search"
-                value={inboxSearch}
-                onChange={(e) => setInboxSearch(e.target.value)}
-                placeholder="Search messages..."
-                aria-label="Search messages"
-                className="min-h-[42px] w-full rounded-full border border-[var(--border)] bg-[var(--surface-2)] pl-10 pr-4 text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none transition focus:border-[var(--accent)] sm:text-sm"
-              />
-            </div>
-
-            {/* Clean underline Inbox | Requests tabs */}
-            <div
-              role="tablist"
-              aria-label="Direct message folders"
-              className="flex items-center gap-6"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subTab === 'inbox'}
-                onClick={() => {
-                  setSubTab('inbox');
-                  setSelectedPartnerId(inboxThreads[0]?.partnerId ?? null);
-                }}
-                className={`relative min-h-[40px] pb-0.5 text-sm font-bold transition cursor-pointer ${
-                  subTab === 'inbox'
-                    ? 'text-[var(--text)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                Inbox ({inboxThreads.length})
-                {subTab === 'inbox' && (
-                  <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--text)]" />
-                )}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subTab === 'requests'}
-                onClick={() => {
-                  setSubTab('requests');
-                  setSelectedPartnerId(requestThreads[0]?.partnerId ?? null);
-                }}
-                className={`relative min-h-[40px] pb-0.5 text-sm font-bold transition cursor-pointer ${
-                  subTab === 'requests'
-                    ? 'text-[var(--text)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                Requests ({requestThreads.length})
-                {subTab === 'requests' && (
-                  <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--text)]" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          <div key={subTab} className="cc-tab flex-1 overflow-y-auto divide-y divide-[var(--border)] bg-transparent">
-            {searchedList.length === 0 ? (
-              <div className="space-y-2 p-6 text-center">
-                <MessageCircle className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
-                <p className="text-sm font-bold text-[var(--text)]">
-                  {inboxSearch.trim()
-                    ? 'No conversations found'
-                    : subTab === 'inbox'
-                      ? 'Your Inbox is empty'
-                      : 'No pending Message Requests'}
-                </p>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {inboxSearch.trim()
-                    ? 'Try a different @username or keyword.'
-                    : subTab === 'inbox'
-                      ? 'Tap Message on any member in Discover People to start chatting.'
-                      : "Messages from people you don't follow appear here first."}
-                </p>
-                {!inboxSearch.trim() && subTab === 'inbox' && onFindFriends && (
-                  <button
-                    type="button"
-                    onClick={onFindFriends}
-                    className="mt-1 inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
-                  >
-                    <Users className="h-3.5 w-3.5" />
-                    <span>Discover People</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              searchedList.map((t) => {
-                const handle = t.partner?.username || 'member';
-                const active = t.partnerId === activePartnerId;
-                const presenceOpt =
-                  PRESENCE_OPTIONS.find((p) => p.id === t.partner?.presence) ??
-                  PRESENCE_OPTIONS[2];
-                const previewText =
-                  t.lastMessage?.media_type === 'image/gif'
-                    ? t.lastMessage.content || 'GIF'
-                    : t.lastMessage?.content ||
-                      (t.lastMessage?.media_url
-                        ? 'Sent an attachment'
-                        : 'Start conversation');
-
-                return (
-                  <button
-                    key={t.partnerId}
-                    type="button"
-                    onClick={() => {
-                      setSelectedPartnerId(t.partnerId);
-                      setMobileShowThread(true);
-                      setGifPickerOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 px-4 py-3 text-left transition cursor-pointer ${
-                      active
-                        ? 'bg-[var(--accent-soft)]/60'
-                        : 'hover:bg-[var(--surface-2)]/70'
-                    }`}
-                  >
-                    <span className="relative shrink-0">
-                      <UserAvatar
-                        avatarUrl={t.partner?.avatar_url}
-                        avatarIcon={t.partner?.avatar_icon}
-                        username={handle}
-                        size="3xl"
-                      />
-                      <span
-                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full ring-2 ring-[var(--bg)] md:ring-[var(--surface)] ${presenceOpt.dotClass}`}
-                      />
-                    </span>
-
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-extrabold text-[var(--text)]">
-                        @{handle}
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
-                        {previewText}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      {t.lastMessage && (
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          {formatRelativeTime(t.lastMessage.created_at, nowMs)}
-                        </span>
-                      )}
-                      <div className="flex items-center gap-1.5">
-                        {mutedPartners.has(t.partnerId) && (
-                          <BellOff
-                            aria-label="Muted"
-                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
-                          />
-                        )}
-                        {t.unreadCount > 0 && (
-                          <span
-                            aria-label={`${t.unreadCount} unread`}
-                            className="h-2.5 w-2.5 rounded-full bg-blue-500"
-                          />
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
+        />
 
         {/* Right Pane: Full-Screen Active Conversation Thread */}
         <Motion kind="screen">{(mobileShowThread || wide) && (
-        <div className="cc-panel cc-thread fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-[var(--bg)] md:static md:z-auto md:h-auto md:bg-transparent">
-          {!activePartnerId || !activeThread ? (
+        <div
+          data-chat-theme={activeChatTheme.id}
+          style={activeChatTheme.backdropStyle}
+          className="cc-panel cc-thread fixed inset-0 z-50 flex h-[100dvh] min-w-0 flex-col bg-[var(--bg)] md:static md:z-auto md:h-auto md:border-l md:border-[var(--border)] md:bg-transparent"
+        >
+          {!activePartnerId || !activeThread || activePartnerLocked ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center space-y-2.5">
-              <MessageCircle className="h-9 w-9 text-[var(--accent-text)]" />
-              <p className="text-sm font-bold text-[var(--text)]">
-                Select a conversation
-              </p>
-              <p className="max-w-xs text-xs text-[var(--text-muted)]">
-                Mutual followers and accepted chats unlock photos, files, voice
-                notes, and calls. Messages from people you don&apos;t follow
-                land safely in Requests until you accept.
-              </p>
-              {onFindFriends && (
-                <button
-                  type="button"
-                  onClick={onFindFriends}
-                  className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-4 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  <span>Discover People</span>
-                </button>
+              {activePartnerLocked && activeConversationId ? (
+                <>
+                  <Lock className="h-9 w-9 text-[var(--text)]" />
+                  <p className="text-sm font-bold text-[var(--text)]">
+                    Locked chat
+                  </p>
+                  <p className="max-w-xs text-xs text-[var(--text-muted)]">
+                    Unlock this conversation to view messages with @
+                    {activePartner?.username || 'member'}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      chatExp.unlockConversationForSession(activeConversationId)
+                    }
+                    className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--text)] px-4 text-xs font-bold text-[var(--bg)] cursor-pointer"
+                  >
+                    Unlock Chat
+                  </button>
+                </>
+              ) : (
+                <>
+                  <MessageCircle className="h-9 w-9 text-[var(--accent-text)]" />
+                  <p className="text-sm font-bold text-[var(--text)]">
+                    Select a conversation
+                  </p>
+                  <p className="max-w-xs text-xs text-[var(--text-muted)]">
+                    Mutual followers and accepted chats unlock photos, files,
+                    voice notes, and calls. Messages from people you don&apos;t
+                    follow land safely in Requests until you accept.
+                  </p>
+                  {onFindFriends && (
+                    <button
+                      type="button"
+                      onClick={onFindFriends}
+                      className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-4 text-xs font-bold text-[var(--accent-text)] hover:opacity-90 cursor-pointer"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>Discover People</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           ) : (
             <>
-              {/* Sticky Thread Header */}
-              <div className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-2.5 pt-[env(safe-area-inset-top)] backdrop-blur-xs md:px-4">
-                <div className="flex min-w-0 items-center gap-2">
-                  <button
-                    type="button"
-                    aria-label="Back to conversations"
-                    onClick={() => {
-                      setMobileShowThread(false);
-                      setGifPickerOpen(false);
-                    }}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text)] transition hover:bg-[var(--surface-2)] md:hidden cursor-pointer"
-                  >
-                    <ArrowLeft className="h-5 w-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      activePartner && onOpenUserPopup?.(activePartner.id)
-                    }
-                    className="flex min-w-0 items-center gap-2.5 text-left cursor-pointer"
-                  >
-                    <span className="relative shrink-0">
-                      <UserAvatar
-                        avatarUrl={activePartner?.avatar_url}
-                        avatarIcon={activePartner?.avatar_icon}
-                        username={activePartner?.username}
-                        size="md"
-                      />
-                      <span
-                        className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--bg)] md:ring-[var(--surface)] ${
-                          (PRESENCE_OPTIONS.find(
-                            (p) => p.id === activePartner?.presence
-                          ) ?? PRESENCE_OPTIONS[2]).dotClass
-                        }`}
-                      />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-extrabold text-[var(--text)]">
-                        @{activePartner?.username || 'member'}
-                      </p>
-                      <p
-                        className={`truncate text-[11px] ${
-                          activePartner?.presence === 'online'
-                            ? 'font-semibold text-emerald-400'
-                            : 'text-[var(--text-muted)]'
-                        }`}
-                      >
-                        {activePartner?.presence === 'online'
-                          ? 'Active now'
-                          : activePartner?.presence
-                            ? activePartner.presence.charAt(0).toUpperCase() +
-                              activePartner.presence.slice(1)
-                            : 'Offline'}
-                      </p>
-                    </div>
-                  </button>
-                </div>
-
-                {/* Right-aligned Call, Video, Info (i) */}
-                <div className="flex shrink-0 items-center gap-1">
-                  {canSendRichMedia && activePartner && (
-                    <>
-                      <button
-                        type="button"
-                        aria-label="Start voice call"
-                        title="Call"
-                        onClick={() => startPartnerCall(activePartner, 'voice')}
-                        className="inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
-                      >
-                        <Phone className="h-4 w-4" />
-                        <span className="hidden sm:inline">Call</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-label="Start video call"
-                        title="Video"
-                        onClick={() => startPartnerCall(activePartner, 'video')}
-                        className="inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
-                      >
-                        <Video className="h-4 w-4" />
-                        <span className="hidden sm:inline">Video</span>
-                      </button>
-                    </>
-                  )}
-
-                  {activePartner && (
-                    <button
-                      type="button"
-                      aria-label="Conversation details"
-                      title="Info"
-                      onClick={() => {
-                        setThreadSearch('');
-                        setDetailsOpen(true);
-                      }}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
-                    >
-                      <Info className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
+              <CleanChatHeader
+                username={activePartner?.username || 'member'}
+                avatarUrl={activePartner?.avatar_url}
+                avatarIcon={activePartner?.avatar_icon}
+                presence={activePartner?.presence}
+                label={activePreference?.label}
+                canCall={Boolean(canSendRichMedia && activePartner)}
+                onBack={() => {
+                  setMobileShowThread(false);
+                  setGifPickerOpen(false);
+                }}
+                onOpenProfile={() =>
+                  activePartner && onOpenUserPopup?.(activePartner.id)
+                }
+                onVoiceCall={() =>
+                  activePartner && startPartnerCall(activePartner, 'voice')
+                }
+                onVideoCall={() =>
+                  activePartner && startPartnerCall(activePartner, 'video')
+                }
+              />
 
               {/* Incoming Request Context Pill */}
               {activeThread.isIncomingRequest && (
@@ -1122,6 +1016,20 @@ export default function MessagesView({
                           mine ? 'items-end' : 'items-start'
                         }`}
                       >
+                        <MessageReactionLayer
+                          messageId={m.id}
+                          align={mine ? 'right' : 'left'}
+                          reactions={chatExp.getMessageReactions(m.id)}
+                          onToggleReaction={(emoji) => {
+                            if (activeConversationId) {
+                              chatExp.toggleMessageReaction(
+                                activeConversationId,
+                                m.id,
+                                emoji
+                              );
+                            }
+                          }}
+                        >
                         {m.content && (
                           <div
                             className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm ${bubbleTone}`}
@@ -1194,6 +1102,7 @@ export default function MessagesView({
                               )}
                           </div>
                         )}
+                        </MessageReactionLayer>
 
                         <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
                           <button
@@ -1651,6 +1560,34 @@ export default function MessagesView({
           </div>
         </div>
       )}</Motion>
+
+      <ChatLongPressMenu
+        open={Boolean(longPressThread)}
+        thread={longPressThread}
+        onClose={() => setLongPressTargetId(null)}
+        onTogglePin={chatExp.togglePin}
+        onToggleMute={chatExp.toggleMute}
+        onToggleMarkUnread={chatExp.toggleMarkUnread}
+        onSelectTheme={chatExp.setChatTheme}
+        onSelectLabel={chatExp.setChatLabel}
+        onToggleRestrict={chatExp.toggleRestrict}
+        onToggleLockChat={chatExp.toggleLockChat}
+        onConfirmBlock={(conversationId, partner) => {
+          chatExp.toggleBlockChat(conversationId, partner);
+          if (selectedPartnerId === partner.id) {
+            setSelectedPartnerId(null);
+            setMobileShowThread(false);
+          }
+        }}
+        onConfirmDelete={(conversationId) => {
+          const wasActive = conversationId === activeConversationId;
+          chatExp.softDeleteChat(conversationId);
+          if (wasActive) {
+            setSelectedPartnerId(null);
+            setMobileShowThread(false);
+          }
+        }}
+      />
 
     </section>
   );
