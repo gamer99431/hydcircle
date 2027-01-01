@@ -37,6 +37,7 @@ import CitySwitcherModal from '@/components/CitySwitcherModal';
 import NotificationsPage from '@/components/NotificationsPage';
 import {
   countCityOnlineUsers,
+  filterStoriesForFeed,
   inCity,
   inFeed,
   joinedCities,
@@ -59,6 +60,7 @@ import {
   toMatureProfileFields,
 } from '@/features/circles-create-mature';
 import { HomeSearchOverlay } from '@/features/home-search';
+import { useStoryRings } from '@/features/story-rings';
 import {
   LiveThemeCanvas,
   LiveThemeProvider,
@@ -1320,6 +1322,61 @@ function HydCircleAppShell({
     );
   }, [acceptedFollowingIds, blockedSet, posts, user.id]);
 
+  const forYouStories = useMemo(
+    () =>
+      filterStoriesForFeed({
+        stories,
+        tabVisibility: 'public',
+        activeCity,
+        currentUserId: profile.id,
+        acceptedFollowingIds,
+        profilesById,
+        blockedIds: blockedSet,
+        nowMs,
+      }),
+    [
+      acceptedFollowingIds,
+      activeCity,
+      blockedSet,
+      nowMs,
+      profile.id,
+      profilesById,
+      stories,
+    ]
+  );
+
+  const followingStories = useMemo(
+    () =>
+      filterStoriesForFeed({
+        stories,
+        tabVisibility: 'followers',
+        activeCity,
+        currentUserId: profile.id,
+        acceptedFollowingIds,
+        profilesById,
+        blockedIds: blockedSet,
+        nowMs,
+      }),
+    [
+      acceptedFollowingIds,
+      activeCity,
+      blockedSet,
+      nowMs,
+      profile.id,
+      profilesById,
+      stories,
+    ]
+  );
+
+  const storyRingsState = useStoryRings<Story>({
+    currentUserId: profile.id,
+    forYouStories,
+    followingStories,
+    authorsById: profilesById,
+    currentUserProfile: profile,
+    isLocalPreview,
+  });
+
   if (profile.is_suspended) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]">
@@ -1671,6 +1728,13 @@ function HydCircleAppShell({
           <MomentsBar
             stories={stories}
             storyLikes={storyLikes}
+            storyRings={
+              activeTab === 'private'
+                ? storyRingsState.followingRings
+                : storyRingsState.forYouRings
+            }
+            onStoryView={storyRingsState.markStoryViewed}
+            onAuthorStoriesViewed={storyRingsState.markUserStoriesViewed}
             key={`${activeCity}:${activeTab}`}
             activeCity={activeCity}
             acceptedFollowingIds={acceptedFollowingIds}

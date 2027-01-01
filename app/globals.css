@@ -43,6 +43,9 @@
   --danger: #dc2626;
   --success: #047857;
   --warning: #b45309;
+
+  --story-ring-gap: #ffffff;
+  --story-ring-seen: #d4d4d8;
 }
 
 /* Dark Mode — Black & White (Instagram-style near-black) */
@@ -73,6 +76,9 @@
   --danger: #f87171;
   --success: #34d399;
   --warning: #fbbf24;
+
+  --story-ring-gap: #000000;
+  --story-ring-seen: #3f3f46;
 }
 
 /* Optional accent palettes (light) — surfaces stay white & black */

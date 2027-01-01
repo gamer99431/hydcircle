@@ -21,7 +21,6 @@ import {
   Infinity as InfinityIcon,
   Loader2,
   Lock,
-  Plus,
   RefreshCw,
   Settings,
   Sparkles,
@@ -35,6 +34,11 @@ import {
   ZapOff,
 } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
+import {
+  CircularStoryStrip,
+  useStoryRings,
+  type StoryRingUser,
+} from '@/features/story-rings';
 import { formatRelativeTime } from '@/lib/feed-utils';
 import {
   isSafePersistedMediaUrl,
@@ -61,6 +65,9 @@ interface MomentsBarProps {
   activeCity?: string;
   stories: Story[];
   storyLikes?: readonly StoryLike[];
+  storyRings?: readonly StoryRingUser<Story>[];
+  onStoryView?: (storyId: string) => void;
+  onAuthorStoriesViewed?: (storyIds: readonly string[]) => void;
   visibility?: StoryVisibility;
   openCreatorRequest?: { id: string; audience?: StoryVisibility } | null;
   onOpenCreatorRequestHandled?: () => void;
@@ -328,6 +335,9 @@ export default function MomentsBar({
   activeCity = DEFAULT_CITY,
   stories,
   storyLikes = [],
+  storyRings,
+  onStoryView,
+  onAuthorStoriesViewed,
   visibility = 'public',
   openCreatorRequest = null,
   onOpenCreatorRequestHandled,
@@ -357,6 +367,7 @@ export default function MomentsBar({
   const previewObjectUrlRef = useRef<string | null>(null);
   const lastTapAtRef = useRef<number>(0);
   const lastFlipAtRef = useRef<number>(0);
+  const viewerAuthorQueueRef = useRef<string[] | null>(null);
 
   const isPrivateTray = visibility === 'followers';
 
@@ -522,10 +533,71 @@ export default function MomentsBar({
     active: createOpen && settingsOpen,
     onClose: () => setSettingsOpen(false),
   });
+  // Active non-expired stories matching THIS feed's visibility (public vs followers-only)
+  const activeStories = useMemo(
+    () =>
+      filterStoriesForFeed({
+        stories,
+        tabVisibility: visibility,
+        activeCity,
+        currentUserId,
+        acceptedFollowingIds,
+        profilesById,
+        blockedIds,
+        nowMs,
+      }),
+    [
+      acceptedFollowingIds,
+      activeCity,
+      blockedIds,
+      currentUserId,
+      nowMs,
+      profilesById,
+      stories,
+      visibility,
+    ]
+  );
+
+  const currentUserProfileFallback = useMemo(
+    () => ({
+      username: currentUsername,
+      avatar_url: currentUserAvatarUrl,
+      avatar_icon: currentUserAvatarIcon,
+    }),
+    [currentUserAvatarIcon, currentUserAvatarUrl, currentUsername]
+  );
+
+  const internalStoryRings = useStoryRings<Story>({
+    currentUserId,
+    stories: activeStories,
+    authorsById: profilesById,
+    currentUserProfile: currentUserProfileFallback,
+    isLocalPreview,
+  });
+
+  const resolvedRings = storyRings ?? internalStoryRings.rings;
+  const markStoryViewedFn = onStoryView ?? internalStoryRings.markStoryViewed;
+  const markAuthorStoriesViewedFn =
+    onAuthorStoriesViewed ?? internalStoryRings.markUserStoriesViewed;
+
+  const closeStoryViewer = useCallback(
+    (activeStoryId?: string | null) => {
+      if (activeStoryId) {
+        markStoryViewedFn(activeStoryId);
+      }
+      viewerAuthorQueueRef.current = null;
+      setLikersDrawerOpen(false);
+      setViewerAuthorId(null);
+      setViewerIndex(0);
+    },
+    [markStoryViewedFn]
+  );
+
   useAppBackLayer({
     kind: 'story-viewer',
     active: Boolean(viewerAuthorId),
     onClose: () => {
+      viewerAuthorQueueRef.current = null;
       setLikersDrawerOpen(false);
       setViewerAuthorId(null);
     },
@@ -740,31 +812,6 @@ export default function MomentsBar({
     }
   }
 
-  // Active non-expired stories matching THIS feed's visibility (public vs followers-only)
-  const activeStories = useMemo(
-    () =>
-      filterStoriesForFeed({
-        stories,
-        tabVisibility: visibility,
-        activeCity,
-        currentUserId,
-        acceptedFollowingIds,
-        profilesById,
-        blockedIds,
-        nowMs,
-      }),
-    [
-      acceptedFollowingIds,
-      activeCity,
-      blockedIds,
-      currentUserId,
-      nowMs,
-      profilesById,
-      stories,
-      visibility,
-    ]
-  );
-
   const storiesByAuthor = useMemo(() => {
     const map = new Map<string, Story[]>();
     for (const s of activeStories) {
@@ -775,22 +822,21 @@ export default function MomentsBar({
     return map;
   }, [activeStories]);
 
-  const orderedAuthorIds = useMemo(() => {
-    const ids = Array.from(storiesByAuthor.keys());
-    ids.sort((a, b) => {
-      if (a === currentUserId) return -1;
-      if (b === currentUserId) return 1;
-      const lastA = storiesByAuthor.get(a)?.slice(-1)[0]?.created_at ?? '';
-      const lastB = storiesByAuthor.get(b)?.slice(-1)[0]?.created_at ?? '';
-      return Date.parse(lastB) - Date.parse(lastA);
-    });
-    return ids;
-  }, [currentUserId, storiesByAuthor]);
+  const orderedAuthorIds = useMemo(
+    () => resolvedRings.filter((r) => r.hasActiveStories).map((r) => r.authorId),
+    [resolvedRings]
+  );
 
   const viewerStories = viewerAuthorId
     ? storiesByAuthor.get(viewerAuthorId) ?? []
     : [];
   const currentStory = viewerStories[viewerIndex] ?? null;
+
+  // Record the currently displayed story as viewed immediately for instant ring sync.
+  useEffect(() => {
+    if (!viewerAuthorId || !currentStory?.id) return;
+    markStoryViewedFn(currentStory.id);
+  }, [currentStory?.id, markStoryViewedFn, viewerAuthorId]);
 
   const advanceViewer = useCallback(() => {
     if (!viewerAuthorId) return;
@@ -799,15 +845,26 @@ export default function MomentsBar({
       setViewerIndex((prev) => prev + 1);
       return;
     }
-    const authorPos = orderedAuthorIds.indexOf(viewerAuthorId);
-    if (authorPos >= 0 && authorPos + 1 < orderedAuthorIds.length) {
-      setViewerAuthorId(orderedAuthorIds[authorPos + 1]);
+    if (list.length > 0) {
+      markAuthorStoriesViewedFn(list.map((s) => s.id));
+    }
+    const queue = viewerAuthorQueueRef.current ?? orderedAuthorIds;
+    const authorPos = queue.indexOf(viewerAuthorId);
+    if (authorPos >= 0 && authorPos + 1 < queue.length) {
+      setViewerAuthorId(queue[authorPos + 1]);
       setViewerIndex(0);
     } else {
+      viewerAuthorQueueRef.current = null;
       setViewerAuthorId(null);
       setViewerIndex(0);
     }
-  }, [orderedAuthorIds, storiesByAuthor, viewerAuthorId, viewerIndex]);
+  }, [
+    markAuthorStoriesViewedFn,
+    orderedAuthorIds,
+    storiesByAuthor,
+    viewerAuthorId,
+    viewerIndex,
+  ]);
 
   function stepViewerBack() {
     if (!viewerAuthorId) return;
@@ -815,13 +872,29 @@ export default function MomentsBar({
       setViewerIndex((prev) => prev - 1);
       return;
     }
-    const authorPos = orderedAuthorIds.indexOf(viewerAuthorId);
+    const queue = viewerAuthorQueueRef.current ?? orderedAuthorIds;
+    const authorPos = queue.indexOf(viewerAuthorId);
     if (authorPos > 0) {
-      const prevAuthor = orderedAuthorIds[authorPos - 1];
+      const prevAuthor = queue[authorPos - 1];
       const prevList = storiesByAuthor.get(prevAuthor) ?? [];
       setViewerAuthorId(prevAuthor);
       setViewerIndex(Math.max(0, prevList.length - 1));
     }
+  }
+
+  function handleSelectStoryRing(ring: StoryRingUser<Story>) {
+    if (!ring.hasActiveStories) {
+      openStoryCreator('picker');
+      return;
+    }
+    viewerAuthorQueueRef.current = resolvedRings
+      .filter((item) => item.hasActiveStories)
+      .map((item) => item.authorId);
+    setViewerAuthorId(ring.authorId);
+    setViewerIndex(ring.firstUnseenIndex);
+    setConfirmDeleteStoryId(null);
+    setReportOpenForId(null);
+    setLikersDrawerOpen(false);
   }
 
   // Open specific story when requested from Notifications
@@ -835,6 +908,7 @@ export default function MomentsBar({
       list.findIndex((item) => item.id === match.id)
     );
     const timer = window.setTimeout(() => {
+      viewerAuthorQueueRef.current = orderedAuthorIds;
       setViewerAuthorId(match.author_id);
       setViewerIndex(idx);
       setConfirmDeleteStoryId(null);
@@ -847,6 +921,7 @@ export default function MomentsBar({
     activeStories,
     onOpenStoryRequestHandled,
     openStoryRequest,
+    orderedAuthorIds,
     storiesByAuthor,
   ]);
 
@@ -1350,8 +1425,6 @@ export default function MomentsBar({
     onToggleStoryLike(currentStory);
   }
 
-  const myActiveStories = storiesByAuthor.get(currentUserId) ?? [];
-  const otherAuthorIds = orderedAuthorIds.filter((id) => id !== currentUserId);
   const progressRatio =
     recordingMaxSec > 0
       ? Math.min(1, Math.max(0, (recordingMaxSec - secondsLeft) / recordingMaxSec))
@@ -1368,7 +1441,7 @@ export default function MomentsBar({
         className="hidden"
       />
 
-      {/* Option G Vertical Rounded 24h Story Preview Cards */}
+      {/* Pure Circular Touch-Swipe 24h Stories Strip (Zero Boxes, Zero Scrollbar) */}
       <section
         aria-label={
           isPrivateTray ? '24h Followers-Only Stories' : '24h Public Stories'
@@ -1387,188 +1460,14 @@ export default function MomentsBar({
           </div>
         )}
 
-        <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
-          {/* "Your Story" Vertical Preview Card */}
-          <div className="relative h-[124px] w-[86px] shrink-0 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--accent)]">
-            <button
-              type="button"
-              aria-label={
-                myActiveStories.length > 0
-                  ? 'View your active story'
-                  : 'Add to your story'
-              }
-              onClick={() => {
-                if (myActiveStories.length > 0) {
-                  setViewerAuthorId(currentUserId);
-                  setViewerIndex(0);
-                  setConfirmDeleteStoryId(null);
-                  setReportOpenForId(null);
-                } else {
-                  openStoryCreator('picker');
-                }
-              }}
-              className="relative flex h-full w-full flex-col items-center justify-between p-2 text-center cursor-pointer"
-            >
-              {/* Background preview if user has an active image story */}
-              {myActiveStories.length > 0 &&
-              myActiveStories[myActiveStories.length - 1]?.media_type ===
-                'image' ? (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={myActiveStories[myActiveStories.length - 1].media_url}
-                    alt="Your active story"
-                    className="absolute inset-0 h-full w-full object-cover opacity-75"
-                  />
-                  <span className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/15" />
-                </>
-              ) : (
-                <span className="absolute inset-0 bg-gradient-to-b from-[var(--surface-2)]/60 to-[var(--surface)]" />
-              )}
-
-              {/* Circular Avatar */}
-              <div className="relative z-10 mt-2.5">
-                <span
-                  className={`flex h-12 w-12 items-center justify-center rounded-full p-[2px] ${
-                    myActiveStories.length > 0
-                      ? ''
-                      : 'border border-dashed border-[var(--border)]'
-                  }`}
-                  style={
-                    myActiveStories.length > 0
-                      ? {
-                          background:
-                            'linear-gradient(135deg, var(--accent), var(--brand-end))',
-                        }
-                      : undefined
-                  }
-                >
-                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] text-lg">
-                    {currentUserAvatarUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={currentUserAvatarUrl}
-                        alt={`@${currentUsername}`}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <span>{currentUserAvatarIcon || '🦊'}</span>
-                    )}
-                  </span>
-                </span>
-              </div>
-
-              <span
-                className={`relative z-10 w-full truncate text-[11px] font-semibold ${
-                  myActiveStories.length > 0 &&
-                  myActiveStories[myActiveStories.length - 1]?.media_type ===
-                    'image'
-                    ? 'text-white drop-shadow-xs'
-                    : 'text-[var(--text)]'
-                }`}
-              >
-                Your Story
-              </span>
-            </button>
-
-            <button
-              type="button"
-              data-testid={`add-story-btn-${visibility}`}
-              aria-label="Add new story"
-              onClick={() => openStoryCreator('picker')}
-              className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-md ring-2 ring-[var(--surface)] transition hover:scale-110 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
-            </button>
-          </div>
-
-          {/* Friends / Community Vertical Story Preview Cards */}
-          {otherAuthorIds.map((authorId) => {
-            const author = profilesById[authorId];
-            const authorStories = storiesByAuthor.get(authorId) ?? [];
-            const handle = author?.username || 'member';
-            const latest = authorStories[authorStories.length - 1];
-
-            return (
-              <button
-                key={authorId}
-                type="button"
-                onClick={() => {
-                  setViewerAuthorId(authorId);
-                  setViewerIndex(0);
-                  setConfirmDeleteStoryId(null);
-                  setReportOpenForId(null);
-                }}
-                className="group relative flex h-[124px] w-[86px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 text-center transition hover:border-[var(--accent)] cursor-pointer"
-              >
-                {latest?.media_type === 'image' ? (
-                  <>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={latest.media_url}
-                      alt={`@${handle} story`}
-                      className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                    />
-                    <span className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/15" />
-                  </>
-                ) : (
-                  <span className="absolute inset-0 bg-gradient-to-b from-[var(--surface-2)]/60 to-[var(--surface)]" />
-                )}
-
-                {/* Upper-center circular avatar with gradient ring */}
-                <span
-                  className="relative z-10 mt-2.5 flex h-11 w-11 items-center justify-center rounded-full p-[2px] shadow-md transition group-hover:scale-105"
-                  style={{
-                    background:
-                      'linear-gradient(135deg, var(--accent), var(--brand-end))',
-                  }}
-                >
-                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] p-[1.5px]">
-                    <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] text-base">
-                      {author?.avatar_url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={author.avatar_url}
-                          alt={`@${handle}`}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <span>{author?.avatar_icon || '🦊'}</span>
-                      )}
-                    </span>
-                  </span>
-                </span>
-
-                <span
-                  className={`relative z-10 w-full truncate text-[11px] font-semibold ${
-                    latest?.media_type === 'image'
-                      ? 'text-white drop-shadow-xs'
-                      : 'text-[var(--text)]'
-                  }`}
-                >
-                  @{handle}
-                </span>
-              </button>
-            );
-          })}
-
-          {orderedAuthorIds.length === 0 && (
-            <button
-              type="button"
-              onClick={() => openStoryCreator('picker')}
-              className="flex h-[124px] min-w-[152px] shrink-0 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-3.5 text-center text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] cursor-pointer"
-            >
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-2)] text-[var(--text)]">
-                <Camera className="h-4 w-4" />
-              </span>
-              <span className="leading-snug">
-                {isPrivateTray
-                  ? 'Share first Followers story'
-                  : 'Add first 24h story'}
-              </span>
-            </button>
-          )}
-        </div>
+        <CircularStoryStrip
+          rings={resolvedRings}
+          onSelectRing={handleSelectStoryRing}
+          onAddStory={() => openStoryCreator('picker')}
+          ariaLabel={
+            isPrivateTray ? '24h Followers-Only Stories' : '24h Public Stories'
+          }
+        />
       </section>
 
       {/* ================================================================
@@ -2437,8 +2336,7 @@ export default function MomentsBar({
                     type="button"
                     onClick={() => {
                       const target = currentStory.author_id;
-                      setLikersDrawerOpen(false);
-                      setViewerAuthorId(null);
+                      closeStoryViewer(currentStory.id);
                       onOpenUserPopup(target);
                     }}
                     className="flex min-w-0 items-center gap-2.5 text-left cursor-pointer"
@@ -2540,10 +2438,7 @@ export default function MomentsBar({
                       type="button"
                       aria-label="Close story viewer"
                       data-testid="story-viewer-close"
-                      onClick={() => {
-                        setLikersDrawerOpen(false);
-                        setViewerAuthorId(null);
-                      }}
+                      onClick={() => closeStoryViewer(currentStory.id)}
                       className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/22 cursor-pointer"
                     >
                       <X className="h-5 w-5" />

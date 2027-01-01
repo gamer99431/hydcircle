@@ -2,20 +2,17 @@ export function StoriesSkeleton() {
   return (
     <div
       aria-hidden="true"
-      className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-xs"
+      className="flex items-start gap-3.5 overflow-x-auto no-scrollbar px-0.5 py-1"
     >
-      <div className="mb-3 flex items-center justify-between">
-        <div className="h-3.5 w-32 animate-pulse rounded-full bg-[var(--surface-2)]" />
-        <div className="h-7 w-22 animate-pulse rounded-xl bg-[var(--surface-2)]" />
-      </div>
-      <div className="flex items-center gap-3 overflow-hidden">
-        {[0, 1, 2, 3, 4].map((idx) => (
-          <div key={idx} className="flex w-16 shrink-0 flex-col items-center gap-1.5">
-            <div className="h-14 w-14 animate-pulse rounded-2xl bg-[var(--surface-2)]" />
-            <div className="h-2.5 w-12 animate-pulse rounded-full bg-[var(--surface-2)]" />
-          </div>
-        ))}
-      </div>
+      {[0, 1, 2, 3, 4].map((idx) => (
+        <div
+          key={idx}
+          className="flex w-[70px] shrink-0 flex-col items-center gap-1.5"
+        >
+          <div className="h-16 w-16 animate-pulse rounded-full bg-[var(--surface-2)]" />
+          <div className="h-2.5 w-12 animate-pulse rounded-full bg-[var(--surface-2)]" />
+        </div>
+      ))}
     </div>
   );
 }
