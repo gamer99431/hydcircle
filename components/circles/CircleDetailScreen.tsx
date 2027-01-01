@@ -147,6 +147,17 @@ export default function CircleDetailScreen({
     onClose: () => setConfirmCancelReqOpen(false),
   });
 
+  useEffect(() => {
+    if (!joinSheetOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !submittingAction) {
+        setJoinSheetOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [joinSheetOpen, submittingAction]);
+
   useLayoutEffect(() => {
     const field = composerRef.current;
     if (!field) return;

@@ -7,6 +7,7 @@ export type TaggedCircle = Pick<Circle, 'id' | 'name' | 'description'>;
 export interface MediaAttachment {
   file: File;
   type: 'image' | 'video';
+  durationSec?: number;
 }
 
 export interface ComposerState {
@@ -23,6 +24,7 @@ export interface ComposerSession {
   userId: string;
   city: string;
   preview: boolean;
+  showMatureContent?: boolean;
 }
 
 export interface FeedPost extends Post {

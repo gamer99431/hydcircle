@@ -461,6 +461,10 @@ export function validateCreateCircleInput(
   if (!categoriesResult.valid && categoriesResult.error) {
     fieldErrors.categories = categoriesResult.error;
   }
+  if (joinQuestion.length < 3 || joinQuestion.length > 240) {
+    fieldErrors.joinQuestion =
+      'Join question must be between 3 and 240 characters.';
+  }
 
   const errors = Object.values(fieldErrors).filter(
     (message): message is string => Boolean(message)

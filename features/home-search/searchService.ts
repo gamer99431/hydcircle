@@ -22,7 +22,6 @@ export const HOME_SEARCH_LIMIT = 12;
 
 const MAX_QUERY_LENGTH = 80;
 const EMPTY_RESULTS: HomeSearchResults = { users: [], circles: [] };
-const displayColumnCache = new WeakMap<object, Map<string, string | null>>();
 
 export function sanitizeSearchQuery(raw: string | null | undefined): string {
   return String(raw ?? '')
@@ -61,20 +60,6 @@ function createAbortError(): Error {
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw createAbortError();
-}
-
-function isMissingColumnError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const candidate = error as { code?: string; message?: string };
-  if (
-    candidate.code &&
-    ['42703', 'PGRST204', 'PGRST205'].includes(candidate.code)
-  ) {
-    return true;
-  }
-  return /column .* does not exist|schema cache|could not find|unknown column/i.test(
-    candidate.message ?? ''
-  );
 }
 
 function readString(
@@ -428,115 +413,8 @@ export function searchHomeInSnapshot(
   };
 }
 
-async function resolveDisplayColumn(
-  client: SupabaseClient,
-  table: string,
-  signal?: AbortSignal
-): Promise<string | null> {
-  const cacheKey = client as unknown as object;
-  let tableCache = displayColumnCache.get(cacheKey);
-  if (!tableCache) {
-    tableCache = new Map<string, string | null>();
-    displayColumnCache.set(cacheKey, tableCache);
-  }
-  if (tableCache.has(table)) return tableCache.get(table) ?? null;
-
-  for (const column of ['display_name', 'full_name']) {
-    let probe = client.from(table).select(column).limit(1);
-    if (signal) probe = probe.abortSignal(signal);
-    const { error } = await probe;
-    throwIfAborted(signal);
-    if (isAbortError(error)) throw error;
-    if (!error) {
-      tableCache.set(table, column);
-      return column;
-    }
-    if (!isMissingColumnError(error)) {
-      // Permission/transient errors should not permanently hide a real column.
-      continue;
-    }
-  }
-
-  tableCache.set(table, null);
-  return null;
-}
-
-async function runUserIlikeQuery(
-  client: SupabaseClient,
-  table: string,
-  column: string,
-  pattern: string,
-  options: HomeSearchServiceOptions,
-  signal: AbortSignal | undefined,
-  limit: number
-): Promise<{ rows: Record<string, unknown>[]; error: unknown }> {
-  let builder = client.from(table).select('*').ilike(column, pattern);
-  if (options.currentUserId) builder = builder.neq('id', options.currentUserId);
-  builder = builder.eq('is_suspended', false).limit(limit);
-  if (signal) builder = builder.abortSignal(signal);
-  const { data, error } = await builder;
-  throwIfAborted(signal);
-  if (isAbortError(error)) throw error;
-  if (error) return { rows: [], error };
-  return {
-    rows: (data ?? []) as unknown as Record<string, unknown>[],
-    error: null,
-  };
-}
-
-async function queryUsersFromTable(
-  client: SupabaseClient,
-  table: string,
-  query: string,
-  options: HomeSearchServiceOptions,
-  signal?: AbortSignal
-): Promise<Record<string, unknown>[] | null> {
-  const pattern = buildIlikePattern(query);
-  const limit = Math.max(
-    (options.limitPerSection ?? HOME_SEARCH_LIMIT) * 3,
-    30
-  );
-
-  const displayColumnPromise = resolveDisplayColumn(client, table, signal);
-  const usernameResult = await runUserIlikeQuery(
-    client,
-    table,
-    'username',
-    pattern,
-    options,
-    signal,
-    limit
-  );
-  const displayColumn = await displayColumnPromise;
-
-  if (usernameResult.error) return null;
-
-  const rowsById = new Map<string, Record<string, unknown>>();
-  for (const row of usernameResult.rows) {
-    const id = readString(row, ['id']);
-    if (id) rowsById.set(id, row);
-  }
-
-  if (displayColumn && displayColumn !== 'username') {
-    const displayResult = await runUserIlikeQuery(
-      client,
-      table,
-      displayColumn,
-      pattern,
-      options,
-      signal,
-      limit
-    );
-    if (!displayResult.error) {
-      for (const row of displayResult.rows) {
-        const id = readString(row, ['id']);
-        if (id && !rowsById.has(id)) rowsById.set(id, row);
-      }
-    }
-  }
-
-  return Array.from(rowsById.values());
-}
+const PUBLIC_PROFILE_SEARCH_COLUMNS =
+  'id,username,avatar_url,avatar_icon,bio,is_private,is_suspended,is_black_tick_verified,verified_at';
 
 async function searchUsersLive(
   client: SupabaseClient,
@@ -544,50 +422,37 @@ async function searchUsersLive(
   options: HomeSearchServiceOptions,
   signal?: AbortSignal
 ): Promise<SearchUserResult[]> {
-  const primaryRows = await queryUsersFromTable(
-    client,
-    'profiles',
-    query,
-    options,
-    signal
+  // Always query the non-PII `public_profiles` view so staff accounts never
+  // pull private `email`, `phone`, `dob`, or `full_name` fields during search,
+  // and never probe nonexistent `display_name` / `full_name` columns.
+  const pattern = buildIlikePattern(query);
+  const limit = Math.max(
+    (options.limitPerSection ?? HOME_SEARCH_LIMIT) * 3,
+    30
   );
-  const merged = new Map<string, SearchableProfile>();
-  for (const row of primaryRows ?? []) {
-    const id = readString(row, ['id']);
-    if (id) merged.set(id, row as unknown as SearchableProfile);
-  }
+  let builder = client
+    .from('public_profiles')
+    .select(PUBLIC_PROFILE_SEARCH_COLUMNS)
+    .ilike('username', pattern);
+  if (options.currentUserId) builder = builder.neq('id', options.currentUserId);
+  builder = builder.eq('is_suspended', false).limit(limit);
+  if (signal) builder = builder.abortSignal(signal);
 
-  let fallbackRows: Record<string, unknown>[] | null = null;
-  if (merged.size === 0) {
-    fallbackRows = await queryUsersFromTable(
-      client,
-      'public_profiles',
-      query,
-      options,
-      signal
-    );
-    for (const row of fallbackRows ?? []) {
-      const id = readString(row, ['id']);
-      if (id && !merged.has(id)) {
-        merged.set(id, row as unknown as SearchableProfile);
-      }
-    }
-  }
+  const { data, error } = await builder;
+  throwIfAborted(signal);
+  if (isAbortError(error)) throw error;
 
-  if (
-    primaryRows === null &&
-    fallbackRows === null &&
-    merged.size === 0 &&
-    options.profiles
-  ) {
-    return searchUsersInSnapshot(
-      options.profiles,
-      toSnapshotOptions(query, options)
-    );
+  if (error) {
+    return options.profiles
+      ? searchUsersInSnapshot(
+          options.profiles,
+          toSnapshotOptions(query, options)
+        )
+      : [];
   }
 
   return searchUsersInSnapshot(
-    Array.from(merged.values()),
+    (data ?? []) as unknown as SearchableProfile[],
     toSnapshotOptions(query, options)
   );
 }

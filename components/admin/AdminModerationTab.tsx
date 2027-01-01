@@ -116,12 +116,29 @@ export default function AdminModerationTab({
 
     if (removeTarget) {
       if (!isLocalPreview) {
-        if (report.target_type === 'post') {
-          await supabase.from('posts').delete().eq('id', report.target_id);
-        } else if (report.target_type === 'story') {
-          await supabase.from('stories').delete().eq('id', report.target_id);
-        } else if (report.target_type === 'comment') {
-          await supabase.from('comments').delete().eq('id', report.target_id);
+        const table =
+          report.target_type === 'post'
+            ? 'posts'
+            : report.target_type === 'story'
+              ? 'stories'
+              : report.target_type === 'comment'
+                ? 'comments'
+                : null;
+        if (table) {
+          const { data: deletedRows, error: deleteError } = await supabase
+            .from(table)
+            .delete()
+            .eq('id', report.target_id)
+            .select('id');
+          if (deleteError || !deletedRows || deletedRows.length === 0) {
+            setBusyId(null);
+            onNotify(
+              deleteError?.message ||
+                `Could not delete ${report.target_type}. It may already be removed or blocked by policy.`,
+              'error'
+            );
+            return;
+          }
         }
       }
 
@@ -192,10 +209,18 @@ export default function AdminModerationTab({
     if (!isLocalPreview) {
       const table =
         kind === 'post' ? 'posts' : kind === 'story' ? 'stories' : 'comments';
-      const { error } = await supabase.from(table).delete().eq('id', targetId);
-      if (error) {
+      const { data: deletedRows, error } = await supabase
+        .from(table)
+        .delete()
+        .eq('id', targetId)
+        .select('id');
+      if (error || !deletedRows || deletedRows.length === 0) {
         setBusyId(null);
-        onNotify(error.message, 'error');
+        onNotify(
+          error?.message ||
+            `Could not delete ${kind}. It may already be removed or blocked by policy.`,
+          'error'
+        );
         return;
       }
     }

@@ -1394,3 +1394,37 @@ describe('optimistic join/leave hook transitions and rollback', () => {
     expect(leftEvents).toEqual([{ circleId: 'c-open', userId: 'u1' }]);
   });
 });
+
+describe('multi-category Section 8 circle scoring', () => {
+  test('matches interest signals against secondary categories in circle.categories[]', () => {
+    const multiCategory = makeCircle({
+      id: 'c-multi',
+      name: 'Late Tech Talks',
+      category: 'Technology & AI' as DiscoveryCircle['category'],
+      categories: ['Technology & AI', 'Startups & Founders', 'Food & Chai'],
+      description: 'Weekly talks',
+      member_count: 50,
+    });
+    const unrelated = makeCircle({
+      id: 'c-other',
+      name: 'Morning Run Club',
+      category: 'Sports' as DiscoveryCircle['category'],
+      categories: ['Sports & Cricket'],
+      description: 'Running group',
+      member_count: 500,
+    });
+
+    const ranked = rankSuggestedCircles([unrelated, multiCategory], {
+      activeCity: 'hyderabad',
+      nowMs: NOW,
+      signals: [
+        makeSignal({
+          signal_type: 'like',
+          category: 'Startups & Founders',
+        }),
+      ],
+    });
+    expect(ranked[0]?.id).toBe('c-multi');
+    expect(ranked[0]?.matchedCategories).toEqual(['Startups & Founders']);
+  });
+});

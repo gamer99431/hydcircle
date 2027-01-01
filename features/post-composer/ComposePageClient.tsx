@@ -201,13 +201,13 @@ export function ComposePageClient() {
     async function load() {
       const params = new URLSearchParams(window.location.search);
       const preview = isPreviewShellAllowed(location.hostname, location.search);
-      let profile: Pick<typeof LOCAL_PREVIEW_PROFILE, 'id' | 'active_city'> = LOCAL_PREVIEW_PROFILE;
+      let profile: Pick<typeof LOCAL_PREVIEW_PROFILE, 'id' | 'active_city' | 'show_mature_content'> = LOCAL_PREVIEW_PROFILE;
       if (!preview) {
         const { data: { user } } = await supabase.auth.getUser();
         if (cancelled) return;
         if (!user) return router.replace('/signup?mode=login&next=%2Fcompose');
         const { data, error } = await supabase.from('profiles')
-          .select('id,active_city,is_suspended,profile_completed,username,interests')
+          .select('id,active_city,is_suspended,profile_completed,username,interests,show_mature_content')
           .eq('id', user.id).maybeSingle();
         if (cancelled) return;
         if (error) throw error;
@@ -217,7 +217,12 @@ export function ComposePageClient() {
       }
       const audience = params.get('audience');
       setInitial({
-        session: { preview, userId: profile.id, city: profile.active_city ?? DEFAULT_CITY },
+        session: {
+          preview,
+          userId: profile.id,
+          city: profile.active_city ?? DEFAULT_CITY,
+          showMatureContent: profile.show_mature_content === true,
+        },
         initialAudience: audience === 'following' || audience === 'both' ? audience : 'public',
         initialContent: params.get('prompt') ?? '',
       });

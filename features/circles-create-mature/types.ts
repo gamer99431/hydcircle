@@ -30,6 +30,7 @@ export interface CreateCircleFieldErrors {
   slug?: string;
   description?: string;
   categories?: string;
+  joinQuestion?: string;
   isMature?: string;
 }
 

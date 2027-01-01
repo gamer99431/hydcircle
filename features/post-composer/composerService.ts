@@ -18,11 +18,13 @@ export async function prepareMedia(files: File[]): Promise<MediaAttachment[]> {
     if (!video && !check.contentType.startsWith('image/')) {
       throw new Error('Choose a photo or video.');
     }
+    let durationSec: number | undefined;
     if (video) {
       const duration = validateVideoDuration(await probeVideoDurationSec(file));
       if (!duration.ok) throw new Error(duration.error);
+      durationSec = duration.durationSec;
     }
-    media.push({ file, type: video ? 'video' : 'image' });
+    media.push({ file, type: video ? 'video' : 'image', durationSec });
   }
   return media;
 }
@@ -77,7 +79,12 @@ export async function publishPost(draft: ComposerState, session: ComposerSession
     const media: PostMediaItem[] = [];
     for (const item of draft.media) {
       const { url, contentType } = await upload(item.file);
-      media.push({ type: item.type, url, mime_type: contentType });
+      media.push({
+        type: item.type,
+        url,
+        mime_type: contentType,
+        ...(item.durationSec !== undefined ? { duration_sec: item.durationSec } : {}),
+      });
     }
     const aspect = resolvePostFrameAspect(media);
     const content = draft.content.trim();
@@ -94,6 +101,7 @@ export async function publishPost(draft: ComposerState, session: ComposerSession
       payload: {
         voice_url: first ? voice?.url : undefined,
         gif_url: first || voice ? gif?.url : undefined,
+        duration_sec: first?.type === 'video' ? first.duration_sec : undefined,
       },
       hashtags: extractHashtags(content),
       mentions: extractMentions(content),

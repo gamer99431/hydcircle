@@ -31,6 +31,7 @@ import AdminAuditTab, {
 } from '@/components/admin/AdminAuditTab';
 import { DEFAULT_CHANNELS } from '@/lib/constants';
 import { formatRelativeTime, mergePosts } from '@/lib/feed-utils';
+import { isEffectivelyOnline } from '@/lib/presence';
 import {
   isPreviewShellAllowed,
   LOCAL_PREVIEW_PEERS,
@@ -410,9 +411,7 @@ export default function AdminPortalPage() {
 
   const kpis = useMemo(() => {
     const totalUsers = users.length;
-    const onlineNow = users.filter(
-      (u) => u.presence === 'online' && !u.is_suspended
-    ).length;
+    const onlineNow = users.filter((u) => isEffectivelyOnline(u, nowMs)).length;
     const suspendedUsers = users.filter((u) => u.is_suspended).length;
     const openReports = reports.filter((r) => r.status === 'open').length;
     const publicPosts = posts.filter((p) => p.visibility === 'public').length;
@@ -429,7 +428,15 @@ export default function AdminPortalPage() {
       activeChannels: channels.length,
       auditEvents: auditLogs.length,
     };
-  }, [auditLogs.length, channels.length, posts, reports, stories.length, users]);
+  }, [
+    auditLogs.length,
+    channels.length,
+    nowMs,
+    posts,
+    reports,
+    stories.length,
+    users,
+  ]);
 
   const backHref = fromSettings
     ? isLocalPreview

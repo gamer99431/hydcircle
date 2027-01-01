@@ -31,6 +31,7 @@ import {
   readRecentSearches,
   removeRecentSearch,
   sanitizeSearchQuery,
+  searchHome,
   searchHomeInSnapshot,
   useHomeSearch,
   writeRecentSearches,
@@ -800,5 +801,74 @@ describe('debounce and stale-response race guard', () => {
     expect(find('[data-testid="race-circles"]')?.textContent).toBe(
       'beta-circle'
     );
+  });
+});
+
+describe('live search privacy hardening', () => {
+  test('queries only public_profiles with explicit non-PII columns and never probes display_name/full_name', async () => {
+    const recorded: Array<{ table: string; columns: string; filters: string[] }> = [];
+    const mockClient = {
+      from(table: string) {
+        const entry = { table, columns: '', filters: [] as string[] };
+        recorded.push(entry);
+        const builder = {
+          select(columns: string) {
+            entry.columns = columns;
+            return builder;
+          },
+          ilike(column: string, pattern: string) {
+            entry.filters.push(`ilike:${column}:${pattern}`);
+            return builder;
+          },
+          eq(column: string, value: unknown) {
+            entry.filters.push(`eq:${column}:${String(value)}`);
+            return builder;
+          },
+          neq(column: string, value: unknown) {
+            entry.filters.push(`neq:${column}:${String(value)}`);
+            return builder;
+          },
+          limit() {
+            return builder;
+          },
+          abortSignal() {
+            return Promise.resolve({
+              data:
+                table === 'public_profiles'
+                  ? [
+                      {
+                        id: 'u-pub',
+                        username: 'ananya_ai',
+                        avatar_url: null,
+                        avatar_icon: 'A',
+                        is_private: false,
+                        is_suspended: false,
+                        is_black_tick_verified: true,
+                      },
+                    ]
+                  : [],
+              error: null,
+            });
+          },
+        };
+        return builder;
+      },
+    };
+
+    const result = await searchHome('ananya', {
+      client: mockClient as unknown as Parameters<typeof searchHome>[1] extends { client?: infer C } ? C : never,
+      activeCity: 'hyderabad',
+      currentUserId: 'staff-1',
+      signal: new AbortController().signal,
+    });
+
+    expect(result.users.map((u) => u.username)).toEqual(['ananya_ai']);
+    const profileQueries = recorded.filter(
+      (q) => q.table === 'profiles' || q.table === 'public_profiles'
+    );
+    expect(profileQueries).toHaveLength(1);
+    expect(profileQueries[0]?.table).toBe('public_profiles');
+    expect(profileQueries[0]?.columns).not.toBe('*');
+    expect(profileQueries[0]?.columns).not.toMatch(/email|phone|dob|full_name|display_name/);
   });
 });

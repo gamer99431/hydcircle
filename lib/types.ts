@@ -120,6 +120,7 @@ export interface PostMediaItem {
   type: 'image' | 'video';
   aspect?: PostMediaAspect;
   mime_type?: string;
+  duration_sec?: number;
 }
 
 export interface Post {

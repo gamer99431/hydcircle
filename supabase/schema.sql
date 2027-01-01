@@ -1212,18 +1212,18 @@ drop policy if exists "posts_select_visible" on public.posts;
 create policy "posts_select_visible"
   on public.posts for select
   using (
-    public.is_staff(auth.uid())
+    public.is_staff((select auth.uid()))
     or (
       visibility = 'public'
-      and (auth.uid() is null or not public.is_blocked(auth.uid(), author_id))
+      and ((select auth.uid()) is null or not public.is_blocked((select auth.uid()), author_id))
       and (
-        exists (select 1 from public.profiles pr where pr.id = author_id and pr.is_private = false)
-        or public.can_view_private_content(auth.uid(), author_id)
+        exists (select 1 from public.public_profiles pr where pr.id = author_id and pr.is_private = false)
+        or public.can_view_private_content((select auth.uid()), author_id)
       )
     )
     or (
       visibility = 'private'
-      and public.can_view_private_content(auth.uid(), author_id)
+      and public.can_view_private_content((select auth.uid()), author_id)
     )
   );
 
@@ -1433,19 +1433,19 @@ create policy "stories_select_public"
       (
         visibility = 'public'
         and (
-          public.is_staff(auth.uid())
+          public.is_staff((select auth.uid()))
           or (
-            not public.is_blocked(auth.uid(), author_id)
+            not public.is_blocked((select auth.uid()), author_id)
             and (
-              exists (select 1 from public.profiles pr where pr.id = author_id and pr.is_private = false)
-              or public.can_view_private_content(auth.uid(), author_id)
+              exists (select 1 from public.public_profiles pr where pr.id = author_id and pr.is_private = false)
+              or public.can_view_private_content((select auth.uid()), author_id)
             )
           )
         )
       )
       or (
         visibility = 'followers'
-        and public.can_view_private_content(auth.uid(), author_id)
+        and public.can_view_private_content((select auth.uid()), author_id)
       )
     )
   );
@@ -1508,19 +1508,19 @@ drop policy if exists "follows_select_visible" on public.follows;
 create policy "follows_select_visible"
   on public.follows for select
   using (
-    auth.uid() = follower_id
-    or auth.uid() = following_id
-    or public.is_staff(auth.uid())
+    (select auth.uid()) = follower_id
+    or (select auth.uid()) = following_id
+    or public.is_staff((select auth.uid()))
     or (
       status = 'accepted'
-      and auth.uid() is not null
-      and not public.is_blocked(auth.uid(), follower_id)
-      and not public.is_blocked(auth.uid(), following_id)
+      and (select auth.uid()) is not null
+      and not public.is_blocked((select auth.uid()), follower_id)
+      and not public.is_blocked((select auth.uid()), following_id)
       and (
-        exists (select 1 from public.profiles p where p.id = following_id and p.is_private = false)
-        or public.is_following(auth.uid(), following_id)
-        or exists (select 1 from public.profiles p where p.id = follower_id and p.is_private = false)
-        or public.is_following(auth.uid(), follower_id)
+        exists (select 1 from public.public_profiles p where p.id = following_id and p.is_private = false)
+        or public.is_following((select auth.uid()), following_id)
+        or exists (select 1 from public.public_profiles p where p.id = follower_id and p.is_private = false)
+        or public.is_following((select auth.uid()), follower_id)
       )
     )
   );
@@ -2257,7 +2257,18 @@ drop policy if exists "circles_select_authenticated" on public.circles;
 create policy "circles_select_authenticated"
   on public.circles for select
   to authenticated
-  using (true);
+  using (
+    coalesce(is_mature, false) = false
+    or (select auth.uid()) = created_by
+    or public.is_circle_admin(id, (select auth.uid()))
+    or public.is_staff((select auth.uid()))
+    or exists (
+      select 1
+      from public.profiles p
+      where p.id = (select auth.uid())
+        and coalesce(p.show_mature_content, false) = true
+    )
+  );
 
 drop policy if exists "circles_insert_authenticated" on public.circles;
 create policy "circles_insert_authenticated"
@@ -2302,8 +2313,18 @@ create policy "circle_members_select_visible"
       from public.circles c
       where c.id = circle_id
         and c.visibility = 'public'
+        and (
+          coalesce(c.is_mature, false) = false
+          or public.is_staff((select auth.uid()))
+          or exists (
+            select 1
+            from public.profiles p
+            where p.id = (select auth.uid())
+              and coalesce(p.show_mature_content, false) = true
+          )
+        )
     )
-    or public.is_circle_member(circle_id, auth.uid())
+    or public.is_circle_member(circle_id, (select auth.uid()))
   );
 
 drop policy if exists "circle_members_insert_allowed" on public.circle_members;
@@ -2407,15 +2428,25 @@ create policy "circle_discussions_select_allowed"
   on public.circle_discussions for select
   to authenticated
   using (
-    not public.is_blocked(auth.uid(), user_id)
+    not public.is_blocked((select auth.uid()), user_id)
     and (
       exists (
         select 1
         from public.circles c
         where c.id = circle_id
           and c.visibility = 'public'
+          and (
+            coalesce(c.is_mature, false) = false
+            or public.is_staff((select auth.uid()))
+            or exists (
+              select 1
+              from public.profiles p
+              where p.id = (select auth.uid())
+                and coalesce(p.show_mature_content, false) = true
+            )
+          )
       )
-      or public.is_circle_member(circle_id, auth.uid())
+      or public.is_circle_member(circle_id, (select auth.uid()))
     )
   );
 

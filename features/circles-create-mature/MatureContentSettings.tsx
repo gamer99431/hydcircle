@@ -85,16 +85,27 @@ export function MatureContentSettings({
     ? normalizeMaturePreferences(preferences)
     : normalizeMaturePreferences(internal);
 
-  function commit(next: MatureContentPreferences) {
+  async function commit(next: MatureContentPreferences) {
     const normalized = normalizeMaturePreferences(next);
     if (!isControlled) setInternal(normalized);
     if (persist) {
-      void saveMaturePreferences(normalized, {
-        userId,
-        isLocalPreview,
-        client,
-        storage,
-      });
+      if (!isLocalPreview && userId) {
+        // Wait for Postgres to commit `show_mature_content` before notifying
+        // parent state so `get_safe_circles` does not read stale `false`.
+        await saveMaturePreferences(normalized, {
+          userId,
+          isLocalPreview,
+          client,
+          storage,
+        });
+      } else {
+        void saveMaturePreferences(normalized, {
+          userId,
+          isLocalPreview,
+          client,
+          storage,
+        });
+      }
     }
     onChange?.(normalized);
     if (onSave) {
@@ -104,19 +115,19 @@ export function MatureContentSettings({
 
   function handleShowToggle() {
     if (current.showMatureContent) {
-      commit({ ...current, showMatureContent: false });
+      void commit({ ...current, showMatureContent: false });
       return;
     }
     if (!current.matureAgeConfirmedAt) {
       setAgeGateOpen(true);
       return;
     }
-    commit({ ...current, showMatureContent: true });
+    void commit({ ...current, showMatureContent: true });
   }
 
   function handleAgeConfirmed(confirmedAt: string) {
     setAgeGateOpen(false);
-    commit({
+    void commit({
       ...current,
       showMatureContent: true,
       matureAgeConfirmedAt:
@@ -128,7 +139,7 @@ export function MatureContentSettings({
 
   function handleBlurToggle() {
     if (!current.showMatureContent) return;
-    commit({
+    void commit({
       ...current,
       blurMatureMedia: !current.blurMatureMedia,
     });

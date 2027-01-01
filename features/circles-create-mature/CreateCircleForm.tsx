@@ -479,13 +479,31 @@ export function CreateCircleForm({
             id="create-circle-question"
             data-testid="create-circle-question-input"
             type="text"
-            maxLength={200}
+            maxLength={240}
             value={joinQuestion}
-            onChange={(e) => setJoinQuestion(e.target.value)}
-            onInput={(e) => setJoinQuestion(e.currentTarget.value)}
+            onChange={(e) => {
+              setJoinQuestion(e.target.value);
+              clearFieldError('joinQuestion');
+              setSubmitError(null);
+            }}
+            onInput={(e) => {
+              setJoinQuestion(e.currentTarget.value);
+              clearFieldError('joinQuestion');
+              setSubmitError(null);
+            }}
+            aria-invalid={Boolean(fieldErrors.joinQuestion)}
             placeholder={DEFAULT_CIRCLE_JOIN_QUESTION}
             className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--text)]"
           />
+          {fieldErrors.joinQuestion && (
+            <p
+              role="alert"
+              data-testid="create-circle-question-error"
+              className="text-[11px] font-medium text-[var(--text-muted)]"
+            >
+              {fieldErrors.joinQuestion}
+            </p>
+          )}
         </div>
 
         <div

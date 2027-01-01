@@ -148,3 +148,25 @@ test('publishing sends the following audience and selected tag IDs atomically', 
     rpc.mockRestore();
   }
 });
+
+test('publishing preserves video duration_sec on media_items and payload', async () => {
+  const { publishPost } = await import('../composerService');
+  const rpc = spyOn(supabase, 'rpc').mockResolvedValue({ data: 'post-id', error: null });
+  const clip = new File(['video-bytes'], 'clip.mp4', { type: 'video/mp4' });
+  try {
+    await publishPost({
+      audience: 'public',
+      content: 'Reel test',
+      media: [{ file: clip, type: 'video', durationSec: 42 }],
+      voice: null,
+      gif: null,
+      people: [],
+      circle: null,
+    }, { ...session, preview: true });
+    const { previewPost } = takePublication();
+    expect(previewPost.media_items[0]?.duration_sec).toBe(42);
+    expect(previewPost.payload.duration_sec).toBe(42);
+  } finally {
+    rpc.mockRestore();
+  }
+});

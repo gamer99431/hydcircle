@@ -655,3 +655,97 @@ describe('SQL migration 20261230140500_circle_categories_and_mature_18.sql', () 
     expect(sql).toContain('v_user_allows_mature');
   });
 });
+
+describe('Audit regression fixes (join_question, mature toggle commit order, RLS migration)', () => {
+  test('validates join_question length between 3 and 240 chars to match DB CHECK constraint', () => {
+    expect(
+      validateCreateCircleInput({
+        name: 'Weekend Riders',
+        description: 'Sunday rides',
+        categories: ['Motorcycles & Rides'],
+        joinQuestion: '?',
+      }).fieldErrors.joinQuestion
+    ).toBe('Join question must be between 3 and 240 characters.');
+
+    expect(
+      validateCreateCircleInput({
+        name: 'Weekend Riders',
+        description: 'Sunday rides',
+        categories: ['Motorcycles & Rides'],
+        joinQuestion: 'x'.repeat(241),
+      }).fieldErrors.joinQuestion
+    ).toBe('Join question must be between 3 and 240 characters.');
+
+    expect(
+      validateCreateCircleInput({
+        name: 'Weekend Riders',
+        description: 'Sunday rides',
+        categories: ['Motorcycles & Rides'],
+        joinQuestion: 'Why join?',
+      }).valid
+    ).toBe(true);
+  });
+
+  test('MatureContentSettings awaits DB save before calling onChange in live mode', async () => {
+    const events: string[] = [];
+    let releaseUpdate!: () => void;
+    const mockClient = {
+      from: () => ({
+        update: () => ({
+          eq: () =>
+            new Promise<{ error: null }>((resolve) => {
+              events.push('update-started');
+              releaseUpdate = () => {
+                events.push('update-finished');
+                resolve({ error: null });
+              };
+            }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+
+    await renderComponent(MatureContentSettings, {
+      userId: 'live-user-1',
+      isLocalPreview: false,
+      client: mockClient,
+      storage: createMemoryStorage(),
+      preferences: {
+        showMatureContent: false,
+        blurMatureMedia: true,
+        matureAgeConfirmedAt: '2026-12-30T00:00:00.000Z',
+      },
+      onChange: (next) => {
+        events.push(`onChange:${next.showMatureContent}`);
+      },
+    });
+
+    await act(async () => {
+      find('[data-testid="mature-show-toggle"]')?.click();
+    });
+    expect(events).toEqual(['update-started']);
+
+    await act(async () => {
+      releaseUpdate();
+    });
+    expect(events).toEqual([
+      'update-started',
+      'update-finished',
+      'onChange:true',
+    ]);
+  });
+
+  test('audit RLS migration switches public visibility policies to public_profiles, restores staff post delete, and gates mature circles', () => {
+    const sqlPath = join(
+      process.cwd(),
+      'supabase/migrations/20270101053000_audit_rls_and_policy_fixes.sql'
+    );
+    const sql = readFileSync(sqlPath, 'utf8');
+    expect(sql).toContain('from public.public_profiles pr');
+    expect(sql).toContain('from public.public_profiles p');
+    expect(sql).not.toMatch(/from public\.profiles\s+(pr|p)\b[^\n]*is_private/);
+    expect(sql).toContain('create policy "posts_delete_own_or_staff"');
+    expect(sql).toContain('public.is_staff((select auth.uid()))');
+    expect(sql).toContain('create policy "circles_select_authenticated"');
+    expect(sql).toContain('coalesce(p.show_mature_content, false) = true');
+  });
+});

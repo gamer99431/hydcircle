@@ -213,6 +213,10 @@ export default function CircleAdminPortal({
     event.preventDefault();
     const clean =
       questionDraft.trim() || DEFAULT_CIRCLE_JOIN_QUESTION;
+    if (clean.length < 3 || clean.length > 240) {
+      onNotify('Join question must be between 3 and 240 characters.', 'error');
+      return;
+    }
     setSavingQuestion(true);
 
     if (!isLocalPreview) {

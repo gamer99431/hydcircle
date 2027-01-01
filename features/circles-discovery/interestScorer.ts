@@ -245,12 +245,24 @@ function normalizeText(value: string | null | undefined): string {
     .replace(/\s+/g, ' ');
 }
 
+function getCircleCategoriesList(circle: DiscoveryCircle): string[] {
+  const list = Array.isArray(circle.categories)
+    ? circle.categories.filter(
+        (item): item is string => typeof item === 'string' && Boolean(item.trim())
+      )
+    : [];
+  if (circle.category && !list.includes(circle.category)) {
+    return [circle.category, ...list];
+  }
+  return list.length > 0 ? list : circle.category ? [circle.category] : [];
+}
+
 function getCircleSearchText(circle: DiscoveryCircle): string {
   return [
     circle.name,
     circle.slug.replace(/[-_]+/g, ' '),
     circle.description,
-    circle.category,
+    ...getCircleCategoriesList(circle),
   ]
     .join(' ')
     .toLowerCase();
@@ -367,7 +379,10 @@ export function rankSuggestedCircles(
     let keywordScore = 0;
     const matchedCategories = new Set<string>();
     const matchedKeywords = new Set<string>();
-    const circleCategory = normalizeText(circle.category);
+    const circleCategories = getCircleCategoriesList(circle);
+    const normalizedCircleCategories = new Map(
+      circleCategories.map((cat) => [normalizeText(cat), cat])
+    );
 
     for (const signal of effectiveSignals) {
       const weight = signalDecayWeight(signal, nowMs, halfLifeDays);
@@ -378,9 +393,12 @@ export function rankSuggestedCircles(
       }
 
       const signalCategory = normalizeText(signal.category);
-      if (signalCategory && signalCategory === circleCategory) {
+      const matchedCategoryLabel = signalCategory
+        ? normalizedCircleCategories.get(signalCategory)
+        : undefined;
+      if (matchedCategoryLabel) {
         categoryScore += weight;
-        matchedCategories.add(circle.category);
+        matchedCategories.add(matchedCategoryLabel);
       }
 
       const signalKeyword = normalizeText(signal.keyword);

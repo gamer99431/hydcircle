@@ -16,20 +16,26 @@ async function searchTags(tab: Tab, query: string, session: ComposerSession, sig
   if (session.preview) {
     return tab === 'people'
       ? LOCAL_PREVIEW_PEERS.filter(p => p.username.includes(term))
-      : LOCAL_PREVIEW_CIRCLES.filter(c => c.city_slug === session.city &&
+      : LOCAL_PREVIEW_CIRCLES.filter(c =>
+          c.city_slug === session.city &&
+          (session.showMatureContent === true || !c.is_mature) &&
           `${c.name} ${c.description}`.toLowerCase().includes(term));
   }
 
   // public_profiles exposes the searchable fields without private account data.
   const pattern = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
   const quoted = JSON.stringify(pattern);
+  const circleRequest = supabase.from('circles').select('id,name,description')
+    .eq('city_slug', session.city)
+    .or(`name.ilike.${quoted},description.ilike.${quoted}`).order('name');
+  if (session.showMatureContent !== true) {
+    circleRequest.eq('is_mature', false);
+  }
   const request = tab === 'people'
     ? supabase.from('public_profiles').select('id,username')
         .neq('id', session.userId).eq('is_suspended', false)
         .ilike('username', pattern).order('username')
-    : supabase.from('circles').select('id,name,description')
-        .eq('city_slug', session.city)
-        .or(`name.ilike.${quoted},description.ilike.${quoted}`).order('name');
+    : circleRequest;
   const { data, error } = await request.limit(24).abortSignal(signal);
   if (error) throw error;
   return data ?? [];
