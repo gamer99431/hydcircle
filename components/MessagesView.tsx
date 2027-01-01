@@ -15,10 +15,8 @@ import {
   Lock,
   MessageCircle,
   Mic,
-  MicOff,
   Paperclip,
   Phone,
-  PhoneOff,
   Search,
   Send,
   ShieldBan,
@@ -26,9 +24,12 @@ import {
   Star,
   Users,
   Video,
-  VideoOff,
   X,
 } from 'lucide-react';
+import {
+  buildConversationId,
+  useOptionalChatCalls,
+} from '@/features/chat-calls';
 import GifPickerSheet from '@/components/GifPickerSheet';
 import UserAvatar from '@/components/UserAvatar';
 import { PRESENCE_OPTIONS } from '@/lib/constants';
@@ -108,9 +109,8 @@ export default function MessagesView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderStreamRef = useRef<MediaStream | null>(null);
-  const callVideoRef = useRef<HTMLVideoElement | null>(null);
-  const callStreamRef = useRef<MediaStream | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
+  const chatCalls = useOptionalChatCalls();
 
   const [subTab, setSubTab] = useState<'inbox' | 'requests'>('inbox');
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(
@@ -161,15 +161,26 @@ export default function MessagesView({
   const [confirmBlockPartner, setConfirmBlockPartner] =
     useState<PublicProfile | null>(null);
 
-  // In-page Friend Call modal
-  const [activeCall, setActiveCall] = useState<{
-    mode: 'voice' | 'video';
-    partner: PublicProfile;
-  } | null>(null);
-  const [callSeconds, setCallSeconds] = useState(0);
-  const [micMuted, setMicMuted] = useState(false);
-  const [cameraMuted, setCameraMuted] = useState(false);
-  const [callMediaNotice, setCallMediaNotice] = useState('');
+  const startPartnerCall = useCallback(
+    (partner: PublicProfile, callType: 'voice' | 'video') => {
+      if (!chatCalls) {
+        onNotify('Calls are unavailable in this view.', 'info');
+        return;
+      }
+      const conversationId = buildConversationId(currentUserId, partner.id);
+      void chatCalls.startCall(
+        {
+          id: partner.id,
+          username: partner.username,
+          avatarUrl: partner.avatar_url ?? null,
+          avatarIcon: partner.avatar_icon ?? null,
+        },
+        conversationId,
+        callType
+      );
+    },
+    [chatCalls, currentUserId, onNotify]
+  );
 
   const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
 
@@ -363,25 +374,6 @@ export default function MessagesView({
     return () => window.clearInterval(timer);
   }, [recordingAudio]);
 
-  const stopCallTracks = useCallback(() => {
-    if (callStreamRef.current) {
-      callStreamRef.current.getTracks().forEach((t) => t.stop());
-      callStreamRef.current = null;
-    }
-    if (callVideoRef.current) {
-      callVideoRef.current.srcObject = null;
-    }
-  }, []);
-
-  const endActiveCall = useCallback(() => {
-    stopCallTracks();
-    setActiveCall(null);
-    setCallSeconds(0);
-    setMicMuted(false);
-    setCameraMuted(false);
-    setCallMediaNotice('');
-  }, [stopCallTracks]);
-
   useAppBackLayer({
     kind: 'chat-thread',
     active: mobileShowThread,
@@ -400,27 +392,20 @@ export default function MessagesView({
     active: Boolean(confirmBlockPartner),
     onClose: () => setConfirmBlockPartner(null),
   });
-  useAppBackLayer({
-    kind: 'chat-call',
-    active: Boolean(activeCall),
-    onClose: endActiveCall,
-  });
 
   useEffect(() => {
-    if (!confirmBlockPartner && !activeCall && !detailsOpen) return;
+    if (!confirmBlockPartner && !detailsOpen) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== 'Escape') return;
       if (confirmBlockPartner) {
         setConfirmBlockPartner(null);
-      } else if (activeCall) {
-        endActiveCall();
       } else {
         setDetailsOpen(false);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeCall, confirmBlockPartner, detailsOpen, endActiveCall]);
+  }, [confirmBlockPartner, detailsOpen]);
 
   useEffect(() => {
     return () => {
@@ -428,73 +413,8 @@ export default function MessagesView({
         recorderRef.current.stop();
       }
       recorderStreamRef.current?.getTracks().forEach((t) => t.stop());
-      stopCallTracks();
     };
-  }, [stopCallTracks]);
-
-  // Call duration timer & local preview stream
-  useEffect(() => {
-    if (!activeCall) return;
-    const timer = window.setInterval(() => {
-      setCallSeconds((prev) => prev + 1);
-    }, 1000);
-
-    let cancelled = false;
-    async function initLocalCallMedia() {
-      if (
-        typeof navigator === 'undefined' ||
-        !navigator.mediaDevices?.getUserMedia
-      ) {
-        setCallMediaNotice('Microphone/camera hardware unavailable locally.');
-        return;
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: activeCall?.mode === 'video',
-        });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        callStreamRef.current = stream;
-        if (activeCall?.mode === 'video' && callVideoRef.current) {
-          callVideoRef.current.srcObject = stream;
-          await callVideoRef.current.play().catch(() => {});
-        }
-      } catch {
-        if (!cancelled) {
-          setCallMediaNotice(
-            'Camera/microphone permission not granted — preview muted.'
-          );
-        }
-      }
-    }
-
-    void initLocalCallMedia();
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      stopCallTracks();
-    };
-  }, [activeCall, stopCallTracks]);
-
-  function toggleCallMic() {
-    const nextMuted = !micMuted;
-    setMicMuted(nextMuted);
-    callStreamRef.current?.getAudioTracks().forEach((t) => {
-      t.enabled = !nextMuted;
-    });
-  }
-
-  function toggleCallCamera() {
-    const nextMuted = !cameraMuted;
-    setCameraMuted(nextMuted);
-    callStreamRef.current?.getVideoTracks().forEach((t) => {
-      t.enabled = !nextMuted;
-    });
-  }
+  }, []);
 
   async function sendDirectMessage(params: {
     text: string;
@@ -830,12 +750,6 @@ export default function MessagesView({
     onUserBlocked(target.id, target.username);
   }
 
-  function formatDuration(sec: number): string {
-    const mins = String(Math.floor(sec / 60)).padStart(2, '0');
-    const rem = String(sec % 60).padStart(2, '0');
-    return `${mins}:${rem}`;
-  }
-
   return (
     <section className="flex h-[calc(100dvh-5rem)] w-full flex-col overflow-hidden bg-[var(--surface)] text-[var(--text)] md:h-[calc(100dvh-9.5rem)] md:min-h-[540px] md:max-h-[780px] md:rounded-2xl md:border md:border-[var(--border)] md:bg-[var(--surface)] md:shadow-xs">
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_1fr]">
@@ -1114,12 +1028,7 @@ export default function MessagesView({
                         type="button"
                         aria-label="Start voice call"
                         title="Call"
-                        onClick={() =>
-                          setActiveCall({
-                            mode: 'voice',
-                            partner: activePartner,
-                          })
-                        }
+                        onClick={() => startPartnerCall(activePartner, 'voice')}
                         className="inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
                       >
                         <Phone className="h-4 w-4" />
@@ -1130,12 +1039,7 @@ export default function MessagesView({
                         type="button"
                         aria-label="Start video call"
                         title="Video"
-                        onClick={() =>
-                          setActiveCall({
-                            mode: 'video',
-                            partner: activePartner,
-                          })
-                        }
+                        onClick={() => startPartnerCall(activePartner, 'video')}
                         className="inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
                       >
                         <Video className="h-4 w-4" />
@@ -1532,7 +1436,7 @@ export default function MessagesView({
                     type="button"
                     onClick={() => {
                       setDetailsOpen(false);
-                      setActiveCall({ mode: 'voice', partner: activePartner });
+                      startPartnerCall(activePartner, 'voice');
                     }}
                     className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] py-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
                   >
@@ -1543,7 +1447,7 @@ export default function MessagesView({
                     type="button"
                     onClick={() => {
                       setDetailsOpen(false);
-                      setActiveCall({ mode: 'video', partner: activePartner });
+                      startPartnerCall(activePartner, 'video');
                     }}
                     className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] py-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
                   >
@@ -1748,120 +1652,6 @@ export default function MessagesView({
         </div>
       )}</Motion>
 
-      {/* In-Page Friend Voice / Video Call Modal */}
-      <Motion kind="modal">{activeCall && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${activeCall.mode} call with @${activeCall.partner.username}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
-        >
-          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/15 bg-neutral-950 p-6 text-center text-white shadow-2xl space-y-5">
-            <div className="flex items-center justify-between">
-              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-emerald-300">
-                {activeCall.mode === 'video' ? 'Video Call' : 'Voice Call'} ·{' '}
-                {formatDuration(callSeconds)}
-              </span>
-              <button
-                type="button"
-                aria-label="Close call window"
-                onClick={endActiveCall}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {activeCall.mode === 'video' && !cameraMuted ? (
-              <div className="relative mx-auto aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-neutral-900">
-                <video
-                  ref={callVideoRef}
-                  muted
-                  playsInline
-                  autoPlay
-                  className="h-full w-full object-cover"
-                />
-                <span className="absolute bottom-2 left-2 rounded-lg bg-black/65 px-2 py-0.5 text-[11px] font-semibold">
-                  You (@{currentUsername})
-                </span>
-              </div>
-            ) : (
-              <div className="mx-auto flex justify-center">
-                <UserAvatar
-                  avatarUrl={activeCall.partner.avatar_url}
-                  avatarIcon={activeCall.partner.avatar_icon}
-                  username={activeCall.partner.username}
-                  size="2xl"
-                />
-              </div>
-            )}
-
-            <div>
-              <h2 className="text-lg font-extrabold">
-                @{activeCall.partner.username}
-              </h2>
-              <p className="mt-1 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
-                Ringing @{activeCall.partner.username} — peer-to-peer WebRTC
-                signaling relay can be connected next for live remote audio &amp;
-                video streams.
-              </p>
-              {callMediaNotice && (
-                <p className="mt-1.5 text-[11px] text-white/65">
-                  {callMediaNotice}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={toggleCallMic}
-                aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
-                className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl transition cursor-pointer ${
-                  micMuted ? 'bg-amber-500 text-black' : 'bg-white/15 text-white'
-                }`}
-              >
-                {micMuted ? (
-                  <MicOff className="h-5 w-5" />
-                ) : (
-                  <Mic className="h-5 w-5" />
-                )}
-              </button>
-
-              {activeCall.mode === 'video' && (
-                <button
-                  type="button"
-                  onClick={toggleCallCamera}
-                  aria-label={
-                    cameraMuted ? 'Turn camera on' : 'Turn camera off'
-                  }
-                  className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl transition cursor-pointer ${
-                    cameraMuted
-                      ? 'bg-amber-500 text-black'
-                      : 'bg-white/15 text-white'
-                  }`}
-                >
-                  {cameraMuted ? (
-                    <VideoOff className="h-5 w-5" />
-                  ) : (
-                    <Video className="h-5 w-5" />
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={endActiveCall}
-                aria-label="End call"
-                className="inline-flex h-12 items-center gap-2 rounded-2xl bg-rose-600 px-5 text-xs font-extrabold text-white hover:bg-rose-500 cursor-pointer"
-              >
-                <PhoneOff className="h-4 w-4" />
-                <span>End Call</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}</Motion>
     </section>
   );
 }

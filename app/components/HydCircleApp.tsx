@@ -60,6 +60,11 @@ import {
   toMatureProfileFields,
 } from '@/features/circles-create-mature';
 import { HomeSearchOverlay } from '@/features/home-search';
+import {
+  CallOverlay,
+  ChatCallsProvider,
+  IncomingCallBanner,
+} from '@/features/chat-calls';
 import { useStoryRings } from '@/features/story-rings';
 import {
   LiveThemeCanvas,
@@ -1377,6 +1382,16 @@ function HydCircleAppShell({
     isLocalPreview,
   });
 
+  const currentCallPeer = useMemo(
+    () => ({
+      id: profile.id,
+      username: profile.username,
+      avatarUrl: profile.avatar_url ?? null,
+      avatarIcon: profile.avatar_icon ?? null,
+    }),
+    [profile.avatar_icon, profile.avatar_url, profile.id, profile.username]
+  );
+
   if (profile.is_suspended) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]">
@@ -1416,6 +1431,11 @@ function HydCircleAppShell({
 
   return (
     <AppHistoryProvider controller={floatingNav.controller}>
+      <ChatCallsProvider
+        currentUser={currentCallPeer}
+        isLocalPreview={isLocalPreview}
+        onNotify={notify}
+      >
       <div
         data-live-theme-active={liveThemeActive ? 'true' : undefined}
         data-force-dark={activeTab === 'profile' ? 'true' : undefined}
@@ -2527,7 +2547,10 @@ function HydCircleAppShell({
           ))}
         </div>
       )}
+      <IncomingCallBanner />
+      <CallOverlay />
       </div>
+      </ChatCallsProvider>
     </AppHistoryProvider>
   );
 }

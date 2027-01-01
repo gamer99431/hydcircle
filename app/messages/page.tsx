@@ -9,6 +9,11 @@ import ThemeToggle from '@/components/ThemeToggle';
 import MessagesView from '@/components/MessagesView';
 import { MessagesSkeleton } from '@/components/Skeletons';
 import {
+  CallOverlay,
+  ChatCallsProvider,
+  IncomingCallBanner,
+} from '@/features/chat-calls';
+import {
   LiveThemeCanvas,
   LiveThemeProvider,
   useLiveTheme,
@@ -195,7 +200,25 @@ function StandaloneMessagesPageShell() {
     return map;
   }, [profile, publicProfiles]);
 
+  const currentCallPeer = useMemo(
+    () =>
+      profile
+        ? {
+            id: profile.id,
+            username: profile.username,
+            avatarUrl: profile.avatar_url ?? null,
+            avatarIcon: profile.avatar_icon ?? null,
+          }
+        : null,
+    [profile]
+  );
+
   return (
+    <ChatCallsProvider
+      currentUser={currentCallPeer}
+      isLocalPreview={isLocalPreview}
+      onNotify={notify}
+    >
     <div
       data-live-theme-active={liveThemeActive ? 'true' : undefined}
       className={`relative isolate min-h-screen text-[var(--text)] flex flex-col ${
@@ -293,6 +316,9 @@ function StandaloneMessagesPageShell() {
           ))}
         </div>
       )}
+      <IncomingCallBanner />
+      <CallOverlay />
     </div>
+    </ChatCallsProvider>
   );
 }
