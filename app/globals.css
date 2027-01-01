@@ -13,8 +13,6 @@
 :root,
 :root[data-mode="light"] {
   color-scheme: light;
-  --font-geist-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", "Courier New", monospace;
 
@@ -185,7 +183,7 @@
   --color-danger: var(--danger);
   --color-success: var(--success);
   --color-warning: var(--warning);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-citycircle), -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   --font-mono: var(--font-geist-mono);
 }
 
@@ -193,9 +191,40 @@ html,
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-geist-sans);
+  font-family: var(--font-citycircle), -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+.heading-tight {
+  letter-spacing: -0.03em;
+}
+
+.tab-label,
+.pill,
+.badge,
+.ui-pill,
+.ui-badge,
+[role="tab"],
+[data-testid="city-switcher-pill"],
+[data-testid$="-badge"],
+[data-role-badge],
+.floating-nav-pill {
+  letter-spacing: -0.015em;
+}
+
+code,
+pre {
+  letter-spacing: normal;
 }
 
 html:has(dialog[data-comment-dialog][open]),

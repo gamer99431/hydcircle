@@ -1,8 +1,17 @@
 import type { Metadata, Viewport } from 'next';
+import { Plus_Jakarta_Sans } from 'next/font/google';
 import { ThemeHydrator } from '@/components/ThemeHydrator';
 import PwaRegistrar from '@/components/PwaRegistrar';
 import { BRAND, SITE_DESCRIPTION, SITE_TITLE } from '@/lib/brand';
 import './globals.css';
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  style: ['normal', 'italic'],
+  variable: '--font-citycircle',
+  display: 'swap',
+});
 
 function resolveMetadataBase(): URL {
   const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
@@ -79,7 +88,7 @@ export default function RootLayout({
       lang="en"
       data-palette="mono"
       data-mode="dark"
-      className="h-full antialiased"
+      className={`${plusJakartaSans.variable} h-full`}
       suppressHydrationWarning
     >
       <head>
@@ -90,7 +99,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: PRE_HYDRATION_PWA_PROMPT_SCRIPT }}
         />
       </head>
-      <body className="min-h-full flex flex-col bg-[var(--bg)] text-[var(--text)]">
+      <body className="min-h-full flex flex-col font-sans antialiased bg-[var(--bg)] text-[var(--text)]">
         <ThemeHydrator />
         <PwaRegistrar />
         {children}
