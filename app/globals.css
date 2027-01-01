@@ -34,6 +34,14 @@
   --reaction-bg: #e8f1ff;
   --reaction-text: #164ca4;
 
+  /* Unified floating glass nav tokens — light override */
+  --floating-nav-bg: rgba(255, 255, 255, 0.78);
+  --floating-nav-border: rgba(9, 9, 11, 0.12);
+  --floating-nav-icon: #09090b;
+  --floating-nav-icon-muted: rgba(9, 9, 11, 0.56);
+  --floating-nav-shadow: 0 12px 36px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+
   --accent: #000000;
   --accent-soft: rgba(0, 0, 0, 0.06);
   --accent-text: #000000;
@@ -66,6 +74,14 @@
   --thread-sheet: #0a0a0a;
   --reaction-bg: #122442;
   --reaction-text: #a9ceff;
+
+  /* Unified floating glass nav tokens — OLED dark defaults */
+  --floating-nav-bg: rgba(14, 14, 16, 0.78);
+  --floating-nav-border: rgba(255, 255, 255, 0.18);
+  --floating-nav-icon: #ffffff;
+  --floating-nav-icon-muted: rgba(255, 255, 255, 0.68);
+  --floating-nav-shadow: 0 12px 36px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 
   --accent: #ffffff;
   --accent-soft: rgba(255, 255, 255, 0.1);

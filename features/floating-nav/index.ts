@@ -1,14 +1,17 @@
 export { FloatingNavShell, useFloatingNavHistory } from './FloatingNavShell';
 export { FloatingGlassNav } from './FloatingGlassNav';
-export { FloatingCreateFab } from './FloatingCreateFab';
+export { DarkTitaniumDiamondButton } from './DarkTitaniumDiamondButton';
 export { CreateSheet } from './CreateSheet';
 export { useScrollCollapse } from './useScrollCollapse';
 export { TAB_ROUTES } from './types';
 export type {
+  FloatingNavTab,
   FloatingTabId,
   CreateAction,
+  ScrollCollapseOptions,
+  FloatingNavProps,
   FloatingNavShellProps,
   FloatingGlassNavProps,
-  FloatingCreateFabProps,
+  DarkTitaniumDiamondButtonProps,
   CreateSheetProps,
 } from './types';

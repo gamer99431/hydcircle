@@ -5,9 +5,8 @@ import { usePathname } from 'next/navigation';
 import { Motion } from '@/components/Motion';
 import type { AppHistoryController } from '@/lib/use-app-history';
 import { CreateSheet } from './CreateSheet';
-import { FloatingCreateFab } from './FloatingCreateFab';
 import { FloatingGlassNav } from './FloatingGlassNav';
-import { TAB_ROUTES, type FloatingNavShellProps, type FloatingTabId } from './types';
+import { TAB_ROUTES, type FloatingNavShellProps, type FloatingNavTab } from './types';
 import { useScrollCollapse } from './useScrollCollapse';
 
 const fullscreenLayers = new Set([
@@ -48,13 +47,13 @@ function FloatingControls({
   activeTab, hasUnreadChat, onNavigate, onRefreshHome, onOpenCreate, pathname,
 }: FloatingNavShellProps & { pathname: string }) {
   const { isCollapsed, expand } = useScrollCollapse(`${pathname}:${activeTab}`);
-  const current = activeTab === 'messages'
+  const current: FloatingNavTab = activeTab === 'messages'
     ? 'chat'
     : activeTab === 'circles' || activeTab === 'profile'
       ? activeTab
       : 'home';
 
-  function navigate(id: FloatingTabId) {
+  function navigate(id: FloatingNavTab) {
     if (id === 'home' && (activeTab === 'public' || activeTab === 'private')) {
       onRefreshHome();
     } else {
@@ -63,16 +62,14 @@ function FloatingControls({
   }
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(16px_+_env(safe-area-inset-bottom))] z-30 mx-auto w-[calc(100%_-_40px)] max-w-[296px] lg:hidden">
-      <FloatingGlassNav
-        activeTab={current}
-        hasUnreadChat={hasUnreadChat}
-        isCollapsed={isCollapsed}
-        onExpand={expand}
-        onNavigate={navigate}
-      />
-      <FloatingCreateFab onOpenCreate={onOpenCreate} />
-    </div>
+    <FloatingGlassNav
+      activeTab={current}
+      hasUnreadChat={hasUnreadChat}
+      isCollapsed={isCollapsed}
+      onExpand={expand}
+      onNavigate={navigate}
+      onOpenCreate={onOpenCreate}
+    />
   );
 }
 
