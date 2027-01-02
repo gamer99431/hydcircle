@@ -33,6 +33,7 @@ interface ProfileViewProps {
   onSelectCircle: (id: string) => void;
   onUserUnblocked?: (userId: string) => void;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
+  openSettingsRequest?: number | string | null;
 }
 
 export default function ProfileView({
@@ -53,6 +54,7 @@ export default function ProfileView({
   onSelectCircle,
   onUserUnblocked,
   onNotify,
+  openSettingsRequest = null,
 }: ProfileViewProps) {
   const [view, setView] = useState<ProfileViewMode>('profile');
 
@@ -67,6 +69,16 @@ export default function ProfileView({
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (openSettingsRequest === null || openSettingsRequest === undefined) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setView('settings');
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [openSettingsRequest]);
 
   useAppBackLayer({
     kind: 'profile-settings',

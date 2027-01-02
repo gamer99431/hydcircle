@@ -8,7 +8,6 @@ import {
 } from '@/features/floating-nav';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { User } from '@supabase/supabase-js';
 import {
@@ -16,24 +15,14 @@ import {
   Hash,
   Loader2,
   LogOut,
-  MapPin,
-  ChevronDown,
   Plus,
-  Search,
-  Shield,
   ShieldAlert,
   Users,
   X,
 } from 'lucide-react';
-import BrandMark from '@/components/BrandMark';
 import CirclesView, {
   type CircleRouteRequest,
 } from '@/components/CirclesView';
-import {
-  CirclesNavIcon,
-  DirectMessageNavIcon,
-} from '@/components/circles/CircleCategoryMeta';
-import CitySwitcherModal from '@/components/CitySwitcherModal';
 import NotificationsPage from '@/components/NotificationsPage';
 import {
   countCityOnlineUsers,
@@ -47,8 +36,6 @@ import {
   applyCircleVisibilityChange,
 } from '@/lib/circles';
 import { useCityDirectory } from '@/lib/use-city-directory';
-import ThemeToggle from '@/components/ThemeToggle';
-import UserAvatar from '@/components/UserAvatar';
 import { fetchFeedPosts, takePublication, type FeedPost } from '@/features/post-composer';
 import {
   MatureAgeGateModal,
@@ -61,6 +48,16 @@ import {
 } from '@/features/circles-create-mature';
 import { HomeSearchOverlay } from '@/features/home-search';
 import {
+  CitySwitcherModal,
+  HomeSidebarDrawer,
+  HomeTopHeader,
+  buildCityOptions,
+  readStoredActiveCitySlug,
+  saveActiveCitySlug,
+  type CityOption,
+  type SidebarActionId,
+} from '@/features/home-shell';
+import {
   CallOverlay,
   ChatCallsProvider,
   IncomingCallBanner,
@@ -68,6 +65,7 @@ import {
 import { useStoryRings } from '@/features/story-rings';
 import {
   LiveThemeCanvas,
+  LiveThemePicker,
   LiveThemeProvider,
   useLiveTheme,
   useLiveThemeColorScheme,
@@ -106,7 +104,6 @@ import {
   LOCAL_PREVIEW_STORIES,
   LOCAL_PREVIEW_STORY_LIKES,
 } from '@/lib/preview-fixtures';
-import { isStaffRole } from '@/lib/rbac';
 import { supabase } from '@/lib/supabase';
 import {
   AppHistoryProvider,
@@ -117,6 +114,7 @@ import { useFeedComments } from '@/lib/use-feed-comments';
 import { useMessageRealtimeSync } from '@/lib/use-message-sync';
 import { useLocalIds } from '@/lib/use-local-ids';
 import { usePresenceHeartbeat } from '@/lib/use-presence-heartbeat';
+import { useBodyScrollLock } from '@/lib/use-body-scroll-lock';
 import type {
   AppNotification,
   Channel,
@@ -200,11 +198,18 @@ function HydCircleAppShell({
   } = useAppHistoryController({ onHomeBackToast: notify });
   const floatingNav = useFloatingNavHistory(appHistory);
   const [citySheetOpen, setCitySheetOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [liveThemesOpen, setLiveThemesOpen] = useState(false);
+  const [profileSettingsRequest, setProfileSettingsRequest] = useState<
+    number | null
+  >(null);
   const [pendingCity, setPendingCity] = useState<string | null>(null);
   const switchingCity = useRef(false);
   const feedRequest = useRef<symbol | null>(null);
-  const storedCity = profile.active_city ?? DEFAULT_CITY;
-  const activeCity = pendingCity ?? storedCity;
+  const preferredCitySlug = useMemo(
+    () => readStoredActiveCitySlug(),
+    []
+  );
   const maturePreferences = useMemo(
     () => resolveMaturePreferencesFromProfile(profile),
     [profile]
@@ -214,6 +219,18 @@ function HydCircleAppShell({
   const [pendingMatureCircle, setPendingMatureCircle] =
     useState<Circle | null>(null);
   const directory = useCityDirectory(isLocalPreview);
+  const savedPreviewCity =
+    isLocalPreview && preferredCitySlug
+      ? directory.cities.find(
+          (item) => item.slug === preferredCitySlug && item.is_live
+        )
+      : undefined;
+  const storedCity =
+    savedPreviewCity?.slug ??
+    profile.active_city ??
+    preferredCitySlug ??
+    DEFAULT_CITY;
+  const activeCity = pendingCity ?? storedCity;
   const city = directory.cities.find(item => item.slug === activeCity);
   const cityName = city?.name ?? (activeCity === DEFAULT_CITY ? 'Hyderabad' : activeCity);
   const [channelFilter, setChannelFilter] = useState<{ city: string; slug: string } | null>(null);
@@ -360,6 +377,13 @@ function HydCircleAppShell({
     onClose: () => setActiveChannel(null),
     controller: appHistory,
   });
+  useAppBackLayer({
+    kind: 'live-themes',
+    active: liveThemesOpen,
+    onClose: () => setLiveThemesOpen(false),
+    controller: appHistory,
+  });
+  useBodyScrollLock(liveThemesOpen);
 
   useEffect(() => {
     if (!notificationsOpen) return;
@@ -371,6 +395,17 @@ function HydCircleAppShell({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [notificationsOpen]);
+
+  useEffect(() => {
+    if (!liveThemesOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLiveThemesOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [liveThemesOpen]);
 
   useEffect(() => {
     if (!isLocalPreview && !isProfileComplete(profile)) {
@@ -826,7 +861,10 @@ function HydCircleAppShell({
   async function switchCity(next: City) {
     if (!next.is_live || switchingCity.current) return;
     setCitySheetOpen(false);
-    if (next.slug === storedCity) return;
+    if (next.slug === storedCity) {
+      saveActiveCitySlug(next.slug);
+      return;
+    }
     switchingCity.current = true;
     feedRequest.current = null;
     setPendingCity(next.slug);
@@ -845,6 +883,7 @@ function HydCircleAppShell({
         if (error || !data) throw new Error(error?.message ?? 'Could not switch city.');
         setProfile(data);
       }
+      saveActiveCitySlug(next.slug);
       notify(`Switched to ${next.name}`, 'success');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not switch city.', 'error');
@@ -853,6 +892,76 @@ function HydCircleAppShell({
       switchingCity.current = false;
       setPendingCity(null);
       setLoadingFeed(false);
+    }
+  }
+
+  function handleCityOptionSelect(option: CityOption) {
+    if (!(option.isLive || option.is_live === true)) return;
+    const listed = directory.cities.find((item) => item.slug === option.slug);
+    const target: City = listed
+      ? {
+          ...listed,
+          name: option.name || listed.name,
+          is_live: true,
+        }
+      : {
+          slug: option.slug,
+          name: option.name,
+          is_live: true,
+          sort_order: directory.cities.length + 1,
+        };
+    void switchCity(target);
+  }
+
+  function handleSidebarAction(action: SidebarActionId) {
+    if (action !== 'invite_friends' && action !== 'invite') {
+      setSidebarOpen(false);
+    }
+    switch (action) {
+      case 'explore':
+        setActiveChannel(null);
+        setSearchQuery('');
+        navigateTab('public');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      case 'meetups':
+      case 'meetups_events':
+        setActiveChannel(null);
+        setSearchQuery('meetups');
+        navigateTab('public');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      case 'circles':
+      case 'your_circles':
+        navigateTab('circles');
+        break;
+      case 'top_voices':
+        navigateTab('people');
+        break;
+      case 'saved':
+        notify('Bookmarked posts are saved on each post.', 'info');
+        break;
+      case 'drafts':
+        router.push(postHref);
+        break;
+      case 'activity_history':
+      case 'activity':
+        setNotificationsOpen(true);
+        break;
+      case 'live_themes':
+        setLiveThemesOpen(true);
+        break;
+      case 'verification':
+        navigateTab('profile');
+        break;
+      case 'invite_friends':
+      case 'invite':
+        break;
+      case 'settings_privacy':
+      case 'settings':
+        setProfileSettingsRequest((prev) => (prev ?? 0) + 1);
+        navigateTab('profile');
+        break;
     }
   }
 
@@ -870,13 +979,6 @@ function HydCircleAppShell({
     } finally {
       setHomeRefreshing(false);
     }
-  }
-
-  function handleBrandRefresh() {
-    if (activeTab !== 'public' && activeTab !== 'private') {
-      navigateTab('public');
-    }
-    void triggerHomeFeedRefresh();
   }
 
   function openCreateSheet() {
@@ -948,6 +1050,52 @@ function HydCircleAppShell({
       }),
     [activeCity, blockedSet, nowMs, profile, profilesById]
   );
+
+  const cityOptions = useMemo(() => {
+    const counts: Record<string, number> = {
+      [activeCity]: cityOnlineCount,
+    };
+    for (const item of directory.cities) {
+      if (!item.is_live || item.slug === activeCity) continue;
+      counts[item.slug] = countCityOnlineUsers({
+        profilesById,
+        currentProfile: profile,
+        city: item.slug,
+        blockedIds: blockedSet,
+        nowMs,
+      });
+    }
+    return buildCityOptions(directory.cities, counts);
+  }, [
+    activeCity,
+    blockedSet,
+    cityOnlineCount,
+    directory.cities,
+    nowMs,
+    profile,
+    profilesById,
+  ]);
+
+  const activeCityOption = useMemo<CityOption>(() => {
+    const found = cityOptions.find((item) => item.slug === activeCity);
+    if (found) {
+      return {
+        ...found,
+        name: found.name || cityName,
+        onlineCount: cityOnlineCount,
+        liveCount: cityOnlineCount,
+        count: cityOnlineCount,
+      };
+    }
+    return {
+      slug: activeCity,
+      name: cityName,
+      isLive: city?.is_live ?? true,
+      onlineCount: cityOnlineCount,
+      liveCount: cityOnlineCount,
+      count: cityOnlineCount,
+    };
+  }, [activeCity, city, cityName, cityOnlineCount, cityOptions]);
 
   const unreadNotificationsCount = useMemo(
     () =>
@@ -1049,11 +1197,15 @@ function HydCircleAppShell({
     }
   }
 
-  const { acceptedFollowingIds, mutualFollowIds, incomingFollowRequests } =
-    useMemo(
-      () => deriveFollowSets(follows, user.id, blockedSet),
-      [blockedSet, follows, user.id]
-    );
+  const {
+    acceptedFollowerIds,
+    acceptedFollowingIds,
+    mutualFollowIds,
+    incomingFollowRequests,
+  } = useMemo(
+    () => deriveFollowSets(follows, user.id, blockedSet),
+    [blockedSet, follows, user.id]
+  );
 
   const handleToggleStoryLike = useCallback(
     async (story: Story) => {
@@ -1458,215 +1610,71 @@ function HydCircleAppShell({
       <LiveThemeCanvas
         colorScheme={activeTab === 'profile' ? 'dark' : liveThemeColorScheme}
       />
-      {/* Top Header: Optically Dead-Center For You | Following + Left City Pill + Right Search & Bell */}
-      <header
-        className={`sticky top-0 z-30 border-b border-[var(--border)] ${
-          liveThemeActive
-            ? 'bg-[var(--bg)]/72 backdrop-blur-xs'
-            : 'bg-[var(--bg)]/95 backdrop-blur-md'
-        } safe-pt safe-px ${
-          activeTab === 'messages' ? 'hidden md:block' : ''
-        }`}
-      >
-        <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 px-2 py-2.5 sm:gap-2 sm:px-4">
-          {/* Left Track (1fr): City Pill + Desktop BrandMark */}
-          <div className="flex min-w-0 items-center justify-self-start gap-1.5 sm:gap-3">
-            <button
-              type="button"
-              aria-label={`Switch city server: ${cityName}`}
-              aria-haspopup="dialog"
-              data-testid="city-switcher-pill"
-              disabled={pendingCity !== null}
-              onClick={() => {
-                setCitySheetOpen(true);
-                void directory.refresh();
-              }}
-              className="flex min-h-8 sm:min-h-9 max-w-full shrink-0 items-center gap-1 sm:gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)]/90 px-1.5 min-[420px]:px-2.5 sm:px-3 text-[10.5px] min-[420px]:text-xs font-bold text-[var(--text)] backdrop-blur-sm cursor-pointer"
-            >
-              <MapPin size={12} className="hidden sm:block shrink-0 text-blue-400" />
-              <span className="truncate">{cityName}</span>
-              <span
-                data-testid="city-online-count"
-                className="font-extrabold tabular-nums text-[#22C55E]"
-              >
-                {cityOnlineCount}
-              </span>
-              <ChevronDown size={10} className="shrink-0" />
-            </button>
-            <div className="hidden xl:flex items-center gap-2 shrink-0">
-              <BrandMark size="sm" onClick={handleBrandRefresh} />
-            </div>
-          </div>
-
-          {/* Center Track (auto): Optically Dead-Center For You | Following */}
-          <div
-            role="tablist"
-            aria-label="Feed switcher"
-            data-testid="home-feed-tablist"
-            className="flex shrink-0 items-center justify-self-center gap-1.5 whitespace-nowrap min-[420px]:gap-2.5 sm:gap-4"
+      <HomeTopHeader
+        activeFeedTab={
+          activeTab === 'private'
+            ? 'following'
+            : activeTab === 'public'
+              ? 'for_you'
+              : null
+        }
+        onFeedTabChange={(tab) => {
+          setActiveChannel(null);
+          setSearchQuery('');
+          navigateTab(tab === 'following' ? 'private' : 'public');
+        }}
+        onOpenMenu={() => setSidebarOpen(true)}
+        onOpenSearch={() => {
+          setGlobalSearchInitialQuery('');
+          setGlobalSearchOpen(true);
+        }}
+        rightSlot={
+          <button
+            type="button"
+            data-testid="header-notifications-btn"
+            onClick={() => setNotificationsOpen((prev) => !prev)}
+            aria-label="Notifications and requests"
+            className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text)] transition hover:bg-[var(--surface-2)] cursor-pointer"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'public'}
-              onClick={() => navigateTab('public')}
-              className={`relative py-1.5 text-[12.5px] min-[420px]:text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
-                activeTab === 'public'
-                  ? 'text-[var(--text)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              For You
-              {activeTab === 'public' && (
-                <span className="absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-[var(--text)]" />
-              )}
-            </button>
-
-            <span className="h-3.5 w-px bg-[var(--border)]" aria-hidden />
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'private'}
-              onClick={() => navigateTab('private')}
-              className={`relative py-1.5 text-[12.5px] min-[420px]:text-sm sm:text-base font-extrabold tracking-tight transition cursor-pointer ${
-                activeTab === 'private'
-                  ? 'text-[var(--text)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              Following
-              {activeTab === 'private' && (
-                <span className="absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-[var(--text)]" />
-              )}
-            </button>
-          </div>
-
-          {/* Right Track (1fr): Search, Notifications & Desktop Nav */}
-          <div className="flex min-w-0 shrink-0 items-center justify-self-end gap-0.5 min-[380px]:gap-1 sm:gap-1.5">
-            <button
-              type="button"
-              data-testid="header-global-search-btn"
-              onClick={() => {
-                setGlobalSearchInitialQuery('');
-                setGlobalSearchOpen(true);
-              }}
-              aria-label="Open global search"
-              className={`inline-flex h-8 w-8 min-[380px]:h-10 min-[380px]:w-10 items-center justify-center rounded-full transition cursor-pointer ${
-                globalSearchOpen
-                  ? 'bg-[var(--surface-2)] text-[var(--text)]'
-                  : 'text-[var(--text)] hover:bg-[var(--surface-2)]'
-              }`}
-            >
-              <Search className="h-[18px] w-[18px] min-[380px]:h-5 min-[380px]:w-5" />
-            </button>
-
-            <button
-              type="button"
-              data-testid="header-circles-btn"
-              onClick={() => navigateTab('circles')}
-              aria-label="Circles"
-              className={`hidden lg:inline-flex h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
-                activeTab === 'circles'
-                  ? 'bg-[var(--surface-2)] text-[var(--text)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
-              }`}
-            >
-              <CirclesNavIcon
-                active={activeTab === 'circles'}
-                className="h-5 w-5"
+            <Bell className="h-5 w-5" />
+            {(incomingFollowRequests.length > 0 ||
+              unreadNotificationsCount > 0) && (
+              <span
+                data-testid="notifications-unread-dot"
+                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500"
               />
-            </button>
-
-            <button
-              type="button"
-              data-testid="header-notifications-btn"
-              onClick={() => setNotificationsOpen((prev) => !prev)}
-              aria-label="Notifications and requests"
-              className="relative inline-flex h-8 w-8 min-[380px]:h-10 min-[380px]:w-10 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--surface-2)] transition cursor-pointer"
-            >
-              <Bell className="h-[18px] w-[18px] min-[380px]:h-5 min-[380px]:w-5" />
-              {(incomingFollowRequests.length > 0 ||
-                unreadNotificationsCount > 0) && (
-                <span
-                  data-testid="notifications-unread-dot"
-                  className="absolute right-1.5 top-1.5 min-[380px]:right-2 min-[380px]:top-2 h-2 w-2 rounded-full bg-rose-500"
-                />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={openCreateSheet}
-              className="hidden lg:inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--text)] px-3.5 text-xs font-extrabold text-[var(--bg)] hover:opacity-90 transition cursor-pointer"
-            >
-              <Plus className="h-4 w-4 stroke-[2.5]" />
-              <span>Create</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigateTab('messages')}
-              aria-label="Messages"
-              className={`hidden lg:inline-flex relative h-10 w-10 items-center justify-center rounded-full transition cursor-pointer ${
-                activeTab === 'messages'
-                  ? 'bg-[var(--surface-2)] text-[var(--text)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
-              }`}
-            >
-              <DirectMessageNavIcon
-                active={activeTab === 'messages'}
-                className="h-5 w-5"
-              />
-              {unreadMessageCount > 0 && (
-                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
-              )}
-            </button>
-
-            <div className="hidden 2xl:block">
-              <ThemeToggle showPalettes={false} denseHeader />
-            </div>
-
-            {isStaffRole(profile.role) && (
-              <Link
-                href={isLocalPreview ? '/admin?preview_shell=1' : '/admin'}
-                aria-label="Open CityCircle Admin Portal"
-                className="hidden 2xl:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-bold text-[var(--text)] transition hover:border-[var(--text)]/40"
-              >
-                <Shield className="h-3.5 w-3.5" />
-              </Link>
             )}
+          </button>
+        }
+        className={activeTab === 'messages' ? 'hidden md:block' : ''}
+      />
 
-            <button
-              type="button"
-              onClick={() => navigateTab('profile')}
-              aria-label={`Open @${profile.username} profile`}
-              className="hidden lg:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] p-1 pr-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
-            >
-              <UserAvatar
-                avatarUrl={profile.avatar_url}
-                avatarIcon={profile.avatar_icon}
-                username={profile.username}
-                size="xs"
-              />
-              <span className="max-w-[88px] truncate">@{profile.username}</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <Motion kind="sheet">
-        {citySheetOpen && (
-          <CitySwitcherModal
-            cities={directory.cities}
-            error={directory.error}
-            joined={joinedCities(profile)}
-            active={activeCity}
-            onClose={() => setCitySheetOpen(false)}
-            onSwitch={switchCity}
-          />
+      <HomeSidebarDrawer
+        open={sidebarOpen}
+        cities={cityOptions}
+        activeCity={activeCityOption}
+        activeCityCount={cityOnlineCount}
+        followerCount={acceptedFollowerIds.size}
+        isBlackTickVerified={Boolean(
+          (profile as Profile & { is_black_tick_verified?: boolean })
+            .is_black_tick_verified
         )}
-      </Motion>
+        onClose={() => setSidebarOpen(false)}
+        onOpenCitySwitcher={() => {
+          setSidebarOpen(false);
+          setCitySheetOpen(true);
+          void directory.refresh();
+        }}
+        onSelectAction={handleSidebarAction}
+      />
+
+      <CitySwitcherModal
+        open={citySheetOpen}
+        cities={cityOptions}
+        activeCitySlug={activeCity}
+        onClose={() => setCitySheetOpen(false)}
+        onSelectCity={handleCityOptionSelect}
+      />
 
       {/* Dedicated Full-Screen Notifications Page (Inline Comment Like & Reply) */}
       <Motion kind="screen" scrollLock>
@@ -2386,6 +2394,7 @@ function HydCircleAppShell({
         {activeTab === 'profile' && (
           <ProfileView
             onSelectCircle={openTaggedCircle}
+            openSettingsRequest={profileSettingsRequest}
             profile={profile}
             posts={posts}
             follows={follows}
@@ -2442,7 +2451,13 @@ function HydCircleAppShell({
         onNavigate={navigateTab}
         onRefreshHome={triggerHomeFeedRefresh}
         hasUnreadChat={unreadMessageCount > 0}
-        hidden={floatingNav.hidden || globalSearchOpen || notificationsOpen}
+        hidden={
+          floatingNav.hidden ||
+          globalSearchOpen ||
+          notificationsOpen ||
+          sidebarOpen ||
+          liveThemesOpen
+        }
         createOpen={createSheetOpen}
         postHref={postHref}
         onOpenCreate={openCreateSheet}
@@ -2472,6 +2487,56 @@ function HydCircleAppShell({
           />
         )}
       </Motion>
+
+      {liveThemesOpen && (
+        <div
+          data-testid="live-themes-root"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4"
+        >
+          <div
+            data-testid="live-themes-backdrop"
+            aria-hidden="true"
+            onClick={() => setLiveThemesOpen(false)}
+            className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="live-themes-title"
+            data-testid="live-themes-dialog"
+            style={{
+              backgroundColor:
+                'var(--floating-nav-bg, rgba(14, 14, 16, 0.78))',
+              border:
+                '1px solid var(--floating-nav-border, rgba(255, 255, 255, 0.18))',
+              boxShadow:
+                'var(--floating-nav-shadow, 0 12px 36px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12))',
+              backdropFilter: 'blur(24px) saturate(160%)',
+              WebkitBackdropFilter: 'blur(24px) saturate(160%)',
+              color: 'var(--floating-nav-icon, #ffffff)',
+            }}
+            className="relative z-10 max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-[28px] border border-[var(--floating-nav-border)] bg-[var(--floating-nav-bg)] p-4 text-[var(--text)] backdrop-blur-2xl"
+          >
+            <header className="flex items-center justify-between gap-3 pb-3">
+              <h2
+                id="live-themes-title"
+                className="text-[17px] font-extrabold tracking-[-0.02em] text-[var(--text)]"
+              >
+                Live Themes
+              </h2>
+              <button
+                type="button"
+                aria-label="Close live themes"
+                onClick={() => setLiveThemesOpen(false)}
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+            <LiveThemePicker />
+          </div>
+        </div>
+      )}
 
       {/* Global `@username` Quick-Action Popup & Profile Sheet */}
       <Motion kind="modal">{popupTargetUser && (
